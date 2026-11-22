@@ -1,0 +1,1277 @@
+{
+  "fuzz_cases": [
+    {
+      "a": "",
+      "b": "",
+      "norm_a": "",
+      "norm_b": "",
+      "ratio": 1.0,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 1.0,
+      "wratio": 0.0,
+      "norm_wratio": 0.0
+    },
+    {
+      "a": "",
+      "b": "Dune",
+      "norm_a": "",
+      "norm_b": "dune",
+      "ratio": 0.0,
+      "partial_ratio": 0.0,
+      "token_sort_ratio": 0.0,
+      "wratio": 0.0,
+      "norm_wratio": 0.0
+    },
+    {
+      "a": "Dune",
+      "b": "",
+      "norm_a": "dune",
+      "norm_b": "",
+      "ratio": 0.0,
+      "partial_ratio": 0.0,
+      "token_sort_ratio": 0.0,
+      "wratio": 0.0,
+      "norm_wratio": 0.0
+    },
+    {
+      "a": "Dune",
+      "b": "Dune",
+      "norm_a": "dune",
+      "norm_b": "dune",
+      "ratio": 1.0,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 1.0,
+      "wratio": 1.0,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "Dune",
+      "b": "dune",
+      "norm_a": "dune",
+      "norm_b": "dune",
+      "ratio": 0.75,
+      "partial_ratio": 0.8571428571428572,
+      "token_sort_ratio": 0.75,
+      "wratio": 0.75,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "Machado de Assis",
+      "b": "machado de assis",
+      "norm_a": "machado de assis",
+      "norm_b": "machado de assis",
+      "ratio": 0.875,
+      "partial_ratio": 0.9032258064516128,
+      "token_sort_ratio": 0.6875,
+      "wratio": 0.875,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "José Saramago",
+      "b": "Jose Saramago",
+      "norm_a": "jose saramago",
+      "norm_b": "jose saramago",
+      "ratio": 0.923076923076923,
+      "partial_ratio": 0.923076923076923,
+      "token_sort_ratio": 0.923076923076923,
+      "wratio": 0.923076923076923,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "Dom Casmurro",
+      "b": "Dom Casmurro (Edição Especial)",
+      "norm_a": "dom casmurro",
+      "norm_b": "dom casmurro edicao especial",
+      "ratio": 0.5714285714285714,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.5714285714285714,
+      "wratio": 0.9,
+      "norm_wratio": 0.9
+    },
+    {
+      "a": "The Pragmatic Programmer",
+      "b": "Pragmatic Programmer, The",
+      "norm_a": "the pragmatic programmer",
+      "norm_b": "pragmatic programmer the",
+      "ratio": 0.8163265306122449,
+      "partial_ratio": 0.9090909090909091,
+      "token_sort_ratio": 0.9795918367346939,
+      "wratio": 0.930612244897959,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Designing Data-Intensive Applications",
+      "b": "Designing Data Intensive Applications",
+      "norm_a": "designing dataintensive applications",
+      "norm_b": "designing data intensive applications",
+      "ratio": 0.972972972972973,
+      "partial_ratio": 0.972972972972973,
+      "token_sort_ratio": 0.7297297297297297,
+      "wratio": 0.972972972972973,
+      "norm_wratio": 0.9863013698630136
+    },
+    {
+      "a": "Compilers: Principles, Techniques, and Tools",
+      "b": "Compilers Principles Techniques and Tools",
+      "norm_a": "compilers principles techniques and tools",
+      "norm_b": "compilers principles techniques and tools",
+      "ratio": 0.9647058823529412,
+      "partial_ratio": 0.926829268292683,
+      "token_sort_ratio": 0.9647058823529412,
+      "wratio": 0.9647058823529412,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "Alfred V. Aho",
+      "b": "Aho, Alfred V.",
+      "norm_a": "alfred v aho",
+      "norm_b": "aho alfred v",
+      "ratio": 0.6666666666666667,
+      "partial_ratio": 0.8181818181818181,
+      "token_sort_ratio": 0.962962962962963,
+      "wratio": 0.9148148148148149,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Jeffrey D. Ullman, Alfred V. Aho",
+      "b": "Alfred V. Aho Jeffrey D. Ullman",
+      "norm_a": "jeffrey d ullman alfred v aho",
+      "norm_b": "alfred v aho jeffrey d ullman",
+      "ratio": 0.5396825396825398,
+      "partial_ratio": 0.7083333333333333,
+      "token_sort_ratio": 0.9841269841269842,
+      "wratio": 0.9349206349206349,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Clean Code",
+      "b": "Clean Coder",
+      "norm_a": "clean code",
+      "norm_b": "clean coder",
+      "ratio": 0.9523809523809522,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.9523809523809522,
+      "wratio": 0.9523809523809522,
+      "norm_wratio": 0.9523809523809522
+    },
+    {
+      "a": "Clean Code",
+      "b": "The Clean Code Handbook",
+      "norm_a": "clean code",
+      "norm_b": "the clean code handbook",
+      "ratio": 0.6060606060606061,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.6060606060606061,
+      "wratio": 0.9,
+      "norm_wratio": 0.9
+    },
+    {
+      "a": "Introduction to Algorithms",
+      "b": "Algorithms Introduction",
+      "norm_a": "introduction to algorithms",
+      "norm_b": "algorithms introduction",
+      "ratio": 0.4897959183673469,
+      "partial_ratio": 0.6857142857142857,
+      "token_sort_ratio": 0.9387755102040817,
+      "wratio": 0.95,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Python",
+      "b": "Rust",
+      "norm_a": "python",
+      "norm_b": "rust",
+      "ratio": 0.19999999999999996,
+      "partial_ratio": 0.2857142857142857,
+      "token_sort_ratio": 0.19999999999999996,
+      "wratio": 0.2571428571428571,
+      "norm_wratio": 0.2571428571428571
+    },
+    {
+      "a": "a",
+      "b": "a",
+      "norm_a": "a",
+      "norm_b": "a",
+      "ratio": 1.0,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 1.0,
+      "wratio": 1.0,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "a",
+      "b": "b",
+      "norm_a": "a",
+      "norm_b": "b",
+      "ratio": 0.0,
+      "partial_ratio": 0.0,
+      "token_sort_ratio": 0.0,
+      "wratio": 0.0,
+      "norm_wratio": 0.0
+    },
+    {
+      "a": "ab",
+      "b": "ba",
+      "norm_a": "ab",
+      "norm_b": "ba",
+      "ratio": 0.5,
+      "partial_ratio": 0.6666666666666667,
+      "token_sort_ratio": 0.5,
+      "wratio": 0.5,
+      "norm_wratio": 0.5
+    },
+    {
+      "a": "abc",
+      "b": "cab",
+      "norm_a": "abc",
+      "norm_b": "cab",
+      "ratio": 0.6666666666666667,
+      "partial_ratio": 0.8,
+      "token_sort_ratio": 0.6666666666666667,
+      "wratio": 0.6666666666666667,
+      "norm_wratio": 0.6666666666666667
+    },
+    {
+      "a": "ab acb",
+      "b": "abc ba ba",
+      "norm_a": "ab acb",
+      "norm_b": "abc ba ba",
+      "ratio": 0.6666666666666667,
+      "partial_ratio": 0.7272727272727273,
+      "token_sort_ratio": 0.6666666666666667,
+      "wratio": 0.684,
+      "norm_wratio": 0.684
+    },
+    {
+      "a": "ba ba abc",
+      "b": "ab acb",
+      "norm_a": "ba ba abc",
+      "norm_b": "ab acb",
+      "ratio": 0.6666666666666667,
+      "partial_ratio": 0.7272727272727273,
+      "token_sort_ratio": 0.6666666666666667,
+      "wratio": 0.684,
+      "norm_wratio": 0.684
+    },
+    {
+      "a": "foo bar bar",
+      "b": "bar foo baz",
+      "norm_a": "foo bar bar",
+      "norm_b": "bar foo baz",
+      "ratio": 0.5454545454545454,
+      "partial_ratio": 0.7058823529411764,
+      "token_sort_ratio": 0.9090909090909091,
+      "wratio": 0.95,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "alpha beta gamma",
+      "b": "gamma beta alpha",
+      "norm_a": "alpha beta gamma",
+      "norm_b": "gamma beta alpha",
+      "ratio": 0.625,
+      "partial_ratio": 0.6451612903225806,
+      "token_sort_ratio": 1.0,
+      "wratio": 0.95,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "1984",
+      "b": "Nineteen Eighty-Four",
+      "norm_a": "1984",
+      "norm_b": "nineteen eightyfour",
+      "ratio": 0.0,
+      "partial_ratio": 0.0,
+      "token_sort_ratio": 0.0,
+      "wratio": 0.0,
+      "norm_wratio": 0.0
+    },
+    {
+      "a": "C++ Primer",
+      "b": "C++ Primer Plus",
+      "norm_a": "c primer",
+      "norm_b": "c primer plus",
+      "ratio": 0.8,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.8,
+      "wratio": 0.9,
+      "norm_wratio": 0.9
+    },
+    {
+      "a": "O Senhor dos Anéis",
+      "b": "O Senhor dos Aneis: A Sociedade do Anel",
+      "norm_a": "o senhor dos aneis",
+      "norm_b": "o senhor dos aneis a sociedade do anel",
+      "ratio": 0.5964912280701755,
+      "partial_ratio": 0.9444444444444444,
+      "token_sort_ratio": 0.5964912280701755,
+      "wratio": 0.855,
+      "norm_wratio": 0.9
+    },
+    {
+      "a": "A Guerra dos Tronos",
+      "b": "Guerra dos Tronos",
+      "norm_a": "a guerra dos tronos",
+      "norm_b": "guerra dos tronos",
+      "ratio": 0.9444444444444444,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.9444444444444444,
+      "wratio": 0.95,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Harry Potter e a Pedra Filosofal",
+      "b": "Harry Potter and the Philosopher's Stone",
+      "norm_a": "harry potter e a pedra filosofal",
+      "norm_b": "harry potter and the philosophers stone",
+      "ratio": 0.6111111111111112,
+      "partial_ratio": 0.7333333333333334,
+      "token_sort_ratio": 0.5555555555555556,
+      "wratio": 0.6333333333333332,
+      "norm_wratio": 0.619718309859155
+    },
+    {
+      "a": "Foundation",
+      "b": "Foundation and Empire",
+      "norm_a": "foundation",
+      "norm_b": "foundation and empire",
+      "ratio": 0.6451612903225806,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.6451612903225806,
+      "wratio": 0.9,
+      "norm_wratio": 0.9
+    },
+    {
+      "a": "Neuromancer",
+      "b": "Count Zero",
+      "norm_a": "neuromancer",
+      "norm_b": "count zero",
+      "ratio": 0.38095238095238093,
+      "partial_ratio": 0.4705882352941176,
+      "token_sort_ratio": 0.38095238095238093,
+      "wratio": 0.38095238095238093,
+      "norm_wratio": 0.38095238095238093
+    },
+    {
+      "a": "Pattern Recognition and Machine Learning",
+      "b": "Machine Learning and Pattern Recognition",
+      "norm_a": "pattern recognition and machine learning",
+      "norm_b": "machine learning and pattern recognition",
+      "ratio": 0.475,
+      "partial_ratio": 0.6440677966101696,
+      "token_sort_ratio": 1.0,
+      "wratio": 0.95,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Deep Learning",
+      "b": "Deep Learning with Python",
+      "norm_a": "deep learning",
+      "norm_b": "deep learning with python",
+      "ratio": 0.6842105263157895,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.6842105263157895,
+      "wratio": 0.9,
+      "norm_wratio": 0.9
+    },
+    {
+      "a": "Effective Rust",
+      "b": "Effective Modern C++",
+      "norm_a": "effective rust",
+      "norm_b": "effective modern c",
+      "ratio": 0.5882352941176471,
+      "partial_ratio": 0.8333333333333335,
+      "token_sort_ratio": 0.5882352941176471,
+      "wratio": 0.7434782608695651,
+      "norm_wratio": 0.7434782608695651
+    },
+    {
+      "a": "Programming Rust",
+      "b": "The Rust Programming Language",
+      "norm_a": "programming rust",
+      "norm_b": "the rust programming language",
+      "ratio": 0.5777777777777777,
+      "partial_ratio": 0.75,
+      "token_sort_ratio": 0.7111111111111111,
+      "wratio": 0.855,
+      "norm_wratio": 0.855
+    },
+    {
+      "a": "Structure and Interpretation of Computer Programs",
+      "b": "SICP",
+      "norm_a": "structure and interpretation of computer programs",
+      "norm_b": "sicp",
+      "ratio": 0.15094339622641506,
+      "partial_ratio": 0.4,
+      "token_sort_ratio": 0.07547169811320753,
+      "wratio": 0.24,
+      "norm_wratio": 0.3
+    },
+    {
+      "a": "Gödel, Escher, Bach",
+      "b": "Godel Escher Bach: an Eternal Golden Braid",
+      "norm_a": "godel escher bach",
+      "norm_b": "godel escher bach an eternal golden braid",
+      "ratio": 0.5245901639344263,
+      "partial_ratio": 0.8888888888888888,
+      "token_sort_ratio": 0.5245901639344263,
+      "wratio": 0.8,
+      "norm_wratio": 0.9
+    },
+    {
+      "a": "Café com Deus Pai",
+      "b": "Cafe com Deus Pai",
+      "norm_a": "cafe com deus pai",
+      "norm_b": "cafe com deus pai",
+      "ratio": 0.9411764705882352,
+      "partial_ratio": 0.9411764705882352,
+      "token_sort_ratio": 0.9411764705882352,
+      "wratio": 0.9411764705882352,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "Dracula",
+      "b": "Drácula",
+      "norm_a": "dracula",
+      "norm_b": "dracula",
+      "ratio": 0.8571428571428572,
+      "partial_ratio": 0.8571428571428572,
+      "token_sort_ratio": 0.8571428571428572,
+      "wratio": 0.8571428571428572,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "abcdef",
+      "b": "defabc",
+      "norm_a": "abcdef",
+      "norm_b": "defabc",
+      "ratio": 0.5,
+      "partial_ratio": 0.6666666666666667,
+      "token_sort_ratio": 0.5,
+      "wratio": 0.5,
+      "norm_wratio": 0.5
+    },
+    {
+      "a": "abcdef",
+      "b": "fbcdea",
+      "norm_a": "abcdef",
+      "norm_b": "fbcdea",
+      "ratio": 0.6666666666666667,
+      "partial_ratio": 0.7272727272727273,
+      "token_sort_ratio": 0.6666666666666667,
+      "wratio": 0.6666666666666667,
+      "norm_wratio": 0.6666666666666667
+    },
+    {
+      "a": "xyzwvu",
+      "b": "wvuzyx",
+      "norm_a": "xyzwvu",
+      "norm_b": "wvuzyx",
+      "ratio": 0.5,
+      "partial_ratio": 0.6666666666666667,
+      "token_sort_ratio": 0.5,
+      "wratio": 0.5,
+      "norm_wratio": 0.5
+    },
+    {
+      "a": "book a",
+      "b": "a book",
+      "norm_a": "book a",
+      "norm_b": "a book",
+      "ratio": 0.6666666666666667,
+      "partial_ratio": 0.8,
+      "token_sort_ratio": 1.0,
+      "wratio": 0.95,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "rust v",
+      "b": "v rust",
+      "norm_a": "rust v",
+      "norm_b": "v rust",
+      "ratio": 0.6666666666666667,
+      "partial_ratio": 0.8,
+      "token_sort_ratio": 1.0,
+      "wratio": 0.95,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "123456",
+      "b": "456123",
+      "norm_a": "123456",
+      "norm_b": "456123",
+      "ratio": 0.5,
+      "partial_ratio": 0.6666666666666667,
+      "token_sort_ratio": 0.5,
+      "wratio": 0.5,
+      "norm_wratio": 0.5
+    },
+    {
+      "a": "aaabbb",
+      "b": "bbbaaa",
+      "norm_a": "aaabbb",
+      "norm_b": "bbbaaa",
+      "ratio": 0.5,
+      "partial_ratio": 0.6666666666666667,
+      "token_sort_ratio": 0.5,
+      "wratio": 0.5,
+      "norm_wratio": 0.5
+    },
+    {
+      "a": "ab cd ef",
+      "b": "ef cd ab",
+      "norm_a": "ab cd ef",
+      "norm_b": "ef cd ab",
+      "ratio": 0.5,
+      "partial_ratio": 0.5714285714285714,
+      "token_sort_ratio": 1.0,
+      "wratio": 0.95,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "uno dos tres",
+      "b": "tres dos uno",
+      "norm_a": "uno dos tres",
+      "norm_b": "tres dos uno",
+      "ratio": 0.41666666666666663,
+      "partial_ratio": 0.5,
+      "token_sort_ratio": 1.0,
+      "wratio": 0.95,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "alpha omega!",
+      "b": "omega alpha?",
+      "norm_a": "alpha omega",
+      "norm_b": "omega alpha",
+      "ratio": 0.41666666666666663,
+      "partial_ratio": 0.5882352941176471,
+      "token_sort_ratio": 0.9166666666666665,
+      "wratio": 0.8708333333333332,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Dune Messiah",
+      "b": "Messiah Dune",
+      "norm_a": "dune messiah",
+      "norm_b": "messiah dune",
+      "ratio": 0.5833333333333333,
+      "partial_ratio": 0.736842105263158,
+      "token_sort_ratio": 1.0,
+      "wratio": 0.95,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Código Limpo",
+      "b": "Limpo Código",
+      "norm_a": "codigo limpo",
+      "norm_b": "limpo codigo",
+      "ratio": 0.5,
+      "partial_ratio": 0.6666666666666667,
+      "token_sort_ratio": 1.0,
+      "wratio": 0.95,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Monte Cristo",
+      "b": "Cristo Monte",
+      "norm_a": "monte cristo",
+      "norm_b": "cristo monte",
+      "ratio": 0.5,
+      "partial_ratio": 0.6666666666666667,
+      "token_sort_ratio": 1.0,
+      "wratio": 0.95,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "foo foo bar",
+      "b": "bar foo baz",
+      "norm_a": "foo foo bar",
+      "norm_b": "bar foo baz",
+      "ratio": 0.6363636363636364,
+      "partial_ratio": 0.736842105263158,
+      "token_sort_ratio": 0.7272727272727273,
+      "wratio": 0.95,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "ab c d e fg",
+      "b": "gf e d c ba",
+      "norm_a": "ab c d e fg",
+      "norm_b": "gf e d c ba",
+      "ratio": 0.4545454545454546,
+      "partial_ratio": 0.5,
+      "token_sort_ratio": 0.8181818181818181,
+      "wratio": 0.7772727272727272,
+      "norm_wratio": 0.7772727272727272
+    },
+    {
+      "a": "Distributed Systems",
+      "b": "distributed systems",
+      "norm_a": "distributed systems",
+      "norm_b": "distributed systems",
+      "ratio": 0.8947368421052632,
+      "partial_ratio": 0.9189189189189189,
+      "token_sort_ratio": 0.8947368421052632,
+      "wratio": 0.8947368421052632,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "Distributed Systems",
+      "b": "Distributed Systems 2nd Edition",
+      "norm_a": "distributed systems",
+      "norm_b": "distributed systems 2nd edition",
+      "ratio": 0.76,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.76,
+      "wratio": 0.9,
+      "norm_wratio": 0.9
+    },
+    {
+      "a": "Distributed Systems",
+      "b": "Operating Systems",
+      "norm_a": "distributed systems",
+      "norm_b": "operating systems",
+      "ratio": 0.5555555555555556,
+      "partial_ratio": 0.6666666666666667,
+      "token_sort_ratio": 0.5555555555555556,
+      "wratio": 0.5555555555555556,
+      "norm_wratio": 0.5555555555555556
+    },
+    {
+      "a": "Author 0",
+      "b": "Author 0 Jr.",
+      "norm_a": "author 0",
+      "norm_b": "author 0 jr",
+      "ratio": 0.8,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.8,
+      "wratio": 0.9,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Vol 0: Distributed Systems",
+      "b": "Distributed Systems Vol 0",
+      "norm_a": "vol 0 distributed systems",
+      "norm_b": "distributed systems vol 0",
+      "ratio": 0.7450980392156863,
+      "partial_ratio": 0.8636363636363636,
+      "token_sort_ratio": 0.9803921568627451,
+      "wratio": 0.9313725490196079,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Operating Systems",
+      "b": "operating systems",
+      "norm_a": "operating systems",
+      "norm_b": "operating systems",
+      "ratio": 0.8823529411764706,
+      "partial_ratio": 0.9090909090909091,
+      "token_sort_ratio": 0.8823529411764706,
+      "wratio": 0.8823529411764706,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "Operating Systems",
+      "b": "Operating Systems 2nd Edition",
+      "norm_a": "operating systems",
+      "norm_b": "operating systems 2nd edition",
+      "ratio": 0.7391304347826086,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.7391304347826086,
+      "wratio": 0.9,
+      "norm_wratio": 0.9
+    },
+    {
+      "a": "Operating Systems",
+      "b": "Database Internals",
+      "norm_a": "operating systems",
+      "norm_b": "database internals",
+      "ratio": 0.34285714285714286,
+      "partial_ratio": 0.3571428571428571,
+      "token_sort_ratio": 0.34285714285714286,
+      "wratio": 0.34285714285714286,
+      "norm_wratio": 0.4
+    },
+    {
+      "a": "Author 1",
+      "b": "Author 1 Jr.",
+      "norm_a": "author 1",
+      "norm_b": "author 1 jr",
+      "ratio": 0.8,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.8,
+      "wratio": 0.9,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Vol 1: Operating Systems",
+      "b": "Operating Systems Vol 1",
+      "norm_a": "vol 1 operating systems",
+      "norm_b": "operating systems vol 1",
+      "ratio": 0.7234042553191489,
+      "partial_ratio": 0.85,
+      "token_sort_ratio": 0.9787234042553191,
+      "wratio": 0.9297872340425531,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Database Internals",
+      "b": "database internals",
+      "norm_a": "database internals",
+      "norm_b": "database internals",
+      "ratio": 0.8888888888888888,
+      "partial_ratio": 0.9142857142857143,
+      "token_sort_ratio": 0.8888888888888888,
+      "wratio": 0.8888888888888888,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "Database Internals",
+      "b": "Database Internals 2nd Edition",
+      "norm_a": "database internals",
+      "norm_b": "database internals 2nd edition",
+      "ratio": 0.75,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.75,
+      "wratio": 0.9,
+      "norm_wratio": 0.9
+    },
+    {
+      "a": "Database Internals",
+      "b": "Computer Networks",
+      "norm_a": "database internals",
+      "norm_b": "computer networks",
+      "ratio": 0.34285714285714286,
+      "partial_ratio": 0.36363636363636365,
+      "token_sort_ratio": 0.34285714285714286,
+      "wratio": 0.34285714285714286,
+      "norm_wratio": 0.4
+    },
+    {
+      "a": "Author 2",
+      "b": "Author 2 Jr.",
+      "norm_a": "author 2",
+      "norm_b": "author 2 jr",
+      "ratio": 0.8,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.8,
+      "wratio": 0.9,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Vol 2: Database Internals",
+      "b": "Database Internals Vol 2",
+      "norm_a": "vol 2 database internals",
+      "norm_b": "database internals vol 2",
+      "ratio": 0.7346938775510203,
+      "partial_ratio": 0.8571428571428572,
+      "token_sort_ratio": 0.9795918367346939,
+      "wratio": 0.930612244897959,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Computer Networks",
+      "b": "computer networks",
+      "norm_a": "computer networks",
+      "norm_b": "computer networks",
+      "ratio": 0.8823529411764706,
+      "partial_ratio": 0.9090909090909091,
+      "token_sort_ratio": 0.8823529411764706,
+      "wratio": 0.8823529411764706,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "Computer Networks",
+      "b": "Computer Networks 2nd Edition",
+      "norm_a": "computer networks",
+      "norm_b": "computer networks 2nd edition",
+      "ratio": 0.7391304347826086,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.7391304347826086,
+      "wratio": 0.9,
+      "norm_wratio": 0.9
+    },
+    {
+      "a": "Computer Networks",
+      "b": "Artificial Intelligence",
+      "norm_a": "computer networks",
+      "norm_b": "artificial intelligence",
+      "ratio": 0.15000000000000002,
+      "partial_ratio": 0.2222222222222222,
+      "token_sort_ratio": 0.15000000000000002,
+      "wratio": 0.15000000000000002,
+      "norm_wratio": 0.25
+    },
+    {
+      "a": "Author 3",
+      "b": "Author 3 Jr.",
+      "norm_a": "author 3",
+      "norm_b": "author 3 jr",
+      "ratio": 0.8,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.8,
+      "wratio": 0.9,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Vol 3: Computer Networks",
+      "b": "Computer Networks Vol 3",
+      "norm_a": "vol 3 computer networks",
+      "norm_b": "computer networks vol 3",
+      "ratio": 0.7234042553191489,
+      "partial_ratio": 0.85,
+      "token_sort_ratio": 0.9787234042553191,
+      "wratio": 0.9297872340425531,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Artificial Intelligence",
+      "b": "artificial intelligence",
+      "norm_a": "artificial intelligence",
+      "norm_b": "artificial intelligence",
+      "ratio": 0.9130434782608696,
+      "partial_ratio": 0.9333333333333332,
+      "token_sort_ratio": 0.9130434782608696,
+      "wratio": 0.9130434782608696,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "Artificial Intelligence",
+      "b": "Artificial Intelligence 2nd Edition",
+      "norm_a": "artificial intelligence",
+      "norm_b": "artificial intelligence 2nd edition",
+      "ratio": 0.7931034482758621,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.7931034482758621,
+      "wratio": 0.9,
+      "norm_wratio": 0.9
+    },
+    {
+      "a": "Artificial Intelligence",
+      "b": "Software Engineering",
+      "norm_a": "artificial intelligence",
+      "norm_b": "software engineering",
+      "ratio": 0.32558139534883723,
+      "partial_ratio": 0.3589743589743589,
+      "token_sort_ratio": 0.2790697674418605,
+      "wratio": 0.32558139534883723,
+      "norm_wratio": 0.37209302325581395
+    },
+    {
+      "a": "Author 4",
+      "b": "Author 4 Jr.",
+      "norm_a": "author 4",
+      "norm_b": "author 4 jr",
+      "ratio": 0.8,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.8,
+      "wratio": 0.9,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Vol 4: Artificial Intelligence",
+      "b": "Artificial Intelligence Vol 4",
+      "norm_a": "vol 4 artificial intelligence",
+      "norm_b": "artificial intelligence vol 4",
+      "ratio": 0.7796610169491526,
+      "partial_ratio": 0.8846153846153846,
+      "token_sort_ratio": 0.9830508474576272,
+      "wratio": 0.9338983050847457,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Software Engineering",
+      "b": "software engineering",
+      "norm_a": "software engineering",
+      "norm_b": "software engineering",
+      "ratio": 0.9,
+      "partial_ratio": 0.923076923076923,
+      "token_sort_ratio": 0.9,
+      "wratio": 0.9,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "Software Engineering",
+      "b": "Software Engineering 2nd Edition",
+      "norm_a": "software engineering",
+      "norm_b": "software engineering 2nd edition",
+      "ratio": 0.7692307692307692,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.7692307692307692,
+      "wratio": 0.9,
+      "norm_wratio": 0.9
+    },
+    {
+      "a": "Software Engineering",
+      "b": "Domain Driven Design",
+      "norm_a": "software engineering",
+      "norm_b": "domain driven design",
+      "ratio": 0.4,
+      "partial_ratio": 0.4285714285714286,
+      "token_sort_ratio": 0.4,
+      "wratio": 0.4,
+      "norm_wratio": 0.4
+    },
+    {
+      "a": "Author 5",
+      "b": "Author 5 Jr.",
+      "norm_a": "author 5",
+      "norm_b": "author 5 jr",
+      "ratio": 0.8,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.8,
+      "wratio": 0.9,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Vol 5: Software Engineering",
+      "b": "Software Engineering Vol 5",
+      "norm_a": "vol 5 software engineering",
+      "norm_b": "software engineering vol 5",
+      "ratio": 0.7547169811320755,
+      "partial_ratio": 0.8695652173913043,
+      "token_sort_ratio": 0.9811320754716981,
+      "wratio": 0.9320754716981131,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Domain Driven Design",
+      "b": "domain driven design",
+      "norm_a": "domain driven design",
+      "norm_b": "domain driven design",
+      "ratio": 0.85,
+      "partial_ratio": 0.8717948717948718,
+      "token_sort_ratio": 0.85,
+      "wratio": 0.85,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "Domain Driven Design",
+      "b": "Domain Driven Design 2nd Edition",
+      "norm_a": "domain driven design",
+      "norm_b": "domain driven design 2nd edition",
+      "ratio": 0.7692307692307692,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.7692307692307692,
+      "wratio": 0.9,
+      "norm_wratio": 0.9
+    },
+    {
+      "a": "Domain Driven Design",
+      "b": "Refactoring",
+      "norm_a": "domain driven design",
+      "norm_b": "refactoring",
+      "ratio": 0.32258064516129037,
+      "partial_ratio": 0.375,
+      "token_sort_ratio": 0.32258064516129037,
+      "wratio": 0.3375,
+      "norm_wratio": 0.3375
+    },
+    {
+      "a": "Author 6",
+      "b": "Author 6 Jr.",
+      "norm_a": "author 6",
+      "norm_b": "author 6 jr",
+      "ratio": 0.8,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.8,
+      "wratio": 0.9,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Vol 6: Domain Driven Design",
+      "b": "Domain Driven Design Vol 6",
+      "norm_a": "vol 6 domain driven design",
+      "norm_b": "domain driven design vol 6",
+      "ratio": 0.7547169811320755,
+      "partial_ratio": 0.8695652173913043,
+      "token_sort_ratio": 0.9811320754716981,
+      "wratio": 0.9320754716981131,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Refactoring",
+      "b": "refactoring",
+      "norm_a": "refactoring",
+      "norm_b": "refactoring",
+      "ratio": 0.9090909090909091,
+      "partial_ratio": 0.9523809523809522,
+      "token_sort_ratio": 0.9090909090909091,
+      "wratio": 0.9090909090909091,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "Refactoring",
+      "b": "Refactoring 2nd Edition",
+      "norm_a": "refactoring",
+      "norm_b": "refactoring 2nd edition",
+      "ratio": 0.6470588235294117,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.6470588235294117,
+      "wratio": 0.9,
+      "norm_wratio": 0.9
+    },
+    {
+      "a": "Refactoring",
+      "b": "Test Driven Development",
+      "norm_a": "refactoring",
+      "norm_b": "test driven development",
+      "ratio": 0.2941176470588235,
+      "partial_ratio": 0.4545454545454546,
+      "token_sort_ratio": 0.2941176470588235,
+      "wratio": 0.4090909090909091,
+      "norm_wratio": 0.4090909090909091
+    },
+    {
+      "a": "Author 7",
+      "b": "Author 7 Jr.",
+      "norm_a": "author 7",
+      "norm_b": "author 7 jr",
+      "ratio": 0.8,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.8,
+      "wratio": 0.9,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Vol 7: Refactoring",
+      "b": "Refactoring Vol 7",
+      "norm_a": "vol 7 refactoring",
+      "norm_b": "refactoring vol 7",
+      "ratio": 0.6285714285714286,
+      "partial_ratio": 0.7857142857142857,
+      "token_sort_ratio": 0.9714285714285714,
+      "wratio": 0.9228571428571428,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Test Driven Development",
+      "b": "test driven development",
+      "norm_a": "test driven development",
+      "norm_b": "test driven development",
+      "ratio": 0.8695652173913043,
+      "partial_ratio": 0.8888888888888888,
+      "token_sort_ratio": 0.8695652173913043,
+      "wratio": 0.8695652173913043,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "Test Driven Development",
+      "b": "Test Driven Development 2nd Edition",
+      "norm_a": "test driven development",
+      "norm_b": "test driven development 2nd edition",
+      "ratio": 0.7931034482758621,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.7931034482758621,
+      "wratio": 0.9,
+      "norm_wratio": 0.9
+    },
+    {
+      "a": "Test Driven Development",
+      "b": "Site Reliability Engineering",
+      "norm_a": "test driven development",
+      "norm_b": "site reliability engineering",
+      "ratio": 0.3137254901960784,
+      "partial_ratio": 0.3783783783783784,
+      "token_sort_ratio": 0.3137254901960784,
+      "wratio": 0.3137254901960784,
+      "norm_wratio": 0.3921568627450981
+    },
+    {
+      "a": "Author 8",
+      "b": "Author 8 Jr.",
+      "norm_a": "author 8",
+      "norm_b": "author 8 jr",
+      "ratio": 0.8,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.8,
+      "wratio": 0.9,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Vol 8: Test Driven Development",
+      "b": "Test Driven Development Vol 8",
+      "norm_a": "vol 8 test driven development",
+      "norm_b": "test driven development vol 8",
+      "ratio": 0.7796610169491526,
+      "partial_ratio": 0.8846153846153846,
+      "token_sort_ratio": 0.9830508474576272,
+      "wratio": 0.9338983050847457,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Site Reliability Engineering",
+      "b": "site reliability engineering",
+      "norm_a": "site reliability engineering",
+      "norm_b": "site reliability engineering",
+      "ratio": 0.8928571428571429,
+      "partial_ratio": 0.9090909090909091,
+      "token_sort_ratio": 0.8928571428571429,
+      "wratio": 0.8928571428571429,
+      "norm_wratio": 1.0
+    },
+    {
+      "a": "Site Reliability Engineering",
+      "b": "Site Reliability Engineering 2nd Edition",
+      "norm_a": "site reliability engineering",
+      "norm_b": "site reliability engineering 2nd edition",
+      "ratio": 0.8235294117647058,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.8235294117647058,
+      "wratio": 0.95,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Site Reliability Engineering",
+      "b": "Distributed Systems",
+      "norm_a": "site reliability engineering",
+      "norm_b": "distributed systems",
+      "ratio": 0.2978723404255319,
+      "partial_ratio": 0.3846153846153846,
+      "token_sort_ratio": 0.3829787234042554,
+      "wratio": 0.3638297872340426,
+      "norm_wratio": 0.3638297872340426
+    },
+    {
+      "a": "Author 9",
+      "b": "Author 9 Jr.",
+      "norm_a": "author 9",
+      "norm_b": "author 9 jr",
+      "ratio": 0.8,
+      "partial_ratio": 1.0,
+      "token_sort_ratio": 0.8,
+      "wratio": 0.9,
+      "norm_wratio": 0.95
+    },
+    {
+      "a": "Vol 9: Site Reliability Engineering",
+      "b": "Site Reliability Engineering Vol 9",
+      "norm_a": "vol 9 site reliability engineering",
+      "norm_b": "site reliability engineering vol 9",
+      "ratio": 0.8115942028985508,
+      "partial_ratio": 0.9032258064516128,
+      "token_sort_ratio": 0.9855072463768118,
+      "wratio": 0.9362318840579711,
+      "norm_wratio": 0.95
+    }
+  ],
+  "candidate_cases": [
+    {
+      "name": "exact_isbn_match",
+      "local": {
+        "title": "Other",
+        "authors": [
+          "Unknown"
+        ],
+        "identifiers": [
+          "0441569595"
+        ],
+        "year": 1980,
+        "language": "pt"
+      },
+      "candidate": {
+        "source": "ol",
+        "title": "Neuromancer",
+        "authors": [
+          "William Gibson"
+        ],
+        "ids": {
+          "ISBN13": "9780441569595"
+        },
+        "year": 1984,
+        "language": "en",
+        "publisher": "Ace"
+      },
+      "expected": {
+        "score": 1.0,
+        "title_sim": 1.0,
+        "author_sim": 1.0
+      }
+    },
+    {
+      "name": "case_sensitive_author_near_0_85",
+      "local": {
+        "title": "Dom Casmurro",
+        "authors": [
+          "Machado de Assis"
+        ],
+        "identifiers": [],
+        "year": 1899,
+        "language": "pt"
+      },
+      "candidate": {
+        "source": "ol",
+        "title": "Dom Casmurro",
+        "authors": [
+          "machado de assis"
+        ],
+        "ids": {},
+        "year": 1900,
+        "language": "PT",
+        "publisher": "Garnier"
+      },
+      "expected": {
+        "score": 0.790625,
+        "title_sim": 1.0,
+        "author_sim": 0.6875
+      }
+    },
+    {
+      "name": "borderline_review_queue",
+      "local": {
+        "title": "Dune Messiah",
+        "authors": [
+          "Frank Herbert"
+        ],
+        "identifiers": [],
+        "year": 1969,
+        "language": "en"
+      },
+      "candidate": {
+        "source": "gb",
+        "title": "Dune",
+        "authors": [
+          "Frank Herbert"
+        ],
+        "ids": {},
+        "year": 1965,
+        "language": "en",
+        "publisher": null
+      },
+      "expected": {
+        "score": 0.7150000000000001,
+        "title_sim": 0.9,
+        "author_sim": 1.0
+      }
+    },
+    {
+      "name": "repeated_tokens_normalized_wratio",
+      "local": {
+        "title": "ab acb",
+        "authors": [
+          "Alice Smith"
+        ],
+        "identifiers": [],
+        "year": 2020,
+        "language": "en"
+      },
+      "candidate": {
+        "source": "bb",
+        "title": "abc ba ba",
+        "authors": [
+          "Alice Smith"
+        ],
+        "ids": {},
+        "year": 2020,
+        "language": "en",
+        "publisher": "Pub"
+      },
+      "expected": {
+        "score": 0.7894,
+        "title_sim": 0.684,
+        "author_sim": 1.0
+      }
+    }
+  ]
+}

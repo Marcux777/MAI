@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "count": 4,
+  "entries": [
+    {
+      "path": "tests/fixtures/pdf_parity/Ullman, Jeffrey D.pdf",
+      "sha256": "d84c786f410d75c3f2ebbfa6b746e8861c981f6c7af2975ea9a1e504f2e47961",
+      "metadata": {
+        "title": "Compiladores: Princípios, técnicas e ferramentas",
+        "authors": [
+          "Alfred V. Aho",
+          "Monica S. Lam",
+          "Ravi Sethi",
+          "Jeffrey D. Ullman"
+        ],
+        "identifiers": [],
+        "language": null,
+        "year": null,
+        "pages": 1
+      }
+    },
+    {
+      "path": "tests/fixtures/pdf_parity/acentos.pdf",
+      "sha256": "f5036c449d549f892499468c3bab33f46b8ff95d60f11d7554570949bf794daf",
+      "metadata": {
+        "title": "Introdução à Programação: Conceitos básicos e avançados",
+        "authors": [
+          "Maria da Silva",
+          "João Pereira"
+        ],
+        "identifiers": [],
+        "language": null,
+        "year": null,
+        "pages": 1
+      }
+    },
+    {
+      "path": "tests/fixtures/pdf_parity/isbn.pdf",
+      "sha256": "acac6849f0ae91d26754c5f4a36b3644e66689c441908235752bfb86c86ff7ef",
+      "metadata": {
+        "title": "Livro de Teste ISBN13: Subtítulo de Exemplo",
+        "authors": [],
+        "identifiers": [
+          "9780306406157"
+        ],
+        "language": null,
+        "year": null,
+        "pages": 1
+      }
+    },
+    {
+      "path": "tests/fixtures/pdf_parity/isbn10.pdf",
+      "sha256": "6dffe65d81e98ca0933aadaa5be569aaedefa5c2d2ab07e6a14349cca163e3df",
+      "metadata": {
+        "title": "Livro de Teste ISBN10",
+        "authors": [],
+        "identifiers": [
+          "0441569595"
+        ],
+        "language": null,
+        "year": null,
+        "pages": 1
+      }
+    }
+  ]
+}

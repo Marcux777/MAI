@@ -169,6 +169,7 @@ USING fts5(
   publisher,
   tags,
   content='',
+  contentless_delete=1,
   tokenize = 'unicode61 remove_diacritics 2'
 );
 
@@ -209,8 +210,7 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS trg_search_update
 AFTER UPDATE ON edition BEGIN
-  INSERT INTO search(search, rowid, title, authors, series, publisher, tags)
-  VALUES('delete', OLD.id, NULL, NULL, NULL, NULL, NULL);
+  DELETE FROM search WHERE rowid = OLD.id;
   INSERT INTO search(rowid, title, authors, series, publisher, tags)
   SELECT NEW.id, title, authors, series, publisher, tags
     FROM vw_edition_search
@@ -219,8 +219,7 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS trg_search_delete
 AFTER DELETE ON edition BEGIN
-  INSERT INTO search(search, rowid, title, authors, series, publisher, tags)
-  VALUES('delete', OLD.id, NULL, NULL, NULL, NULL, NULL);
+  DELETE FROM search WHERE rowid = OLD.id;
 END;
 
 -- Resultados de identificação / métricas
@@ -265,7 +264,12 @@ CREATE TABLE IF NOT EXISTS organize_op (
   status TEXT NOT NULL DEFAULT 'planned',
   error TEXT,
   src_sha256 TEXT,
-  dst_sha256 TEXT
+  dst_sha256 TEXT,
+  displaced_file_id INTEGER,
+  displaced_keep_path TEXT,
+  staging_tmp_path TEXT,
+  staging_tmp_dev INTEGER,
+  staging_tmp_ino INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_match_event_edition ON match_event(edition_id);

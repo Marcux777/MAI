@@ -1,0 +1,224 @@
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use mai_core::domain::{Candidate, LocalMetadata};
+use mai_core::isbn::isbn13;
+use mai_core::ports::{MetadataProvider, PortError};
+use serde_json::Value;
+
+use crate::http::{get_json_with_retry, HttpRetryConfig};
+use crate::parsing::{
+    add_identifier_str, as_string_list, coerce_float, coerce_int, extract_isbn_from_list,
+    extract_series, infer_series_from_title, merge_categories, normalize_openlibrary_key,
+    openlibrary_cover_url, parse_page_count,
+};
+
+pub type RatingSummary = (Option<f64>, Option<i64>);
+
+#[derive(Debug, Clone)]
+pub struct OpenLibraryProvider {
+    pub base_url: String,
+    pub retry_config: HttpRetryConfig,
+}
+
+impl OpenLibraryProvider {
+    pub fn new(base_url: String, timeout: Duration) -> Self {
+        Self {
+            base_url: base_url.trim_end_matches('/').to_string(),
+            retry_config: HttpRetryConfig {
+                timeout,
+                max_retries: 2,
+            },
+        }
+    }
+
+    pub fn get_by_isbn(&self, isbn: &str) -> Result<Option<Candidate>, PortError> {
+        let url = format!("{}/search.json", self.base_url);
+        let query = vec![
+            ("q".to_string(), format!("isbn:{isbn}")),
+            ("limit".to_string(), "1".to_string()),
+        ];
+        let Some(data) = get_json_with_retry(url, query, self.retry_config.clone())? else {
+            return Ok(None);
+        };
+        let docs = data.get("docs").and_then(|v| v.as_array());
+        let Some(doc) = docs.and_then(|d| d.first()) else {
+            return Ok(None);
+        };
+        Ok(Some(doc_to_candidate(doc, Some(isbn))))
+    }
+
+    pub fn search_query(&self, query_text: &str) -> Result<Vec<Candidate>, PortError> {
+        let url = format!("{}/search.json", self.base_url);
+        let query = vec![
+            ("q".to_string(), query_text.to_string()),
+            ("limit".to_string(), "5".to_string()),
+        ];
+        let Some(data) = get_json_with_retry(url, query, self.retry_config.clone())? else {
+            return Ok(Vec::new());
+        };
+        let Some(docs) = data.get("docs").and_then(|v| v.as_array()) else {
+            return Ok(Vec::new());
+        };
+        Ok(docs
+            .iter()
+            .take(5)
+            .map(|doc| doc_to_candidate(doc, None))
+            .collect())
+    }
+
+    pub fn fetch_rating(&self, olid: &str) -> Result<Option<RatingSummary>, PortError> {
+        if olid.trim().is_empty() {
+            return Ok(None);
+        }
+        let url = format!("{}/works/{}/ratings.json", self.base_url, olid.trim());
+        let mut cfg = self.retry_config.clone();
+        cfg.timeout = cfg.timeout.min(Duration::from_secs(8));
+
+        let Some(data) = get_json_with_retry(url, Vec::new(), cfg)? else {
+            return Ok(None);
+        };
+        let summary = data.get("summary").and_then(|v| v.as_object());
+        let average = coerce_float(
+            summary
+                .and_then(|s| s.get("average").or_else(|| s.get("avg")))
+                .or_else(|| data.get("average")),
+        );
+        let count = coerce_int(
+            summary
+                .and_then(|s| {
+                    s.get("count")
+                        .or_else(|| s.get("ratings_count"))
+                        .or_else(|| s.get("total"))
+                })
+                .or_else(|| data.get("count"))
+                .or_else(|| data.get("ratings_count")),
+        );
+        if average.is_none() && count.is_none() {
+            Ok(None)
+        } else {
+            Ok(Some((average, count)))
+        }
+    }
+}
+
+impl MetadataProvider for OpenLibraryProvider {
+    fn name(&self) -> &'static str {
+        "openlibrary"
+    }
+
+    fn search(&self, local: &LocalMetadata) -> Result<Vec<Candidate>, PortError> {
+        if let Some(isbn) = local.identifiers.iter().find_map(|raw| isbn13(raw)) {
+            if let Some(cand) = self.get_by_isbn(&isbn)? {
+                return Ok(vec![cand]);
+            }
+        }
+        let mut parts = Vec::new();
+        if let Some(ref title) = local.title {
+            if !title.trim().is_empty() {
+                parts.push(title.trim().to_string());
+            }
+        }
+        if let Some(author) = local.authors.first() {
+            if !author.trim().is_empty() {
+                parts.push(author.trim().to_string());
+            }
+        }
+        if parts.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.search_query(&parts.join(" "))
+    }
+}
+
+fn doc_to_candidate(doc: &Value, isbn_hint: Option<&str>) -> Candidate {
+    let mut ids = BTreeMap::new();
+    if let Some(isbn) = isbn_hint {
+        add_identifier_str(&mut ids, Some("ISBN13"), Some(isbn));
+    }
+    for (k, v) in extract_isbn_from_list(doc.get("isbn")) {
+        ids.insert(k, v);
+    }
+
+    add_identifier_str(
+        &mut ids,
+        Some("OLID"),
+        normalize_openlibrary_key(doc.get("edition_key")).as_deref(),
+    );
+    add_identifier_str(
+        &mut ids,
+        Some("OLID"),
+        normalize_openlibrary_key(doc.get("cover_edition_key")).as_deref(),
+    );
+    add_identifier_str(
+        &mut ids,
+        Some("OLWORK"),
+        normalize_openlibrary_key(doc.get("work_key")).as_deref(),
+    );
+    add_identifier_str(
+        &mut ids,
+        Some("OLWORK"),
+        normalize_openlibrary_key(doc.get("key")).as_deref(),
+    );
+    crate::parsing::add_identifier(&mut ids, Some("LIBRARYTHING"), doc.get("id_librarything"));
+    crate::parsing::add_identifier(&mut ids, Some("OCLC"), doc.get("oclc"));
+    crate::parsing::add_identifier(&mut ids, Some("LCCN"), doc.get("lccn"));
+    crate::parsing::add_identifier(&mut ids, Some("DOI"), doc.get("doi"));
+
+    let title = doc
+        .get("title")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let authors = as_string_list(doc.get("author_name"));
+    let year = doc
+        .get("first_publish_year")
+        .and_then(|v| v.as_i64())
+        .map(|y| y as i32);
+    let pages = parse_page_count(
+        doc.get("number_of_pages_median")
+            .or_else(|| doc.get("number_of_pages")),
+    );
+    let publisher = doc
+        .get("publisher")
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let language = doc
+        .get("language")
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    let categories = merge_categories(&[
+        as_string_list(doc.get("subject")),
+        as_string_list(doc.get("subject_facet")),
+        as_string_list(doc.get("subject_key")),
+    ]);
+
+    let (mut series, mut series_position) =
+        extract_series(doc.get("series").or_else(|| doc.get("series_name")));
+    if series.is_none() {
+        (series, series_position) = infer_series_from_title(title.as_deref());
+    }
+
+    let cover_url = openlibrary_cover_url(&ids);
+
+    Candidate {
+        source: "openlibrary".to_string(),
+        title,
+        authors,
+        year,
+        publisher,
+        language,
+        ids,
+        cover_url,
+        pages,
+        author_ids: BTreeMap::new(),
+        categories,
+        series,
+        series_position,
+        payload_json: serde_json::to_string(doc).ok(),
+    }
+}

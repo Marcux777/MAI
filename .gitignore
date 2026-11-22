@@ -47,3 +47,6 @@ sample_data/**
 !tmpdb/.gitkeep
 !var/data/.gitkeep
 !var/uploads/.gitkeep
+
+# Rust build artifacts
+rust/target/

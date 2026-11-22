@@ -1,0 +1,19 @@
+[package]
+name = "mai-extract"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+lopdf.workspace = true
+mai-core = { path = "../mai-core" }
+quick-xml.workspace = true
+regex.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true

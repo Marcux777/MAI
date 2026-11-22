@@ -1,0 +1,195 @@
+{
+  "schema_version": 1,
+  "count": 13,
+  "entries": [
+    {
+      "path": "beta_pack/.gitkeep",
+      "size_bytes": 46,
+      "sha256": "fcbaa0a7afe681991195299e1c23e16845ea0b2ddba78003901821c3ecd2ae29",
+      "metadata": {
+        "title": ".gitkeep",
+        "authors": [],
+        "identifiers": [],
+        "language": null,
+        "year": null,
+        "pages": null
+      }
+    },
+    {
+      "path": "beta_pack/aventuras_em_marte__joana_lima.pdf",
+      "size_bytes": 1023,
+      "sha256": "06ff443b85b0c73a325bb93b69d944c28e55cca2f730f75224b34a8918b0d05c",
+      "metadata": {
+        "title": "Aventuras em Marte: Autor: Joana Lima Ano: 2020",
+        "authors": [],
+        "identifiers": [],
+        "language": null,
+        "year": null,
+        "pages": 1
+      }
+    },
+    {
+      "path": "beta_pack/crônicas_de_orion__ana_becker.epub",
+      "size_bytes": 3064,
+      "sha256": "0bff72d10f3e29d2d323993fc31544844bfe71421a1536c9b1c22d262fd0c7ed",
+      "metadata": {
+        "title": "Crônicas de Orion",
+        "authors": [
+          "Ana Becker"
+        ],
+        "identifiers": [
+          "demo-crôni"
+        ],
+        "language": "pt-BR",
+        "year": null,
+        "pages": 1
+      }
+    },
+    {
+      "path": "beta_pack/crônicas_urbanas__mariana_azevedo.pdf",
+      "size_bytes": 1022,
+      "sha256": "03599128b092868abca41b75599049b0fbba516f0ec0e68a53bf9917a1aa76bc",
+      "metadata": {
+        "title": "Crônicas Urbanas: Autor: Mariana Azevedo Ano: 2011",
+        "authors": [],
+        "identifiers": [],
+        "language": null,
+        "year": null,
+        "pages": 1
+      }
+    },
+    {
+      "path": "beta_pack/crônicas_urbanas__ricardo_azevedo.epub",
+      "size_bytes": 3064,
+      "sha256": "fa53521b3cf1062f51342695286e13d7c83556525f39a45eb3084da3692019be",
+      "metadata": {
+        "title": "Crônicas Urbanas",
+        "authors": [
+          "Ricardo Azevedo"
+        ],
+        "identifiers": [
+          "demo-crôni"
+        ],
+        "language": "pt-BR",
+        "year": null,
+        "pages": 1
+      }
+    },
+    {
+      "path": "beta_pack/códigos_esquecidos__ana_becker.pdf",
+      "size_bytes": 1022,
+      "sha256": "f317bf10f3b56f02579de6665ad43f82a823c833fb1bc967e4ae755cd4aaf01c",
+      "metadata": {
+        "title": "Códigos Esquecidos: Autor: Ana Becker Ano: 2014",
+        "authors": [],
+        "identifiers": [],
+        "language": null,
+        "year": null,
+        "pages": 1
+      }
+    },
+    {
+      "path": "beta_pack/guia_das_constelações__miguel_neto.epub",
+      "size_bytes": 3088,
+      "sha256": "a5603f7469a27dea0a48b6c5a03c38aaf706f6a4042bc9465143cb785fce6222",
+      "metadata": {
+        "title": "Guia das Constelações",
+        "authors": [
+          "Miguel Neto"
+        ],
+        "identifiers": [
+          "demo-guia "
+        ],
+        "language": "pt-BR",
+        "year": null,
+        "pages": 1
+      }
+    },
+    {
+      "path": "beta_pack/história_dos_algoritmos__caio_prado.pdf",
+      "size_bytes": 1051,
+      "sha256": "e0669c00c7f5e466f7f98c9b657a97b0b14e9e74e09e755c0835965360a1e4e7",
+      "metadata": {
+        "title": "História dos Algoritmos: Autor: Caio Prado Ano: 2018",
+        "authors": [],
+        "identifiers": [],
+        "language": null,
+        "year": null,
+        "pages": 1
+      }
+    },
+    {
+      "path": "beta_pack/manual_do_jardineiro__lia_campos.epub",
+      "size_bytes": 3072,
+      "sha256": "689bf0d4ede814560a481dc173aff3dd453d358c18ece868395981fcc6b70623",
+      "metadata": {
+        "title": "Manual do Jardineiro",
+        "authors": [
+          "Lia Campos"
+        ],
+        "identifiers": [
+          "demo-manua"
+        ],
+        "language": "pt-BR",
+        "year": null,
+        "pages": 1
+      }
+    },
+    {
+      "path": "beta_pack/mistérios_de_fobos__ricardo_azevedo.pdf",
+      "size_bytes": 1026,
+      "sha256": "09a635caa553e2fe96f41e49a21091ee4c19f12d1db4dbd4d9b8d9e229f8ee8c",
+      "metadata": {
+        "title": "Mistérios de Fobos: Autor: Ricardo Azevedo Ano: 2019",
+        "authors": [],
+        "identifiers": [],
+        "language": null,
+        "year": null,
+        "pages": 1
+      }
+    },
+    {
+      "path": "beta_pack/sombras_de_saturno__carlos_dias.pdf",
+      "size_bytes": 1022,
+      "sha256": "ba0b6489c77c01e8928e1d3919f872706b81a3578d00308cb8abe8da8d07c83a",
+      "metadata": {
+        "title": "Sombras de Saturno: Autor: Carlos Dias Ano: 2023",
+        "authors": [],
+        "identifiers": [],
+        "language": null,
+        "year": null,
+        "pages": 1
+      }
+    },
+    {
+      "path": "beta_pack/sombras_de_saturno__joana_lima.epub",
+      "size_bytes": 3062,
+      "sha256": "1db828500222640b62595fa9b4dddb9f629950ab97a8a6343eddd67385770718",
+      "metadata": {
+        "title": "Sombras de Saturno",
+        "authors": [
+          "Joana Lima"
+        ],
+        "identifiers": [
+          "demo-sombr"
+        ],
+        "language": "pt-BR",
+        "year": null,
+        "pages": 1
+      }
+    },
+    {
+      "path": "beta_pack/tratado_dos_ventos__helena_prado.pdf",
+      "size_bytes": 1024,
+      "sha256": "3e9843fdc3ea49070d16b251241ea772af314af0039b65c614d680528e496c98",
+      "metadata": {
+        "title": "Tratado dos Ventos: Autor: Helena Prado Ano: 2010",
+        "authors": [],
+        "identifiers": [],
+        "language": null,
+        "year": null,
+        "pages": 1
+      }
+    }
+  ]
+}

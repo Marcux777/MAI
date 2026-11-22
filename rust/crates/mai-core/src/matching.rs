@@ -1,0 +1,592 @@
+use std::collections::BTreeSet;
+
+use crate::domain::{Candidate, LocalMetadata, ReconcileOutcome, ScoredCandidate};
+use crate::isbn::isbn13;
+use crate::text::normalize;
+
+pub const ACCEPT_THRESHOLD: f64 = 0.85;
+pub const REVIEW_MIN_SCORE: f64 = 0.65;
+const UNBASE_SCALE: f64 = 0.95;
+
+/// Computes Longest Common Subsequence length over `char` slices in O(N*M) time, O(min(N,M)) space.
+fn lcs_len(a: &[char], b: &[char]) -> usize {
+    if a.is_empty() || b.is_empty() {
+        return 0;
+    }
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let mut prev = vec![0usize; short.len() + 1];
+    let mut curr = vec![0usize; short.len() + 1];
+    for &lc in long {
+        for (j, &sc) in short.iter().enumerate() {
+            curr[j + 1] = if lc == sc {
+                prev[j] + 1
+            } else {
+                prev[j + 1].max(curr[j])
+            };
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[short.len()]
+}
+
+fn ratio_chars(a: &[char], b: &[char]) -> f64 {
+    let total = a.len() + b.len();
+    if total == 0 {
+        return 1.0;
+    }
+    let lcs = lcs_len(a, b);
+    (2 * lcs) as f64 / total as f64
+}
+
+/// RapidFuzz `fuzz.ratio(s1, s2) / 100.0` without implicit preprocessing.
+pub fn ratio(s1: &str, s2: &str) -> f64 {
+    let a: Vec<char> = s1.chars().collect();
+    let b: Vec<char> = s2.chars().collect();
+    ratio_chars(&a, &b)
+}
+
+/// RapidFuzz `fuzz.partial_ratio(s1, s2) / 100.0` without implicit preprocessing.
+/// Checks all windows of length `shorter.len()` in `longer`, plus shorter prefix/suffix edge windows
+/// up to `shorter.len()` (matching RapidFuzz's `partial_ratio_impl`).
+pub fn partial_ratio(s1: &str, s2: &str) -> f64 {
+    let a: Vec<char> = s1.chars().collect();
+    let b: Vec<char> = s2.chars().collect();
+    partial_ratio_chars(&a, &b)
+}
+
+fn partial_ratio_directional(shorter: &[char], longer: &[char]) -> f64 {
+    let n = shorter.len();
+    let m = longer.len();
+    let mut best = 0.0_f64;
+
+    // Sliding windows of full length n
+    for start in 0..=(m - n) {
+        let score = ratio_chars(shorter, &longer[start..start + n]);
+        if score > best {
+            best = score;
+            if best >= 1.0 {
+                return 1.0;
+            }
+        }
+    }
+
+    // Prefix and suffix edge windows of longer (length 1..n)
+    for len in 1..n {
+        let score = ratio_chars(shorter, &longer[..len]);
+        if score > best {
+            best = score;
+        }
+        let suffix_score = ratio_chars(shorter, &longer[m - len..]);
+        if suffix_score > best {
+            best = suffix_score;
+        }
+    }
+
+    best
+}
+
+fn partial_ratio_chars(a: &[char], b: &[char]) -> f64 {
+    if a.is_empty() && b.is_empty() {
+        return 1.0;
+    }
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    if a.len() == b.len() {
+        return partial_ratio_directional(a, b).max(partial_ratio_directional(b, a));
+    }
+    let (shorter, longer) = if a.len() < b.len() { (a, b) } else { (b, a) };
+    partial_ratio_directional(shorter, longer)
+}
+
+fn sorted_tokens(s: &str) -> Vec<String> {
+    let mut tokens: Vec<String> = s.split_whitespace().map(|t| t.to_string()).collect();
+    tokens.sort();
+    tokens
+}
+
+/// RapidFuzz `fuzz.token_sort_ratio(s1, s2) / 100.0` without implicit preprocessing.
+pub fn token_sort_ratio(s1: &str, s2: &str) -> f64 {
+    if s1.is_empty() && s2.is_empty() {
+        return 1.0;
+    }
+    let t1 = sorted_tokens(s1).join(" ");
+    let t2 = sorted_tokens(s2).join(" ");
+    if t1.is_empty() && t2.is_empty() {
+        return 1.0;
+    }
+    ratio(&t1, &t2)
+}
+
+fn partial_token_sort_ratio(s1: &str, s2: &str) -> f64 {
+    if s1.is_empty() && s2.is_empty() {
+        return 1.0;
+    }
+    let t1 = sorted_tokens(s1).join(" ");
+    let t2 = sorted_tokens(s2).join(" ");
+    partial_ratio(&t1, &t2)
+}
+
+fn token_set_parts(s1: &str, s2: &str) -> (String, String, String) {
+    let set1: BTreeSet<&str> = s1.split_whitespace().collect();
+    let set2: BTreeSet<&str> = s2.split_whitespace().collect();
+    let inter: Vec<&str> = set1.intersection(&set2).copied().collect();
+    let diff1: Vec<&str> = set1.difference(&set2).copied().collect();
+    let diff2: Vec<&str> = set2.difference(&set1).copied().collect();
+
+    let sect = inter.join(" ");
+    let mut s1_combined = sect.clone();
+    if !diff1.is_empty() {
+        if !s1_combined.is_empty() {
+            s1_combined.push(' ');
+        }
+        s1_combined.push_str(&diff1.join(" "));
+    }
+    let mut s2_combined = sect.clone();
+    if !diff2.is_empty() {
+        if !s2_combined.is_empty() {
+            s2_combined.push(' ');
+        }
+        s2_combined.push_str(&diff2.join(" "));
+    }
+    (sect, s1_combined, s2_combined)
+}
+
+fn token_set_ratio(s1: &str, s2: &str) -> f64 {
+    let (sect, c1, c2) = token_set_parts(s1, s2);
+    if sect.is_empty() && c1.is_empty() && c2.is_empty() {
+        return 1.0;
+    }
+    let mut best = ratio(&c1, &c2);
+    if !sect.is_empty() {
+        best = best.max(ratio(&sect, &c1)).max(ratio(&sect, &c2));
+    }
+    best
+}
+
+fn partial_token_set_ratio(s1: &str, s2: &str) -> f64 {
+    let set1: BTreeSet<&str> = s1.split_whitespace().collect();
+    let set2: BTreeSet<&str> = s2.split_whitespace().collect();
+    if !set1.is_disjoint(&set2) {
+        return 1.0;
+    }
+    let (sect, c1, c2) = token_set_parts(s1, s2);
+    if sect.is_empty() && c1.is_empty() && c2.is_empty() {
+        return 1.0;
+    }
+    partial_ratio(&c1, &c2)
+}
+
+/// Faithful port of `rapidfuzz.fuzz.WRatio(s1, s2) / 100.0` without implicit preprocessing.
+pub fn wratio(s1: &str, s2: &str) -> f64 {
+    if s1.is_empty() || s2.is_empty() {
+        return 0.0;
+    }
+    let len1 = s1.chars().count();
+    let len2 = s2.chars().count();
+    let len_ratio = (len1.max(len2) as f64) / (len1.min(len2) as f64);
+
+    let mut best = ratio(s1, s2);
+    if len_ratio < 1.5 {
+        let tsor = token_sort_ratio(s1, s2) * UNBASE_SCALE;
+        let tser = token_set_ratio(s1, s2) * UNBASE_SCALE;
+        best = best.max(tsor).max(tser);
+        return best;
+    }
+
+    let partial_scale = if len_ratio > 8.0 { 0.6 } else { 0.9 };
+    let pr = partial_ratio(s1, s2) * partial_scale;
+    let ptsor = partial_token_sort_ratio(s1, s2) * UNBASE_SCALE * partial_scale;
+    let ptser = partial_token_set_ratio(s1, s2) * UNBASE_SCALE * partial_scale;
+    best.max(pr).max(ptsor).max(ptser)
+}
+
+pub fn score_candidate(local: &LocalMetadata, candidate: &Candidate) -> (f64, f64, f64) {
+    let local_isbn = local.identifiers.iter().find_map(|raw| isbn13(raw));
+    let remote_isbn = candidate.ids.get("ISBN13");
+    if let (Some(l_isbn), Some(r_isbn)) = (local_isbn.as_deref(), remote_isbn.map(|s| s.as_str())) {
+        if l_isbn == r_isbn {
+            return (1.0, 1.0, 1.0);
+        }
+    }
+
+    let mut score = 0.0;
+    let mut title_sim = 0.0;
+    let mut author_sim = 0.0;
+
+    if let (Some(lt), Some(ct)) = (
+        local.title.as_deref().filter(|s| !s.is_empty()),
+        candidate.title.as_deref().filter(|s| !s.is_empty()),
+    ) {
+        title_sim = wratio(&normalize(lt), &normalize(ct));
+        score += 0.35 * title_sim;
+    }
+
+    if !local.authors.is_empty() && !candidate.authors.is_empty() {
+        author_sim = token_sort_ratio(&local.authors.join(" "), &candidate.authors.join(" "));
+        score += 0.35 * author_sim;
+    }
+
+    if let (Some(ly), Some(cy)) = (local.year, candidate.year) {
+        if (ly - cy).abs() <= 1 {
+            score += 0.10;
+        }
+    }
+
+    if let (Some(ll), Some(cl)) = (
+        local.language.as_deref().filter(|s| !s.is_empty()),
+        candidate.language.as_deref().filter(|s| !s.is_empty()),
+    ) {
+        if normalize(ll) == normalize(cl) {
+            score += 0.05;
+        }
+    }
+
+    if candidate
+        .publisher
+        .as_deref()
+        .is_some_and(|p| !p.is_empty())
+    {
+        score += 0.05;
+    }
+
+    (score, title_sim, author_sim)
+}
+
+pub fn reconcile(mut scored: Vec<ScoredCandidate>) -> ReconcileOutcome {
+    if scored.is_empty() {
+        return ReconcileOutcome {
+            chosen: None,
+            top_score: 0.0,
+            ranked: Vec::new(),
+            needs_review: false,
+        };
+    }
+
+    // Normalize non-finite scores and -0.0 before stable descending sort.
+    for item in &mut scored {
+        if !item.score.is_finite() || item.score == 0.0 {
+            item.score = 0.0;
+        }
+    }
+    // `slice::sort_by` is guaranteed stable in Rust, preserving original order on ties.
+    scored.sort_by(|a, b| b.score.total_cmp(&a.score));
+
+    let top_score = scored[0].score;
+    let margin_accept = scored[0].title_sim >= 0.95
+        && scored[0].author_sim >= 0.95
+        && (scored.len() < 2 || (scored[0].score - scored[1].score) >= 0.05);
+
+    if top_score >= ACCEPT_THRESHOLD || margin_accept {
+        let chosen = Some(scored[0].candidate.clone());
+        return ReconcileOutcome {
+            chosen,
+            top_score,
+            ranked: scored,
+            needs_review: false,
+        };
+    }
+
+    let needs_review = (REVIEW_MIN_SCORE..ACCEPT_THRESHOLD).contains(&top_score);
+    ReconcileOutcome {
+        chosen: None,
+        top_score,
+        ranked: scored,
+        needs_review,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    use serde::Deserialize;
+
+    use crate::domain::{Candidate, LocalMetadata, ScoredCandidate};
+
+    use super::{partial_ratio, ratio, reconcile, score_candidate, token_sort_ratio, wratio};
+
+    #[derive(Deserialize)]
+    struct GoldenFile {
+        fuzz_cases: Vec<FuzzCase>,
+        candidate_cases: Vec<CandidateCase>,
+    }
+
+    #[derive(Deserialize)]
+    struct FuzzCase {
+        a: String,
+        b: String,
+        norm_a: String,
+        norm_b: String,
+        ratio: f64,
+        partial_ratio: f64,
+        token_sort_ratio: f64,
+        wratio: f64,
+        norm_wratio: f64,
+    }
+
+    #[derive(Deserialize)]
+    struct CandidateCase {
+        name: String,
+        local: LocalMetadataInput,
+        candidate: CandidateInput,
+        expected: ExpectedScore,
+    }
+
+    #[derive(Deserialize)]
+    struct LocalMetadataInput {
+        title: Option<String>,
+        authors: Vec<String>,
+        identifiers: Vec<String>,
+        year: Option<i32>,
+        language: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct CandidateInput {
+        source: String,
+        title: Option<String>,
+        authors: Vec<String>,
+        ids: BTreeMap<String, String>,
+        year: Option<i32>,
+        language: Option<String>,
+        publisher: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct ExpectedScore {
+        score: f64,
+        title_sim: f64,
+        author_sim: f64,
+    }
+
+    #[test]
+    fn golden_corpus_matches_rapidfuzz_within_1e_4() {
+        let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tests/fixtures/scoring_golden.json");
+        let content = std::fs::read_to_string(&fixture_path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", fixture_path.display()));
+        let golden: GoldenFile = serde_json::from_str(&content).unwrap();
+        assert!(golden.fuzz_cases.len() >= 100);
+
+        for case in &golden.fuzz_cases {
+            let r = ratio(&case.a, &case.b);
+            assert!(
+                (r - case.ratio).abs() <= 1e-4,
+                "ratio mismatch for ({:?}, {:?}): rust={r} py={}",
+                case.a,
+                case.b,
+                case.ratio
+            );
+
+            let pr = partial_ratio(&case.a, &case.b);
+            assert!(
+                (pr - case.partial_ratio).abs() <= 1e-4,
+                "partial_ratio mismatch for ({:?}, {:?}): rust={pr} py={}",
+                case.a,
+                case.b,
+                case.partial_ratio
+            );
+
+            let tsr = token_sort_ratio(&case.a, &case.b);
+            assert!(
+                (tsr - case.token_sort_ratio).abs() <= 1e-4,
+                "token_sort_ratio mismatch for ({:?}, {:?}): rust={tsr} py={}",
+                case.a,
+                case.b,
+                case.token_sort_ratio
+            );
+
+            let wr = wratio(&case.a, &case.b);
+            assert!(
+                (wr - case.wratio).abs() <= 1e-4,
+                "wratio mismatch for ({:?}, {:?}): rust={wr} py={}",
+                case.a,
+                case.b,
+                case.wratio
+            );
+
+            let nwr = wratio(&case.norm_a, &case.norm_b);
+            assert!(
+                (nwr - case.norm_wratio).abs() <= 1e-4,
+                "norm_wratio mismatch for ({:?}, {:?}): rust={nwr} py={}",
+                case.norm_a,
+                case.norm_b,
+                case.norm_wratio
+            );
+        }
+
+        for case in &golden.candidate_cases {
+            let local = LocalMetadata {
+                title: case.local.title.clone(),
+                authors: case.local.authors.clone(),
+                identifiers: case.local.identifiers.clone(),
+                language: case.local.language.clone(),
+                year: case.local.year,
+                pages: None,
+            };
+            let cand = Candidate {
+                source: case.candidate.source.clone(),
+                title: case.candidate.title.clone(),
+                authors: case.candidate.authors.clone(),
+                year: case.candidate.year,
+                publisher: case.candidate.publisher.clone(),
+                language: case.candidate.language.clone(),
+                ids: case.candidate.ids.clone(),
+                cover_url: None,
+                pages: None,
+                author_ids: BTreeMap::new(),
+                categories: Vec::new(),
+                series: None,
+                series_position: None,
+                payload_json: None,
+            };
+            let (s, ts, asim) = score_candidate(&local, &cand);
+            assert!(
+                (s - case.expected.score).abs() <= 1e-4
+                    && (ts - case.expected.title_sim).abs() <= 1e-4
+                    && (asim - case.expected.author_sim).abs() <= 1e-4,
+                "candidate case '{}' mismatch: rust=({s}, {ts}, {asim}) py=({}, {}, {})",
+                case.name,
+                case.expected.score,
+                case.expected.title_sim,
+                case.expected.author_sim
+            );
+        }
+    }
+
+    #[test]
+    fn reconcile_auto_accept_margin_and_review_interval() {
+        let local = LocalMetadata {
+            title: Some("Compilers: Principles, Techniques, and Tools".to_string()),
+            authors: vec![
+                "Alfred V. Aho".to_string(),
+                "Monica S. Lam".to_string(),
+                "Ravi Sethi".to_string(),
+                "Jeffrey D. Ullman".to_string(),
+            ],
+            identifiers: vec![],
+            language: None,
+            year: None,
+            pages: None,
+        };
+        let top = Candidate {
+            source: "dummy".to_string(),
+            title: Some("Compilers: Principles, Techniques, and Tools".to_string()),
+            authors: vec![
+                "Jeffrey D. Ullman".to_string(),
+                "Alfred V. Aho".to_string(),
+                "Monica S. Lam".to_string(),
+                "Ravi Sethi".to_string(),
+            ],
+            year: None,
+            publisher: Some("Pearson".to_string()),
+            language: None,
+            ids: BTreeMap::new(),
+            cover_url: None,
+            pages: None,
+            author_ids: BTreeMap::new(),
+            categories: vec![],
+            series: None,
+            series_position: None,
+            payload_json: None,
+        };
+        let weaker = Candidate {
+            authors: vec!["Alfred V. Aho".to_string()],
+            ..top.clone()
+        };
+
+        let (s1, ts1, as1) = score_candidate(&local, &top);
+        let (s2, ts2, as2) = score_candidate(&local, &weaker);
+        let outcome = reconcile(vec![
+            ScoredCandidate {
+                stage: "search".to_string(),
+                candidate: top.clone(),
+                score: s1,
+                title_sim: ts1,
+                author_sim: as1,
+            },
+            ScoredCandidate {
+                stage: "search".to_string(),
+                candidate: weaker,
+                score: s2,
+                title_sim: ts2,
+                author_sim: as2,
+            },
+        ]);
+        assert_eq!(outcome.chosen, Some(top));
+        assert!(outcome.top_score < 0.85);
+        assert!(!outcome.needs_review);
+
+        // Verify [0.65, 0.85) review queue boundary
+        let dummy = Candidate {
+            source: "s".to_string(),
+            title: Some("X".to_string()),
+            authors: vec![],
+            year: None,
+            publisher: None,
+            language: None,
+            ids: BTreeMap::new(),
+            cover_url: None,
+            pages: None,
+            author_ids: BTreeMap::new(),
+            categories: vec![],
+            series: None,
+            series_position: None,
+            payload_json: None,
+        };
+        let r_845 = reconcile(vec![ScoredCandidate {
+            stage: "s".to_string(),
+            candidate: dummy.clone(),
+            score: 0.845,
+            title_sim: 0.8,
+            author_sim: 0.8,
+        }]);
+        assert!(r_845.chosen.is_none());
+        assert!(r_845.needs_review);
+
+        let r_649 = reconcile(vec![ScoredCandidate {
+            stage: "s".to_string(),
+            candidate: dummy,
+            score: 0.649,
+            title_sim: 0.6,
+            author_sim: 0.6,
+        }]);
+        assert!(r_649.chosen.is_none());
+        assert!(!r_649.needs_review);
+    }
+
+    #[test]
+    fn reconcile_preserves_order_on_tie_and_sanitizes_nan() {
+        let mk = |source: &str, score: f64| ScoredCandidate {
+            stage: "search".to_string(),
+            candidate: Candidate {
+                source: source.to_string(),
+                title: Some(format!("Title {source}")),
+                authors: vec![],
+                year: None,
+                publisher: None,
+                language: None,
+                ids: BTreeMap::new(),
+                cover_url: None,
+                pages: None,
+                author_ids: BTreeMap::new(),
+                categories: vec![],
+                series: None,
+                series_position: None,
+                payload_json: None,
+            },
+            score,
+            title_sim: 0.80,
+            author_sim: 0.80,
+        };
+
+        let out = reconcile(vec![mk("first", 0.75), mk("second", 0.75), mk("nan", f64::NAN)]);
+        assert_eq!(out.ranked[0].candidate.source, "first");
+        assert_eq!(out.ranked[1].candidate.source, "second");
+        assert_eq!(out.ranked[2].candidate.source, "nan");
+        assert_eq!(out.ranked[2].score, 0.0);
+        assert!(out.needs_review);
+    }
+}

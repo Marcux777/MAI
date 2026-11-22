@@ -1,0 +1,126 @@
+pub mod epub;
+pub mod hash;
+pub mod mobi;
+pub mod ocr;
+pub mod pdf;
+
+use std::path::Path;
+
+use mai_core::domain::ExtractedMetadata;
+use mai_core::ports::{FileExtractor, PortError};
+
+pub use hash::compute_sha256;
+
+#[derive(Debug, Clone)]
+pub struct ExtractConfig {
+    pub ebook_chars_per_page: usize,
+    pub pdftotext_enabled: bool,
+    pub pdftotext_timeout_seconds: f64,
+    pub pdf_ocr_enabled: bool,
+    pub pdf_ocr_lang: String,
+    pub pdf_ocr_max_pages: usize,
+    pub pdf_ocr_dpi: u32,
+    pub pdf_ocr_timeout_seconds: f64,
+    pub pdf_ocr_trigger_text_chars: usize,
+}
+
+impl Default for ExtractConfig {
+    fn default() -> Self {
+        Self {
+            ebook_chars_per_page: 2400,
+            pdftotext_enabled: true,
+            pdftotext_timeout_seconds: 10.0,
+            pdf_ocr_enabled: false,
+            pdf_ocr_lang: "eng".to_string(),
+            pdf_ocr_max_pages: 3,
+            pdf_ocr_dpi: 200,
+            pdf_ocr_timeout_seconds: 10.0,
+            pdf_ocr_trigger_text_chars: 40,
+        }
+    }
+}
+
+impl ExtractConfig {
+    pub fn from_env() -> Self {
+        let mut cfg = Self::default();
+        if let Ok(val) = std::env::var("MAI_EBOOK_CHARS_PER_PAGE") {
+            if let Ok(n) = val.parse() {
+                cfg.ebook_chars_per_page = n;
+            }
+        }
+        if let Ok(val) = std::env::var("MAI_PDF_OCR_ENABLED") {
+            cfg.pdf_ocr_enabled = matches!(val.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on");
+        }
+        if let Ok(val) = std::env::var("MAI_PDF_OCR_LANG") {
+            if !val.trim().is_empty() {
+                cfg.pdf_ocr_lang = val;
+            }
+        }
+        if let Ok(val) = std::env::var("MAI_PDF_OCR_MAX_PAGES") {
+            if let Ok(n) = val.parse() {
+                cfg.pdf_ocr_max_pages = n;
+            }
+        }
+        if let Ok(val) = std::env::var("MAI_PDF_OCR_DPI") {
+            if let Ok(n) = val.parse() {
+                cfg.pdf_ocr_dpi = n;
+            }
+        }
+        if let Ok(val) = std::env::var("MAI_PDF_OCR_TIMEOUT_SECONDS") {
+            if let Ok(n) = val.parse() {
+                cfg.pdf_ocr_timeout_seconds = n;
+            }
+        }
+        if let Ok(val) = std::env::var("MAI_PDF_OCR_TRIGGER_TEXT_CHARS") {
+            if let Ok(n) = val.parse() {
+                cfg.pdf_ocr_trigger_text_chars = n;
+            }
+        }
+        cfg
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LocalFileExtractor {
+    config: ExtractConfig,
+}
+
+impl LocalFileExtractor {
+    pub fn new(config: ExtractConfig) -> Self {
+        Self { config }
+    }
+}
+
+impl FileExtractor for LocalFileExtractor {
+    fn extract(&self, path: &str) -> Result<ExtractedMetadata, PortError> {
+        let p = Path::new(path);
+        if !p.exists() {
+            return Err(PortError::NotFound(format!("arquivo não encontrado: {path}")));
+        }
+
+        let ext = p
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| format!(".{}", s.to_ascii_lowercase()))
+            .unwrap_or_default();
+
+        match ext.as_str() {
+            ".epub" => epub::extract_epub_meta(p, self.config.ebook_chars_per_page),
+            ".pdf" => pdf::extract_pdf_meta(p, &self.config),
+            ".mobi" | ".azw" | ".azw3" => mobi::extract_mobi_meta(p),
+            _ => Ok(ExtractedMetadata {
+                title: p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_string()),
+                authors: Vec::new(),
+                identifiers: Vec::new(),
+                language: None,
+                year: None,
+                pages: None,
+                format: None,
+                drm: false,
+            }),
+        }
+    }
+}
