@@ -1,0 +1,42 @@
+[package]
+name = "mai-cli"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+test-failpoints = ["mai-api/test-failpoints", "mai-runtime/test-failpoints"]
+
+[dependencies]
+dotenvy = "0.15"
+axum.workspace = true
+clap.workspace = true
+mai-api = { path = "../mai-api" }
+mai-core = { path = "../mai-core" }
+mai-db = { path = "../mai-db" }
+mai-extract = { path = "../mai-extract" }
+mai-providers = { path = "../mai-providers" }
+mai-runtime = { path = "../mai-runtime" }
+serde_json.workspace = true
+tokio.workspace = true
+
+[[bin]]
+name = "mai-api"
+path = "src/bin/mai-api.rs"
+
+[[bin]]
+name = "mai-init-db"
+path = "src/bin/mai-init-db.rs"
+
+[[bin]]
+name = "mai-import"
+path = "src/bin/mai-import.rs"
+
+[[bin]]
+name = "mai-organize"
+path = "src/bin/mai-organize.rs"
+
+[[bin]]
+name = "mai-social"
+path = "src/bin/mai-social.rs"

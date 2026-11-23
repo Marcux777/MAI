@@ -347,6 +347,19 @@ impl<'a> SqliteOrganizeStore<'a> {
         })
     }
 
+    /// Like `mark_op_failed` but keeps `displaced_file_id`/`displaced_keep_path`, so a later
+    /// rollback can still find the occupant moved to `.mai.keep` (used by crash reconciliation).
+    pub fn mark_op_failed_keep_links(&self, op_id: i64, error_code: &str) -> Result<(), PortError> {
+        self.pool.write_immediate(|conn| {
+            conn.execute(
+                "UPDATE organize_op SET status = 'failed', error = ?1 WHERE id = ?2",
+                params![error_code, op_id],
+            )
+            .map_err(|e| PortError::Storage(e.to_string()))?;
+            Ok(())
+        })
+    }
+
     #[allow(clippy::type_complexity)]
     pub fn find_file_by_path(&self, path: &str) -> Result<Option<(i64, Option<i64>, Option<String>)>, PortError> {
         self.pool.read(|conn| {
@@ -366,6 +379,22 @@ impl<'a> SqliteOrganizeStore<'a> {
                 "SELECT path FROM file WHERE id = ?1",
                 params![file_id],
                 |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| PortError::Storage(e.to_string()))
+        })
+    }
+
+    /// Catalogue path and stored SHA-256 of a file (identity proof for `.mai.keep` returns).
+    pub fn get_file_path_and_sha(
+        &self,
+        file_id: i64,
+    ) -> Result<Option<(String, Option<String>)>, PortError> {
+        self.pool.read(|conn| {
+            conn.query_row(
+                "SELECT path, sha256 FROM file WHERE id = ?1",
+                params![file_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .map_err(|e| PortError::Storage(e.to_string()))

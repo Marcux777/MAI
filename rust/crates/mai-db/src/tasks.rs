@@ -135,7 +135,8 @@ impl TaskStore for SqliteTaskStore<'_> {
         let now = now_utc_sqlite();
         self.pool.write_immediate(|conn| {
             conn.execute(
-                "UPDATE task SET status = ?1, result_json = ?2, finished_at = ?3 WHERE id = ?4",
+                "UPDATE task SET status = ?1, result_json = ?2, finished_at = ?3
+                 WHERE id = ?4 AND status = 'running'",
                 params![status, result_json, &now, id],
             )
             .map_err(|e| PortError::Storage(e.to_string()))?;

@@ -1,0 +1,205 @@
+//! Composition root of the Rust binaries.
+//!
+//! Process-exclusion note (C3): `mai-import` (including `--watch`) and `mai-organize
+//! apply|rollback` take the same `<db_dir>/.mai-worker.lock` flock as `mai-api`; with the API
+//! running they are refused (`worker_lock_held`). Use `POST /import/scan` or the organize routes
+//! of the running API instead; a live `mai-import --watch` likewise prevents `mai-api` from starting.
+
+use mai_api::{
+    auth::{is_loopback_addrs, AuthState},
+    config::ApiConfig,
+    security::BrowserBoundary,
+    state::AppState,
+};
+use mai_core::ports::{FileExtractor, MetadataProvider};
+use mai_db::DbPool;
+use mai_runtime::{OperationLock, TaskQueueConfig, TaskQueueRuntime, WatcherManager};
+use std::{
+    sync::{atomic::AtomicUsize, Arc},
+    time::Duration,
+};
+
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
+
+pub fn pool(cfg: &ApiConfig) -> Result<Arc<DbPool>, Error> {
+    if let Some(parent) = cfg.db_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    Ok(Arc::new(DbPool::open(&cfg.db_path, 4)?))
+}
+
+pub fn providers() -> Vec<Arc<dyn MetadataProvider>> {
+    let cfg = mai_providers::ProviderConfig::from_env();
+    vec![
+        Arc::new(cfg.openlibrary()),
+        Arc::new(cfg.google_books()),
+        Arc::new(cfg.bookbrainz()),
+    ]
+}
+
+pub async fn serve(mut cfg: ApiConfig) -> Result<(), Error> {
+    let listener = tokio::net::TcpListener::bind((cfg.api_host.as_str(), cfg.api_port)).await?;
+    let addr = listener.local_addr()?;
+    cfg.api_port = addr.port();
+    let auth = Arc::new(AuthState::from_boot(&cfg, &[addr])?);
+    let boundary = Arc::new(BrowserBoundary {
+        effective_scheme: if cfg.behind_tls_proxy {
+            "https"
+        } else {
+            "http"
+        },
+        is_loopback: is_loopback_addrs(&[addr]) && !cfg.behind_tls_proxy,
+        bound_ports: [addr.port()].into_iter().collect(),
+        allowed_hosts: cfg.allowed_hosts.clone(),
+        cors_origins: cfg.cors_origins.clone(),
+    });
+    let pool = pool(&cfg)?;
+    let roots = cfg.build_authorized_roots();
+    let op_lock = OperationLock::default();
+    let extractor: Arc<dyn FileExtractor> = Arc::new(mai_extract::LocalFileExtractor::new(
+        mai_extract::ExtractConfig::from_env(),
+    ));
+    let providers = providers();
+    let (p, r, l, e, ps) = (
+        pool.clone(),
+        roots.clone(),
+        op_lock.clone(),
+        extractor.clone(),
+        providers.clone(),
+    );
+    let watcher = WatcherManager::new(
+        Duration::from_millis(250),
+        Arc::new(move |path| {
+            let refs: Vec<&dyn MetadataProvider> = ps.iter().map(|p| p.as_ref()).collect();
+            if mai_runtime::ingest::ingest_file_blocking(&p, &r, &l, e.as_ref(), &refs, &path, None)
+                .is_err()
+            {
+                // Sanitized: no path or OS error text in the log (REQ15).
+                log_event("WARN", "watcher_ingest_failed");
+            }
+        }),
+        None,
+    );
+    let queue = Arc::new(
+        TaskQueueRuntime::start(
+            pool.clone(),
+            roots.clone(),
+            op_lock.clone(),
+            Some(watcher.clone()),
+            extractor.clone(),
+            providers.clone(),
+            TaskQueueConfig {
+                max_attempts: cfg.task_max_attempts,
+                ..Default::default()
+            },
+        )
+        .inspect_err(|e| {
+            if matches!(e, mai_runtime::error::RuntimeError::WorkerLockHeld) {
+                log_event("ERROR", "worker_lock_held");
+            }
+        })?,
+    );
+    // Boot order: `TaskQueueRuntime::start` ran `boot_reconcile` above while the watcher had no
+    // paths, so no `watcher_state` is restored there; the watcher is started here from the
+    // process configuration (MAI_WATCH_PATHS / MAI_DISABLE_WATCHER), which prevails.
+    // S-A: orphan partials left by a kill are removed only when NO other live API shares the
+    // staging directory (exclusive flock on it; the instance lock is per database directory). The
+    // shared lock is then held for the whole process life (`staging_lock`, kept in the state).
+    let _ = mai_runtime::fs_anchored::ensure_dir_nofollow_chain(&cfg.upload_dir);
+    // Without the guard uploads FAIL CLOSED (the guard is the only way to stage a partial).
+    let staging_lock = match mai_runtime::fs_anchored::lock_staging_dir_and_clean(
+        &roots.source_roots,
+        &cfg.upload_dir,
+    ) {
+        Ok((lock, cleaned)) => {
+            match cleaned {
+                Some(0) => {}
+                Some(_) => log_event("INFO", "orphan_upload_parts_removed"),
+                None => log_event("INFO", "orphan_upload_parts_cleanup_skipped_shared_staging"),
+            }
+            Some(Arc::new(lock))
+        }
+        Err(_) => {
+            log_event("WARN", "orphan_upload_parts_cleanup_failed");
+            log_event("WARN", "uploads_disabled_staging_unavailable");
+            None
+        }
+    };
+    if !cfg.disable_watcher && !cfg.watch_paths.is_empty() {
+        watcher.start(&cfg.watch_paths, &roots)?;
+    }
+    let state = AppState {
+        cfg,
+        pool,
+        roots,
+        op_lock,
+        watcher: Some(watcher),
+        task_queue: queue,
+        extractor,
+        providers,
+        auth,
+        boundary,
+        upload_semaphore: Arc::new(tokio::sync::Semaphore::new(4)),
+        ws_connections: Arc::new(AtomicUsize::new(0)),
+        staging: staging_lock,
+    };
+    log_event("INFO", "api_listening");
+    axum::serve(listener, mai_api::router(state))
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}
+
+/// Cross-process exclusion (spec item 12): commands that ingest or move files take the same
+/// `<db_dir>/.mai-worker.lock` flock as `mai-api`'s task queue. A live owner (running API with its
+/// watcher, ingestion and worker, or another CLI) is refused explicitly instead of racing with it.
+pub fn exclusive_worker_lock(
+    pool: &mai_db::DbPool,
+) -> Result<mai_runtime::lock::InstanceFlock, Error> {
+    let lock_path = pool
+        .db_path()
+        .parent()
+        .map(|p| p.join(".mai-worker.lock"))
+        .unwrap_or_else(|| std::path::PathBuf::from(".mai-worker.lock"));
+    mai_runtime::lock::InstanceFlock::try_acquire(&lock_path).map_err(|e| match e {
+        mai_runtime::error::RuntimeError::WorkerLockHeld => {
+            log_event("ERROR", "worker_lock_held");
+            "outra instância (mai-api, mai-organize ou mai-import) detém o lock do banco; encerre-a antes".into()
+        }
+        other => other.into(),
+    })
+}
+
+pub fn log_event(level: &str, event: &str) {
+    eprintln!("{}", serde_json::json!({"level": level, "event": event}));
+}
+
+pub fn bootstrap() -> Result<(), Error> {
+    match dotenvy::from_path(".env") {
+        Ok(()) => {}
+        Err(dotenvy::Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err("invalid_dotenv".into()),
+    }
+    log_event("INFO", "process_started");
+    Ok(())
+}
+
+pub fn finish(result: Result<(), Error>) {
+    match result {
+        Ok(()) => log_event("INFO", "process_completed"),
+        Err(_) => {
+            log_event("ERROR", "operation_failed");
+            std::process::exit(1);
+        }
+    }
+}
+
+pub fn absolute_path(path: std::path::PathBuf) -> Result<std::path::PathBuf, Error> {
+    Ok(if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir()?.join(path)
+    })
+}

@@ -1,0 +1,508 @@
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use mai_core::domain::{Candidate, LocalMetadata, RuntimeStatusSnapshot, ScoredCandidate};
+use mai_core::matching::{reconcile, score_candidate};
+use mai_core::ports::{FileExtractor, MetadataProvider, PortError};
+use mai_core::text::normalize;
+use mai_db::fts::FtsIndexer;
+use mai_db::time::now_utc_sqlite;
+use mai_db::DbPool;
+use rusqlite::{params, OptionalExtension};
+use tokio::sync::broadcast;
+
+use crate::error::RuntimeError;
+use crate::fs_anchored::{compute_sha256_file, open_regular_in_roots, AuthorizedRoots};
+use crate::lock::OperationLock;
+
+#[derive(Debug, Clone)]
+pub struct IngestOutcome {
+    pub file_id: i64,
+    pub edition_id: i64,
+    pub deduplicated: bool,
+    pub auto_accepted: bool,
+    pub top_score: f64,
+}
+
+/// S-E: the enumeration is anchored: the root is opened WITHOUT following symlinks anywhere in
+/// its chain, every subdirectory is entered through the parent descriptor (`O_NOFOLLOW`), and the
+/// entries are read from the descriptors (never from names that could be swapped meanwhile).
+/// Symlinks and special files are skipped; the files are later re-opened anchored by `ingest`.
+pub fn scan_directory_in_roots(
+    roots: &AuthorizedRoots,
+    dir: &Path,
+) -> Result<Vec<PathBuf>, RuntimeError> {
+    roots.validate_source_path(dir)?;
+    let root_fd = crate::fs_anchored::open_dir_nofollow_chain(dir)?;
+    let mut out = Vec::new();
+    collect_files_recursive(roots, &root_fd, dir, &mut out)?;
+    out.sort();
+    Ok(out)
+}
+
+fn collect_files_recursive(
+    roots: &AuthorizedRoots,
+    dir_fd: &std::os::fd::OwnedFd,
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+) -> Result<(), RuntimeError> {
+    use std::os::fd::AsRawFd;
+    for (name, is_dir, is_regular) in crate::fs_anchored::list_dir_fd(dir_fd.as_raw_fd())? {
+        let p = dir.join(&name);
+        if is_dir {
+            if let Ok(sub) = crate::fs_anchored::open_subdir_nofollow(dir_fd.as_raw_fd(), &name) {
+                collect_files_recursive(roots, &sub, &p, out)?;
+            }
+        } else if is_regular
+            && crate::watcher::is_supported_ebook_path(&p)
+            && roots.validate_source_path(&p).is_ok()
+        {
+            out.push(p);
+        }
+    }
+    Ok(())
+}
+
+/// S-E: runs `f` with a path whose resolution is the ALREADY VALIDATED inode (the descriptor that
+/// was hashed): `<tmp>/mai-pin-<uuid>/<same file name>` -> `/proc/<pid>/fd/<n>`. The extractor (and the
+/// helper processes it spawns) therefore read the same source that was hashed, whatever happens to
+/// the name meanwhile. FAILS CLOSED: if the alias cannot be built (no `/proc`, temp dir missing
+/// or read-only, ...) the source cannot be pinned and the ingestion of this file is refused with
+/// `SourcePinUnavailable` (nothing is extracted from the name, nothing is persisted).
+fn with_pinned_source<T>(
+    file: &std::fs::File,
+    path: &Path,
+    f: impl FnOnce(&str) -> T,
+) -> Result<T, RuntimeError> {
+    use std::os::fd::AsRawFd;
+    let alias = (|| -> Option<(PathBuf, PathBuf)> {
+        let target = format!("/proc/{}/fd/{}", std::process::id(), file.as_raw_fd());
+        if !Path::new(&target).exists() {
+            return None;
+        }
+        let dir = std::env::temp_dir().join(format!("mai-pin-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir(&dir).ok()?;
+        let _ = std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700));
+        // Same file name as the real one: extractors derive fallbacks (title) from the stem.
+        let name = path.file_name()?.to_str()?.to_string();
+        let link = dir.join(name);
+        std::os::unix::fs::symlink(&target, &link).ok()?;
+        Some((dir, link))
+    })();
+    let Some((dir, link)) = alias else {
+        return Err(RuntimeError::SourcePinUnavailable);
+    };
+    let r = link.to_str().map(f);
+    let _ = std::fs::remove_file(&link);
+    let _ = std::fs::remove_dir(&dir);
+    r.ok_or(RuntimeError::SourcePinUnavailable)
+}
+
+fn stem_hint(path: &Path) -> String {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    if stem.len() > 33
+        && stem.as_bytes()[32] == b'_'
+        && stem[..32].chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return stem[33..].to_string();
+    }
+    stem.to_string()
+}
+
+fn clean_tag_strings(values: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for item in values {
+        let val: String = item.split_whitespace().collect::<Vec<_>>().join(" ");
+        if val.is_empty() {
+            continue;
+        }
+        if seen.insert(val.to_lowercase()) {
+            out.push(val);
+        }
+    }
+    out
+}
+
+fn normalize_categories(categories: &[String]) -> Vec<String> {
+    let mut parts = Vec::new();
+    for raw in categories {
+        if raw.trim().is_empty() {
+            continue;
+        }
+        for seg in raw.split(['/', '>']) {
+            let trimmed = seg.trim();
+            if !trimmed.is_empty() {
+                parts.push(trimmed.to_string());
+            }
+        }
+    }
+    clean_tag_strings(&parts)
+}
+
+pub fn ingest_file_blocking(
+    pool: &DbPool,
+    roots: &AuthorizedRoots,
+    op_lock: &OperationLock,
+    extractor: &dyn FileExtractor,
+    providers: &[&dyn MetadataProvider],
+    path: &Path,
+    status_tx: Option<&broadcast::Sender<RuntimeStatusSnapshot>>,
+) -> Result<IngestOutcome, RuntimeError> {
+    let _guard = op_lock.acquire_blocking();
+
+    // Validate path inside authorized source roots and open anchored regular file fd
+    let (mut file, ident) = open_regular_in_roots(&roots.source_roots, path)?;
+    let sha256 = compute_sha256_file(&mut file)?;
+    let path_str = path.to_str().ok_or(RuntimeError::PathTraversalOrSymlink)?;
+
+    // Check deduplication by sha256
+    let existing: Option<(i64, Option<i64>, String)> = pool.read(|conn| {
+        conn.query_row(
+            "SELECT id, edition_id, path FROM file WHERE sha256 = ?1 LIMIT 1",
+            params![&sha256],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| PortError::Storage(e.to_string()))
+    })?;
+
+    if let Some((fid, Some(eid), existing_path)) = existing {
+        let all_roots: Vec<PathBuf> = roots
+            .source_roots
+            .iter()
+            .chain(&roots.organizer_roots)
+            .cloned()
+            .collect();
+        let retained_path = match open_regular_in_roots(&all_roots, Path::new(&existing_path)) {
+            Ok(_) => existing_path.as_str(),
+            Err(RuntimeError::NotFound) => path_str,
+            Err(error) => return Err(error),
+        };
+        let now = now_utc_sqlite();
+        pool.write_immediate(|conn| {
+            conn.execute(
+                "UPDATE file SET path = ?1, last_seen = ?2 WHERE id = ?3",
+                params![retained_path, &now, fid],
+            )
+            .map_err(|e| PortError::Storage(e.to_string()))?;
+            Ok(())
+        })?;
+        return Ok(IngestOutcome {
+            file_id: fid,
+            edition_id: eid,
+            deduplicated: true,
+            auto_accepted: true,
+            top_score: 1.0,
+        });
+    }
+
+    let hint = stem_hint(path);
+    // S-E: extraction reads the SAME validated inode that was hashed (not a re-opened name).
+    let extracted = with_pinned_source(&file, path, |p| extractor.extract(p))??;
+    let mut identifiers = extracted.identifiers.clone();
+    if !hint.is_empty() {
+        identifiers.push(hint.clone());
+    }
+    let local = LocalMetadata {
+        title: extracted
+            .title
+            .clone()
+            .filter(|t| !t.trim().is_empty())
+            .or_else(|| {
+                if hint.is_empty() {
+                    None
+                } else {
+                    Some(hint.clone())
+                }
+            }),
+        authors: extracted.authors.clone(),
+        identifiers,
+        language: extracted.language.clone(),
+        year: extracted.year,
+        pages: extracted.pages,
+    };
+
+    let mut scored: Vec<ScoredCandidate> = Vec::new();
+    for provider in providers {
+        match provider.search(&local) {
+            Ok(cands) => {
+                for cand in cands {
+                    let (score, title_sim, author_sim) = score_candidate(&local, &cand);
+                    scored.push(ScoredCandidate {
+                        stage: "search".to_string(),
+                        candidate: cand,
+                        score,
+                        title_sim,
+                        author_sim,
+                    });
+                }
+            }
+            Err(_) => {
+                // Partial provider failure is non-fatal (REQ8)
+                continue;
+            }
+        }
+    }
+
+    // S-E: the name still designates the inode that was hashed and extracted; otherwise nothing
+    // is persisted for it.
+    let (_again, ident_now) = open_regular_in_roots(&roots.source_roots, path)?;
+    if ident_now.dev != ident.dev || ident_now.ino != ident.ino {
+        return Err(RuntimeError::UnexpectedConcurrentInodeChange);
+    }
+
+    let outcome = reconcile(scored);
+    let chosen = outcome.chosen.as_ref();
+    let auto_accepted = chosen.is_some();
+
+    let (file_id, edition_id) = persist_ingested_book(
+        pool,
+        path,
+        &sha256,
+        ident.size as i64,
+        extracted.drm,
+        &local,
+        chosen,
+        &outcome.ranked,
+        outcome.top_score,
+    )?;
+
+    if let Some(stx) = status_tx {
+        let _ = stx.send(RuntimeStatusSnapshot {
+            watcher: "running".to_string(),
+            queue: 0,
+            running: 0,
+            last_ingest: Some(mai_db::time::now_utc_iso()),
+            event: Some("ingest_completed".to_string()),
+        });
+    }
+
+    Ok(IngestOutcome {
+        file_id,
+        edition_id,
+        deduplicated: false,
+        auto_accepted,
+        top_score: outcome.top_score,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn persist_ingested_book(
+    pool: &DbPool,
+    path: &Path,
+    sha256: &str,
+    size_bytes: i64,
+    drm: bool,
+    local: &LocalMetadata,
+    chosen: Option<&Candidate>,
+    ranked: &[ScoredCandidate],
+    top_score: f64,
+) -> Result<(i64, i64), RuntimeError> {
+    let now = now_utc_sqlite();
+    let path_str = path.to_str().ok_or(RuntimeError::PathTraversalOrSymlink)?;
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    let fmt = ext.as_deref().map(|s| s.to_uppercase());
+
+    let title = chosen
+        .and_then(|c| c.title.clone())
+        .or_else(|| local.title.clone())
+        .or_else(|| {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_else(|| "Sem titulo".to_string());
+    let sort_title = normalize(&title);
+    let language = chosen
+        .and_then(|c| c.language.clone())
+        .or_else(|| local.language.clone());
+    let pages = chosen.and_then(|c| c.pages).or(local.pages);
+
+    let authors = if let Some(c) = chosen.filter(|c| !c.authors.is_empty()) {
+        c.authors.clone()
+    } else if !local.authors.is_empty() {
+        local.authors.clone()
+    } else {
+        vec!["Desconhecido".to_string()]
+    };
+
+    let res = pool.write_immediate(|conn| {
+        let work_id: i64 = match conn
+            .query_row(
+                "SELECT id FROM work WHERE sort_title = ?1 LIMIT 1",
+                params![&sort_title],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| PortError::Storage(e.to_string()))?
+        {
+            Some(wid) => wid,
+            None => {
+                conn.execute(
+                    "INSERT INTO work(title, sort_title, language, created_at) VALUES (?1, ?2, ?3, ?4)",
+                    params![&title, &sort_title, language.as_deref(), &now],
+                )
+                .map_err(|e| PortError::Storage(e.to_string()))?;
+                conn.last_insert_rowid()
+            }
+        };
+
+        for author_name in &authors {
+            let aid: i64 = match conn
+                .query_row(
+                    "SELECT id FROM author WHERE name = ?1 LIMIT 1",
+                    params![author_name],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| PortError::Storage(e.to_string()))?
+            {
+                Some(id) => id,
+                None => {
+                    conn.execute("INSERT INTO author(name) VALUES (?1)", params![author_name])
+                        .map_err(|e| PortError::Storage(e.to_string()))?;
+                    conn.last_insert_rowid()
+                }
+            };
+            conn.execute(
+                "INSERT OR IGNORE INTO work_author(work_id, author_id, role) VALUES (?1, ?2, 'author')",
+                params![work_id, aid],
+            )
+            .map_err(|e| PortError::Storage(e.to_string()))?;
+
+            if let Some(c) = chosen {
+                if let Some(auth_ids) = c.author_ids.get(author_name) {
+                    for (scheme, val) in auth_ids {
+                        let sc = scheme.trim().to_uppercase();
+                        let vc = val.trim();
+                        if !sc.is_empty() && !vc.is_empty() {
+                            conn.execute(
+                                "INSERT OR IGNORE INTO author_identifier(author_id, scheme, value) VALUES (?1, ?2, ?3)",
+                                params![aid, sc, vc],
+                            )
+                            .map_err(|e| PortError::Storage(e.to_string()))?;
+                        }
+                    }
+                }
+            }
+        }
+
+        let publisher = chosen.and_then(|c| c.publisher.as_deref());
+        let pub_year = chosen.and_then(|c| c.year).or(local.year);
+        let cover_url = chosen.and_then(|c| c.cover_url.as_deref());
+
+        conn.execute(
+            "INSERT INTO edition(work_id, title, publisher, pub_year, pages, format, language, cover_url, read_status, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'unread', ?9)",
+            params![
+                work_id,
+                &title,
+                publisher,
+                pub_year,
+                pages,
+                fmt.as_deref(),
+                language.as_deref(),
+                cover_url,
+                &now
+            ],
+        )
+        .map_err(|e| PortError::Storage(e.to_string()))?;
+        let edition_id = conn.last_insert_rowid();
+
+        conn.execute(
+            "INSERT INTO file(edition_id, path, ext, size_bytes, sha256, drm, added_at, last_seen)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+            params![
+                edition_id,
+                path_str,
+                ext.as_deref(),
+                size_bytes,
+                sha256,
+                if drm { 1 } else { 0 },
+                &now
+            ],
+        )
+        .map_err(|e| PortError::Storage(e.to_string()))?;
+        let file_id = conn.last_insert_rowid();
+
+        if let Some(c) = chosen {
+            for (scheme, value) in &c.ids {
+                if !value.trim().is_empty() {
+                    conn.execute(
+                        "INSERT OR IGNORE INTO identifier(edition_id, scheme, value) VALUES (?1, ?2, ?3)",
+                        params![edition_id, scheme, value.trim()],
+                    )
+                    .map_err(|e| PortError::Storage(e.to_string()))?;
+                }
+            }
+
+            let cats = normalize_categories(&c.categories);
+            for tag_name in cats {
+                let tid: i64 = match conn
+                    .query_row(
+                        "SELECT id FROM tag WHERE name = ?1 LIMIT 1",
+                        params![&tag_name],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| PortError::Storage(e.to_string()))?
+                {
+                    Some(id) => id,
+                    None => {
+                        conn.execute("INSERT INTO tag(name) VALUES (?1)", params![&tag_name])
+                            .map_err(|e| PortError::Storage(e.to_string()))?;
+                        conn.last_insert_rowid()
+                    }
+                };
+                conn.execute(
+                    "INSERT OR IGNORE INTO book_tag(edition_id, tag_id) VALUES (?1, ?2)",
+                    params![edition_id, tid],
+                )
+                .map_err(|e| PortError::Storage(e.to_string()))?;
+            }
+        }
+
+        let candidates_json = mai_core::domain::candidates_to_json(ranked);
+        let chosen_provider = chosen.map(|c| c.source.as_str());
+        conn.execute(
+            "INSERT INTO identify_result(edition_id, auto_accepted, chosen_provider, top_score, candidates_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                edition_id,
+                if chosen.is_some() { 1 } else { 0 },
+                chosen_provider,
+                top_score,
+                &candidates_json,
+                &now
+            ],
+        )
+        .map_err(|e| PortError::Storage(e.to_string()))?;
+
+        for (rank, sc) in ranked.iter().enumerate() {
+            let is_accepted = chosen.is_some_and(|c| c.source == sc.candidate.source && rank == 0);
+            conn.execute(
+                "INSERT INTO match_event(edition_id, stage, provider, candidate_rank, score, accepted, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    edition_id,
+                    &sc.stage,
+                    &sc.candidate.source,
+                    rank as i64,
+                    sc.score,
+                    if is_accepted { 1 } else { 0 },
+                    &now
+                ],
+            )
+            .map_err(|e| PortError::Storage(e.to_string()))?;
+        }
+
+        FtsIndexer::upsert_for_edition_tx(conn, edition_id)?;
+        Ok((file_id, edition_id))
+    })?;
+
+    Ok(res)
+}

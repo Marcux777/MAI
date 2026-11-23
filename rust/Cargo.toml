@@ -5,6 +5,9 @@ members = [
     "crates/mai-db",
     "crates/mai-extract",
     "crates/mai-providers",
+    "crates/mai-runtime",
+    "crates/mai-api",
+    "crates/mai-cli",
 ]
 
 [workspace.package]

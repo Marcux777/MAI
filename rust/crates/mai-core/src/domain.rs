@@ -39,6 +39,81 @@ pub struct ScoredCandidate {
     pub author_sim: f64,
 }
 
+/// Single serializer of `identify_result.candidates_json` (flat format of Python
+/// `review/service.py::_candidate_to_dict`: `provider`, `title`, `authors`, ...).
+pub fn candidates_to_json_value(ranked: &[ScoredCandidate]) -> Vec<serde_json::Value> {
+    ranked
+        .iter()
+        .map(|sc| {
+            serde_json::json!({
+                "stage": sc.stage,
+                "provider": sc.candidate.source,
+                "score": sc.score,
+                "title": sc.candidate.title,
+                "authors": sc.candidate.authors,
+                "ids": sc.candidate.ids,
+                "publisher": sc.candidate.publisher,
+                "year": sc.candidate.year,
+                "pages": sc.candidate.pages,
+                "language": sc.candidate.language,
+                "cover_url": sc.candidate.cover_url,
+                "categories": sc.candidate.categories,
+                "series": sc.candidate.series,
+                "series_position": sc.candidate.series_position,
+            })
+        })
+        .collect()
+}
+
+pub fn candidates_to_json(ranked: &[ScoredCandidate]) -> String {
+    serde_json::to_string(&candidates_to_json_value(ranked)).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// Reads an entry of `candidates_json` in either format: flat (current) or the nested
+/// `{stage, candidate:{source,..}, score,..}` written by earlier Rust builds (existing databases).
+pub fn normalize_candidate_entry(entry: &serde_json::Value) -> serde_json::Value {
+    let (Some(obj), Some(cand)) = (
+        entry.as_object(),
+        entry.get("candidate").and_then(|c| c.as_object()),
+    ) else {
+        return entry.clone();
+    };
+    let mut flat = serde_json::Map::new();
+    flat.insert(
+        "stage".into(),
+        obj.get("stage").cloned().unwrap_or_else(|| "search".into()),
+    );
+    flat.insert(
+        "provider".into(),
+        cand.get("source")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null),
+    );
+    flat.insert(
+        "score".into(),
+        obj.get("score").cloned().unwrap_or_else(|| 0.0.into()),
+    );
+    for key in [
+        "title",
+        "authors",
+        "ids",
+        "publisher",
+        "year",
+        "pages",
+        "language",
+        "cover_url",
+        "categories",
+        "series",
+        "series_position",
+    ] {
+        flat.insert(
+            key.into(),
+            cand.get(key).cloned().unwrap_or(serde_json::Value::Null),
+        );
+    }
+    serde_json::Value::Object(flat)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReconcileOutcome {
     pub chosen: Option<Candidate>,
