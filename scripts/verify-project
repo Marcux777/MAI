@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Verificação real da MAI (contrato VSDD). Saída: 0=PASS | 1=FAIL | 3=BLOCKED.
+# Etapas sem curto-circuito: uma etapa só deixa de rodar quando depende de outra que não passou,
+# e aí fica BLOCKED com o motivo. Resultado por etapa em $VSDD_EVIDENCE_DIR/stages/*.json.
+# Pisos: scripts/vsdd/verify-floors.json. Exclusões declaradas: scripts/vsdd/test-exclusions.json.
+set -uo pipefail
+root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
+cd "$root" || exit 3
+
+PYTHON_VERSION=3.11
+config="$root/scripts/vsdd"
+floors="$config/verify-floors.json"
+exclusions="$config/test-exclusions.json"
+summarizer="$config/verify_evidence.py"
+
+mission=${VSDD_MISSION_ID:-}
+if [[ ! "$mission" =~ ^[A-Za-z0-9._-]+$ || "$mission" == . || "$mission" == .. ]]; then
+  printf 'BLOCKED: VSDD_MISSION_ID ausente ou inválido\n' >&2
+  exit 3
+fi
+evidence="$root/.vsdd/evidence/$mission"
+if [[ ${VSDD_EVIDENCE_DIR:-} != "$evidence" ]]; then
+  printf 'BLOCKED: VSDD_EVIDENCE_DIR deve ser %s\n' "$evidence" >&2
+  exit 3
+fi
+if [[ -e "$evidence" || -L "$evidence" ]]; then
+  printf 'BLOCKED: colisão de mission-id, %s já existe\n' "$evidence" >&2
+  exit 3
+fi
+system_python=$(command -v python3 || true)
+if [[ -z "$system_python" ]]; then
+  printf 'BLOCKED: python3 do sistema ausente (necessário para gravar a evidência)\n' >&2
+  exit 3
+fi
+
+# Pré-requisitos de arquivo: faltando um, sai 3 antes de qualquer etapa (fixture C).
+for required in pyproject.toml uv.lock rust/Cargo.toml rust/Cargo.lock "$floors" "$exclusions" "$summarizer"; do
+  if [[ ! -f "$required" ]]; then
+    if [[ -f "$summarizer" ]]; then
+      "$system_python" -I "$summarizer" blocked "$evidence" "pré-requisito ausente: ${required#"$root"/}"
+    else
+      printf 'BLOCKED: pré-requisito ausente: %s\n' "${required#"$root"/}" >&2
+    fi
+    exit 3
+  fi
+done
+
+# Scratch e CARGO_TARGET_DIR dentro do checkout (ignorado em .vsdd/.gitignore), fora do /tmp:
+# o alvo Rust passa de 5 GB e o /tmp do host tem cota.
+mkdir -p "$root/.vsdd" || exit 3
+scratch=$(mktemp -d "$root/.vsdd/tmp.XXXXXXXX") || exit 3
+trap 'rm -rf -- "$scratch"' EXIT
+export CARGO_TARGET_DIR="$scratch/target"
+
+run_stage() {  # run_stage <nome> <comando...>: grava log e código, nunca interrompe o script
+  local name=$1 code=0
+  shift
+  printf '=== etapa %s ===\n' "$name"
+  "$@" >"$scratch/$name.log" 2>&1 || code=$?
+  printf '%s\n' "$code" >"$scratch/$name.exit"
+}
+block_stage() {  # block_stage <nome> <motivo>
+  printf '=== etapa %s BLOCKED: %s ===\n' "$1" "$2"
+  printf '%s\n' "$2" >"$scratch/$1.blocked"
+}
+passed() { [[ -f "$scratch/$1.exit" && "$(cat "$scratch/$1.exit")" == 0 ]]; }
+
+# 1. Ambiente Python travado (uv.lock), só do cache, sem baixar interpretador.
+venv="$scratch/venv"
+if command -v uv >/dev/null 2>&1; then
+  run_stage python-env env UV_PROJECT_ENVIRONMENT="$venv" UV_OFFLINE=1 UV_PYTHON_DOWNLOADS=never \
+    uv sync --frozen --offline --no-install-project --extra dev --python "$PYTHON_VERSION"
+else
+  block_stage python-env "uv ausente no PATH ($PATH): ambiente Python travado indisponível"
+fi
+
+# 2. Dependências Rust no cache (fora do cache -> BLOCKED, nunca erro de compilação).
+if command -v cargo >/dev/null 2>&1; then
+  run_stage rust-deps cargo fetch --offline --locked --manifest-path rust/Cargo.toml
+else
+  block_stage rust-deps "cargo ausente no PATH ($PATH)"
+fi
+
+# 3. Binário com failpoints para os testes de crash (tests/contract/test_hardening.py).
+fp_bin="$scratch/failpoints/mai-api"
+if passed rust-deps; then
+  run_stage rust-build-failpoints bash -c '
+    cargo build --offline --locked --manifest-path rust/Cargo.toml -p mai-cli --features test-failpoints &&
+    mkdir -p "$(dirname "$1")" && cp "$CARGO_TARGET_DIR/debug/mai-api" "$1"' _ "$fp_bin"
+  # 4. Compilação dos testes Rust; o JSON mapeia cada executável ao seu crate.
+  run_stage rust-build-tests bash -c '
+    cargo test --workspace --offline --locked --no-fail-fast --no-run --manifest-path rust/Cargo.toml \
+      --message-format=json-render-diagnostics >"$1"' _ "$scratch/cargo-artifacts.json"
+else
+  block_stage rust-build-failpoints "depende de rust-deps"
+  block_stage rust-build-tests "depende de rust-deps"
+fi
+
+# 5. cargo test do workspace inteiro, sem parar na primeira falha; exclusões vêm do arquivo declarado.
+if passed rust-build-tests; then
+  mapfile -t skips < <("$system_python" -I -c 'import json,sys
+for item in json.load(open(sys.argv[1], encoding="utf-8"))["rust_skip"]:
+    print("--skip"); print(item["name"])' "$exclusions")
+  run_stage cargo-test cargo test --workspace --offline --locked --no-fail-fast \
+    --manifest-path rust/Cargo.toml -- --exact "${skips[@]}"
+else
+  block_stage cargo-test "depende de rust-build-tests"
+fi
+
+# 6. Binários normais usados pelos testes de contrato Python (MAI_API_BIN e irmãos).
+if passed rust-deps; then
+  run_stage rust-build-bins cargo build --offline --locked --workspace --bins --manifest-path rust/Cargo.toml
+else
+  block_stage rust-build-bins "depende de rust-deps"
+fi
+
+# 7. pytest completo (legado Python + contratos contra o backend Rust), headless.
+if passed python-env && passed rust-build-bins && passed rust-build-failpoints; then
+  run_stage pytest env PYTHONPATH="$root/src" MAI_DISABLE_WATCHER=1 QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 \
+    MAI_API_BIN="$CARGO_TARGET_DIR/debug/mai-api" MAI_API_FAILPOINTS_BIN="$fp_bin" \
+    "$venv/bin/python" -m pytest -q -rA -p no:cacheprovider --junitxml="$scratch/pytest.xml"
+else
+  block_stage pytest "depende de python-env, rust-build-bins e rust-build-failpoints"
+fi
+
+"$system_python" -I "$summarizer" run "$scratch" "$evidence" "$floors" "$exclusions"

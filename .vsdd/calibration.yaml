@@ -1,0 +1,51 @@
+schema_version: vsdd-calibration/1
+# Verificador da MAI: script, pisos, exclusões declaradas, testes congelados e lockfiles.
+# Implícitos do núcleo (não repetir): vsdd-project.yaml, este arquivo, verify_cmd, dune_cmd,
+# **/pyproject.toml, **/conftest.py e demais arquivos de toolchain.
+verifier_paths:
+  - scripts/verify-project
+  - scripts/check-architecture
+  - scripts/vsdd/**
+  - tests/contract/**
+  - tests/fixtures/**
+  - rust/crates/*/tests/**
+  - uv.lock
+  - rust/Cargo.lock
+project_env: {}
+# 60 testes Rust + 100 pytest que passam na base (scripts/vsdd/verify-floors.json).
+min_assertions: 160
+# A: uma asserção Rust (teste unitário de mai-core, fora dos congelados) e uma Python
+# (tests/test_opds.py, fora dos congelados) quebradas; ambas compilam. Esperado: cargo-test=FAIL
+# e pytest=FAIL, listados separadamente na saída e em stages/*.json.
+fixture_a:
+  patch: |
+    diff --git a/rust/crates/mai-core/src/isbn.rs b/rust/crates/mai-core/src/isbn.rs
+    index 905ec78..7242dbe 100644
+    --- a/rust/crates/mai-core/src/isbn.rs
+    +++ b/rust/crates/mai-core/src/isbn.rs
+    @@ -101,7 +101,7 @@ mod tests {
+     
+         #[test]
+         fn reference_vectors_match_req1() {
+    -        assert_eq!(isbn13("0441569595").as_deref(), Some("9780441569595"));
+    +        assert_eq!(isbn13("0441569595").as_deref(), Some("9780441569596"));
+             assert_eq!(isbn13("123456789X").as_deref(), Some("9781234567897"));
+             assert_eq!(isbn13("123456789x").as_deref(), Some("9781234567897"));
+             assert_eq!(isbn13("978-0-306-40615-7").as_deref(), Some("9780306406157"));
+    diff --git a/tests/test_opds.py b/tests/test_opds.py
+    index 3db6778..66eb463 100644
+    --- a/tests/test_opds.py
+    +++ b/tests/test_opds.py
+    @@ -47,7 +47,7 @@ def test_opds_catalog_returns_feed(temp_db, tmp_path):
+         app = create_app()
+         with TestClient(app) as client:
+             response = client.get("/opds/catalog?page=1&limit=5")
+    -    assert response.status_code == 200
+    +    assert response.status_code == 299
+         assert response.headers["content-type"].startswith("application/atom+xml")
+         assert b"<feed" in response.content
+         assert b"http://testserver/opds/file/" in response.content
+# C: sem o manifesto do workspace Rust, o verify-project sai 3 antes de qualquer etapa.
+fixture_c:
+  remove_paths:
+    - rust/Cargo.toml

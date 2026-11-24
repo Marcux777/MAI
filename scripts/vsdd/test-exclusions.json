@@ -1,0 +1,70 @@
+{
+  "schema": "mai-test-exclusions/1",
+  "policy": "Nenhum teste é pulado em silêncio. Toda exclusão tem justificativa; o verify-project falha se aparecer skip/ignore não declarado, se uma falha conhecida passar (quarentena obsoleta) ou se uma exclusão declarada sumir.",
+  "rust_skip": [
+    {
+      "name": "beta_pack_matches_python_baseline_exactly",
+      "crate": "mai-extract",
+      "file": "rust/crates/mai-extract/tests/extract_tests.rs",
+      "justification": "Compara sha256 de beta_pack/*.pdf|*.epub com tests/fixtures/beta_pack_extract_baseline.json. Esses arquivos são gitignored (beta_pack/**), só existem no checkout local do usuário e o gerador scripts/generate_beta_pack.py não é determinístico (regerados em 24/11 deram sha256 diferente). Numa árvore materializada do commit o teste falharia por ausência de fixture, não por regressão. Reativar quando o pacote for versionado ou o gerador for determinístico."
+    }
+  ],
+  "rust_ignored": [
+    {
+      "name": "bench_delete_1gb_with_concurrent_ingest_and_organize",
+      "crate": "mai-runtime",
+      "file": "rust/crates/mai-runtime/tests/bench_delete_lock.rs",
+      "justification": "#[ignore] no código: benchmark de 1 GB (MAI_BENCH_DIR), não é teste funcional; roda à mão."
+    },
+    {
+      "name": "organizer_failpoint_tests::child_entry",
+      "crate": "mai-runtime",
+      "file": "rust/crates/mai-runtime/tests/runtime_tests.rs",
+      "justification": "#[ignore = \"child process entry point\"]: ponto de entrada do processo filho dos testes de crash; só existe com a feature test-failpoints e não é um teste por si."
+    }
+  ],
+  "pytest_skips": [],
+  "pytest_known_failures": [
+    {
+      "id": "tests.test_author_identifiers::test_persist_stores_author_identifiers",
+      "justification": "Falha real na base 8e9f7c8: o indexador Python legado (src/mai/db/indexer.py) usa o comando FTS 'delete' na tabela search criada com contentless_delete=1 (db/schema.sql, fatia 1), o que o SQLite recusa ('delete' may not be used with a contentless_delete=1 table). A correção está no slice 4 do usuário, ainda não commitado. Remover esta entrada ao integrar o slice 4; se o teste passar antes, o verify-project falha (quarentena obsoleta)."
+    },
+    {
+      "id": "tests.test_books_crud::test_patch_book_updates_metadata_and_search",
+      "justification": "Falha real na base 8e9f7c8: o indexador Python legado (src/mai/db/indexer.py) usa o comando FTS 'delete' na tabela search criada com contentless_delete=1 (db/schema.sql, fatia 1), o que o SQLite recusa ('delete' may not be used with a contentless_delete=1 table). A correção está no slice 4 do usuário, ainda não commitado. Remover esta entrada ao integrar o slice 4; se o teste passar antes, o verify-project falha (quarentena obsoleta)."
+    },
+    {
+      "id": "tests.test_import_upload::test_upload_triggers_metadata_fetch",
+      "justification": "Mesma causa (HTTP 500 no upload): a indexação FTS do upload executa o 'delete' recusado pela tabela contentless_delete=1. Falha real na base 8e9f7c8, corrigida no slice 4 não commitado."
+    },
+    {
+      "id": "tests.test_import_upload::test_upload_provider_failure_is_non_fatal",
+      "justification": "Mesma causa (HTTP 500 no upload): a indexação FTS do upload executa o 'delete' recusado pela tabela contentless_delete=1. Falha real na base 8e9f7c8, corrigida no slice 4 não commitado."
+    },
+    {
+      "id": "tests.test_import_upload::test_upload_duplicate_sha256_does_not_refetch_metadata",
+      "justification": "Mesma causa (HTTP 500 no upload): a indexação FTS do upload executa o 'delete' recusado pela tabela contentless_delete=1. Falha real na base 8e9f7c8, corrigida no slice 4 não commitado."
+    },
+    {
+      "id": "tests.test_pdf_ingest_isbn::test_pdf_isbn_triggers_get_by_isbn_and_autofills_metadata",
+      "justification": "Falha real na base 8e9f7c8: o indexador Python legado (src/mai/db/indexer.py) usa o comando FTS 'delete' na tabela search criada com contentless_delete=1 (db/schema.sql, fatia 1), o que o SQLite recusa ('delete' may not be used with a contentless_delete=1 table). A correção está no slice 4 do usuário, ainda não commitado. Remover esta entrada ao integrar o slice 4; se o teste passar antes, o verify-project falha (quarentena obsoleta)."
+    },
+    {
+      "id": "tests.test_pdf_ingest_ocr_isbn::test_pdf_ocr_can_extract_isbn_and_autofill_metadata",
+      "justification": "Falha real na base 8e9f7c8: o indexador Python legado (src/mai/db/indexer.py) usa o comando FTS 'delete' na tabela search criada com contentless_delete=1 (db/schema.sql, fatia 1), o que o SQLite recusa ('delete' may not be used with a contentless_delete=1 table). A correção está no slice 4 do usuário, ainda não commitado. Remover esta entrada ao integrar o slice 4; se o teste passar antes, o verify-project falha (quarentena obsoleta)."
+    },
+    {
+      "id": "tests.test_review_service::test_resolve_review_applies_candidate_metadata",
+      "justification": "Falha real na base 8e9f7c8: o indexador Python legado (src/mai/db/indexer.py) usa o comando FTS 'delete' na tabela search criada com contentless_delete=1 (db/schema.sql, fatia 1), o que o SQLite recusa ('delete' may not be used with a contentless_delete=1 table). A correção está no slice 4 do usuário, ainda não commitado. Remover esta entrada ao integrar o slice 4; se o teste passar antes, o verify-project falha (quarentena obsoleta)."
+    },
+    {
+      "id": "tests.test_services::test_save_detail_updates_metadata",
+      "justification": "Falha real na base 8e9f7c8: o indexador Python legado (src/mai/db/indexer.py) usa o comando FTS 'delete' na tabela search criada com contentless_delete=1 (db/schema.sql, fatia 1), o que o SQLite recusa ('delete' may not be used with a contentless_delete=1 table). A correção está no slice 4 do usuário, ainda não commitado. Remover esta entrada ao integrar o slice 4; se o teste passar antes, o verify-project falha (quarentena obsoleta)."
+    },
+    {
+      "id": "tests.test_services::test_save_detail_updates_tags_and_fts",
+      "justification": "Falha real na base 8e9f7c8: o indexador Python legado (src/mai/db/indexer.py) usa o comando FTS 'delete' na tabela search criada com contentless_delete=1 (db/schema.sql, fatia 1), o que o SQLite recusa ('delete' may not be used with a contentless_delete=1 table). A correção está no slice 4 do usuário, ainda não commitado. Remover esta entrada ao integrar o slice 4; se o teste passar antes, o verify-project falha (quarentena obsoleta)."
+    }
+  ],
+  "gui": "Os testes Python rodam com QT_QPA_PLATFORM=offscreen. Na base 8e9f7c8 o único teste que importa mai_qt é tests/test_services.py (serviço, sem janela) e roda headless. Nenhum teste da base exige display. Os testes Qt de tela (tests/test_qt_*.py) são do slice 4 não commitado: se algum não rodar headless, declare-o aqui com justificativa em vez de pular."
+}

@@ -1,0 +1,21 @@
+{
+  "schema": "mai-verify-floors/1",
+  "source": "Contagens de testes que passaram na base 8e9f7c8 em 24/11/2026 no host: cargo test --workspace --offline --locked (com a exclusão declarada) e pytest com binários Rust construídos. O pytest usou o .venv pip do usuário (Python 3.14), porque o cache do uv não tem as rodas travadas; a calibração no daemon confirma ou corrige estes pisos.",
+  "stages": {
+    "cargo-test": {
+      "min_passed": 60,
+      "crates": {
+        "mai-api": 7,
+        "mai-cli": 0,
+        "mai-core": 12,
+        "mai-db": 13,
+        "mai-extract": 6,
+        "mai-providers": 5,
+        "mai-runtime": 17
+      }
+    },
+    "pytest": {
+      "min_passed": 100
+    }
+  }
+}
