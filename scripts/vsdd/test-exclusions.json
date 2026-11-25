@@ -1,11 +1,14 @@
 {
   "schema": "mai-test-exclusions/1",
-  "policy": "Nenhum teste é pulado em silêncio. Toda exclusão tem justificativa; o verify-project falha se aparecer skip/ignore não declarado, se uma falha conhecida passar (quarentena obsoleta) ou se uma exclusão declarada sumir.",
+  "policy": "Nenhum teste é pulado em silêncio. Toda exclusão tem justificativa e lista as etapas cargo em que vale (stages). Por etapa, o verify-project confere cada exclusão Rust por nome qualificado crate::caminho::teste e falha se aparecer skip/ignore não declarado, se uma exclusão declarada não aparecer (homônimo em outro crate não conta), se uma falha conhecida passar (quarentena obsoleta) ou se uma falha conhecida declarada não for coletada.",
   "rust_skip": [
     {
       "name": "beta_pack_matches_python_baseline_exactly",
       "crate": "mai-extract",
       "file": "rust/crates/mai-extract/tests/extract_tests.rs",
+      "stages": [
+        "cargo-test"
+      ],
       "justification": "Compara sha256 de beta_pack/*.pdf|*.epub com tests/fixtures/beta_pack_extract_baseline.json. Esses arquivos são gitignored (beta_pack/**), só existem no checkout local do usuário e o gerador scripts/generate_beta_pack.py não é determinístico (regerados em 24/11 deram sha256 diferente). Numa árvore materializada do commit o teste falharia por ausência de fixture, não por regressão. Reativar quando o pacote for versionado ou o gerador for determinístico."
     }
   ],
@@ -14,12 +17,19 @@
       "name": "bench_delete_1gb_with_concurrent_ingest_and_organize",
       "crate": "mai-runtime",
       "file": "rust/crates/mai-runtime/tests/bench_delete_lock.rs",
+      "stages": [
+        "cargo-test",
+        "cargo-test-failpoints"
+      ],
       "justification": "#[ignore] no código: benchmark de 1 GB (MAI_BENCH_DIR), não é teste funcional; roda à mão."
     },
     {
       "name": "organizer_failpoint_tests::child_entry",
       "crate": "mai-runtime",
       "file": "rust/crates/mai-runtime/tests/runtime_tests.rs",
+      "stages": [
+        "cargo-test-failpoints"
+      ],
       "justification": "#[ignore = \"child process entry point\"]: ponto de entrada do processo filho dos testes de crash; só existe com a feature test-failpoints e não é um teste por si."
     }
   ],

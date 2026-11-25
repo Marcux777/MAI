@@ -107,6 +107,19 @@ else
   block_stage cargo-test "depende de rust-build-tests"
 fi
 
+# 5b. cargo test do mai-runtime com a feature test-failpoints: os testes congelados de crash/corrida
+# (organizer_failpoint_tests, s_b_race_tests::deterministic, partes de security_tests) só compilam com
+# ela. Etapa própria com piso próprio; o JSON de artefatos mapeia executável -> crate como na etapa 5.
+if passed rust-deps; then
+  run_stage cargo-test-failpoints bash -c '
+    cargo test -p mai-runtime --features test-failpoints --offline --locked --no-fail-fast --no-run \
+      --manifest-path rust/Cargo.toml --message-format=json-render-diagnostics >"$1" &&
+    cargo test -p mai-runtime --features test-failpoints --offline --locked --no-fail-fast \
+      --manifest-path rust/Cargo.toml' _ "$scratch/cargo-test-failpoints-artifacts.json"
+else
+  block_stage cargo-test-failpoints "depende de rust-deps"
+fi
+
 # 6. Binários normais usados pelos testes de contrato Python (MAI_API_BIN e irmãos).
 if passed rust-deps; then
   run_stage rust-build-bins cargo build --offline --locked --workspace --bins --manifest-path rust/Cargo.toml

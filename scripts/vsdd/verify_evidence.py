@@ -4,7 +4,9 @@ Uso:
   verify_evidence.py run <scratch> <evidence> <floors.json> <exclusions.json>
   verify_evidence.py blocked <evidence> <motivo>
 
-Contrato de saída: 0=PASS, 1=FAIL, 3=BLOCKED. Só a biblioteca padrão (roda com o python3 do sistema,
+Contrato de saída: 0=PASS, 1=FAIL, 3=BLOCKED. Etapa ausente do scratch (sem .exit nem .blocked) e etapa sem
+piso em verify-floors.json são FAIL. Exclusões Rust são conferidas por etapa e nome qualificado
+crate::caminho::teste: ignore não declarado e exclusão declarada que não aparece são FAIL. Só a biblioteca padrão (roda com o python3 do sistema,
 sem o ambiente do projeto). Precedência: qualquer FAIL -> 1; senão qualquer BLOCKED -> 3; senão
 pisos e exclusões conferidos -> 0.
 """
@@ -20,8 +22,13 @@ from pathlib import Path
 
 ORDER = (
     "python-env", "rust-deps", "rust-build-failpoints", "rust-build-tests",
-    "cargo-test", "rust-build-bins", "pytest",
+    "cargo-test", "cargo-test-failpoints", "rust-build-bins", "pytest",
 )
+# Etapas de cargo test e o JSON de artefatos (executável -> crate) que cada uma grava no scratch.
+CARGO_STAGES = {
+    "cargo-test": "cargo-artifacts.json",
+    "cargo-test-failpoints": "cargo-test-failpoints-artifacts.json",
+}
 # Etapas cuja falha de execução significa ambiente indisponível (dependência fora do cache).
 ENVIRONMENT_STAGES = {"python-env", "rust-deps"}
 EXIT = {"PASS": 0, "FAIL": 1, "BLOCKED": 3}
@@ -59,9 +66,21 @@ def _artifact_crates(path: Path) -> dict[str, str]:
     return mapping
 
 
-def _cargo(scratch: Path, exclusions: dict) -> dict:
-    log = (scratch / "cargo-test.log").read_text(encoding="utf-8", errors="replace")
-    crates_of = _artifact_crates(scratch / "cargo-artifacts.json")
+def _declared(exclusions: dict, key: str, stage: str) -> tuple[list[dict], list[str]]:
+    """Itens de exclusão Rust que valem para a etapa; item sem 'stages' é erro de declaração."""
+    items, problems = [], []
+    for item in exclusions.get(key, []):
+        stages = item.get("stages")
+        if not stages or not item.get("crate") or not item.get("name"):
+            problems.append(f"{key}: item sem crate, name ou stages: {item.get('name')!r}")
+        elif stage in stages:
+            items.append(item)
+    return items, problems
+
+
+def _cargo(scratch: Path, stage: str, exclusions: dict) -> dict:
+    log = (scratch / f"{stage}.log").read_text(encoding="utf-8", errors="replace")
+    crates_of = _artifact_crates(scratch / CARGO_STAGES[stage])
     crates: dict[str, dict] = {}
     current = "desconhecido"
     failed, ignored = [], []
@@ -79,7 +98,7 @@ def _cargo(scratch: Path, exclusions: dict) -> dict:
             if outcome == "FAILED":
                 failed.append(f"{current}::{name}")
             elif outcome == "ignored":
-                ignored.append(name)
+                ignored.append(f"{current}::{name}")
             continue
         if match := RESULT_RE.search(line):
             passed, fail, ign, _measured, filtered = map(int, match.groups())
@@ -87,15 +106,25 @@ def _cargo(scratch: Path, exclusions: dict) -> dict:
             for key, value in zip(("passed", "failed", "ignored", "filtered_out"), (passed, fail, ign, filtered)):
                 entry[key] += value
                 totals[key] += value
-    problems = []
-    declared_ignored = {item["name"] for item in exclusions.get("rust_ignored", [])}
-    undeclared = sorted(name for name in ignored if name not in declared_ignored)
+    ignored_items, problems = _declared(exclusions, "rust_ignored", stage)
+    skip_items, skip_problems = _declared(exclusions, "rust_skip", stage)
+    problems += skip_problems
+    # Exclusões conferidas por nome qualificado crate::caminho::teste, nos dois sentidos.
+    declared_ignored = {f"{item['crate']}::{item['name']}" for item in ignored_items}
+    undeclared = sorted(set(ignored) - declared_ignored)
     if undeclared:
         problems.append(f"#[ignore] não declarado em test-exclusions.json: {undeclared}")
-    declared_skips = [item["name"] for item in exclusions.get("rust_skip", [])]
-    if totals["filtered_out"] != len(declared_skips):
+    missing = sorted(declared_ignored - set(ignored))
+    if missing:
+        problems.append(f"#[ignore] declarado em test-exclusions.json não apareceu como ignored: {missing}")
+    declared_skips = [f"{item['crate']}::{item['name']}" for item in skip_items]
+    expected_filtered: dict[str, int] = {}
+    for item in skip_items:
+        expected_filtered[item["crate"]] = expected_filtered.get(item["crate"], 0) + 1
+    observed_filtered = {crate: entry["filtered_out"] for crate, entry in crates.items() if entry["filtered_out"]}
+    if observed_filtered != expected_filtered:
         problems.append(
-            f"filtered_out={totals['filtered_out']} difere das {len(declared_skips)} exclusões declaradas")
+            f"filtered_out por crate {observed_filtered} difere das exclusões declaradas {expected_filtered}")
     if "desconhecido" in crates:
         problems.append("binário de teste sem pacote identificado")
     return {"totals": totals, "crates": crates, "failed_tests": failed, "ignored_tests": ignored,
@@ -147,12 +176,13 @@ def _stage(scratch: Path, name: str, exclusions: dict) -> dict:
         record.update(status="BLOCKED", exit=3, reason=blocked.read_text(encoding="utf-8").strip())
         return record
     if not exit_file.is_file():
-        record.update(status="BLOCKED", exit=3, reason="etapa não executada")
+        # verify-project grava .exit ou .blocked para toda etapa; ausência = etapa removida do script.
+        record.update(status="FAIL", exit=1, reason="etapa obrigatória não executada pelo verify-project")
         return record
     code = int(exit_file.read_text().strip())
     record["command_exit"] = code
-    if name == "cargo-test":
-        details = _cargo(scratch, exclusions)
+    if name in CARGO_STAGES:
+        details = _cargo(scratch, name, exclusions)
         record.update(details)
         bad = code != 0 or details["totals"]["failed"] or details["failed_tests"] or details["problems"]
         record["status"] = "FAIL" if bad else "PASS"
@@ -172,25 +202,31 @@ def _stage(scratch: Path, name: str, exclusions: dict) -> dict:
 
 def _floors(stages: dict, floors: dict) -> list[str]:
     problems = []
-    cargo, pytest = stages["cargo-test"], stages["pytest"]
     spec = floors["stages"]
-    if cargo["status"] == "PASS":
-        if cargo["totals"]["passed"] < spec["cargo-test"]["min_passed"]:
-            problems.append(f"cargo-test: {cargo['totals']['passed']} < piso {spec['cargo-test']['min_passed']}")
-        for crate, minimum in spec["cargo-test"]["crates"].items():
-            observed = cargo["crates"].get(crate, {}).get("passed")
+    for name in (*CARGO_STAGES, "pytest"):
+        if name not in spec:
+            problems.append(f"{name}: piso ausente em verify-floors.json")
+    for name in CARGO_STAGES:
+        record = stages[name]
+        if name not in spec or record["status"] != "PASS":
+            continue
+        if record["totals"]["passed"] < spec[name]["min_passed"]:
+            problems.append(f"{name}: {record['totals']['passed']} < piso {spec[name]['min_passed']}")
+        for crate, minimum in spec[name].get("crates", {}).items():
+            observed = record["crates"].get(crate, {}).get("passed")
             if observed is None:
-                problems.append(f"cargo-test: crate {crate} não executado")
+                problems.append(f"{name}: crate {crate} não executado")
             elif observed < minimum:
-                problems.append(f"cargo-test: crate {crate} {observed} < piso {minimum}")
-    if pytest["status"] == "PASS" and pytest["totals"]["passed"] < spec["pytest"]["min_passed"]:
+                problems.append(f"{name}: crate {crate} {observed} < piso {minimum}")
+    pytest = stages["pytest"]
+    if "pytest" in spec and pytest["status"] == "PASS" and pytest["totals"]["passed"] < spec["pytest"]["min_passed"]:
         problems.append(f"pytest: {pytest['totals']['passed']} < piso {spec['pytest']['min_passed']}")
     return problems
 
 
 def _result(evidence: Path, assertions: int) -> None:
     _write(evidence / "result.json", {"schema": "vsdd-verify-result/1", "assertions_executed": assertions,
-                                      "flows": ["python:pytest", "rust:cargo-test"]})
+                                      "flows": ["python:pytest", *(f"rust:{name}" for name in CARGO_STAGES)]})
 
 
 def blocked(evidence: Path, reason: str) -> int:
@@ -224,7 +260,9 @@ def run(scratch: Path, evidence: Path, floors_path: Path, exclusions_path: Path)
         status = "BLOCKED"
     else:
         status = "PASS"
-    rust_passed = stages["cargo-test"].get("totals", {}).get("passed", 0) if stages["cargo-test"]["status"] == "PASS" else 0
+    # Cada execução de teste conta: os testes de mai-runtime sem gate de feature rodam nas duas etapas cargo.
+    rust_passed = sum(stages[name].get("totals", {}).get("passed", 0)
+                      for name in CARGO_STAGES if stages[name]["status"] == "PASS")
     py_passed = stages["pytest"].get("totals", {}).get("passed", 0) if stages["pytest"]["status"] == "PASS" else 0
     assertions = rust_passed + py_passed if status == "PASS" else 0
     summary = {

@@ -1,7 +1,9 @@
 schema_version: vsdd-calibration/1
 # Verificador da MAI: script, pisos, exclusões declaradas, testes congelados e lockfiles.
 # Implícitos do núcleo (não repetir): vsdd-project.yaml, este arquivo, verify_cmd, dune_cmd,
-# **/pyproject.toml, **/conftest.py e demais arquivos de toolchain.
+# **/pyproject.toml, **/conftest.py e demais arquivos de toolchain (inclui rust-toolchain.toml).
+# K6: os Cargo.toml de rust/** ficam fora de verifier_paths e sem checagem de harness/test=false/[patch];
+# o controle é por missão: rust/**/Cargo.toml entra no scope.forbidden das missões N2.
 verifier_paths:
   - scripts/verify-project
   - scripts/check-architecture
@@ -12,8 +14,10 @@ verifier_paths:
   - uv.lock
   - rust/Cargo.lock
 project_env: {}
-# 60 testes Rust + 100 pytest que passam na base (scripts/vsdd/verify-floors.json).
-min_assertions: 160
+# Execuções de teste que passam na base (scripts/vsdd/verify-floors.json): cargo-test 60 +
+# cargo-test-failpoints 68 (mai-runtime com a feature; inclui os 17 testes sem gate, que rodam nas duas
+# etapas) + pytest 100 = 228.
+min_assertions: 228
 # A: uma asserção Rust (teste unitário de mai-core, fora dos congelados) e uma Python
 # (tests/test_opds.py, fora dos congelados) quebradas; ambas compilam. Esperado: cargo-test=FAIL
 # e pytest=FAIL, listados separadamente na saída e em stages/*.json.
