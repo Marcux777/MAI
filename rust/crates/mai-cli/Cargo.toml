@@ -12,6 +12,7 @@ test-failpoints = ["mai-api/test-failpoints", "mai-runtime/test-failpoints"]
 dotenvy = "0.15"
 axum.workspace = true
 clap.workspace = true
+libc.workspace = true
 mai-api = { path = "../mai-api" }
 mai-core = { path = "../mai-core" }
 mai-db = { path = "../mai-db" }

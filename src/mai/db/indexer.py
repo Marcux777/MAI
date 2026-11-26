@@ -3,10 +3,7 @@ from __future__ import annotations
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-DELETE_SQL = text(
-    "INSERT INTO search(search, rowid, title, authors, series, publisher, tags)"
-    " VALUES('delete', :edition_id, NULL, NULL, NULL, NULL, NULL)"
-)
+DELETE_SQL = text("DELETE FROM search WHERE rowid = :edition_id")
 
 INSERT_SQL = text(
     """

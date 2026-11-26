@@ -434,6 +434,7 @@ impl From<PortError> for ApiError {
             PortError::Storage(_) => ApiError::internal("Erro de armazenamento"),
             PortError::Io(_) => ApiError::internal("Erro de E/S"),
             PortError::External(msg) => ApiError::new(StatusCode::BAD_GATEWAY, msg),
+            PortError::SourcePinUnavailable => ApiError::internal("E_SOURCE_PIN_UNAVAILABLE"),
         }
     }
 }
@@ -517,6 +518,26 @@ mod redaction_tests {
             for dir in ["srv", "Equipe", "reservado", "mnt", "Livros", "Antigos", "Sub", "Pasta"] {
                 assert!(!out.contains(dir), "{t:?} -> {out:?} leaks {dir}");
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod source_pin_mapping_tests {
+    use super::{ApiError, PortError, RuntimeError, StatusCode};
+
+    /// Security (fix14 review, condition 5): both ways an unpinnable source surfaces (the port
+    /// error of a helper, `:437`; the runtime error of the ingestion, `:458`) answer `500` whose
+    /// body carries only the code (no path, no OS text).
+    #[test]
+    fn source_pin_unavailable_is_500_with_the_code_only() {
+        for err in [
+            ApiError::from(PortError::SourcePinUnavailable),
+            ApiError::from(RuntimeError::SourcePinUnavailable),
+        ] {
+            assert_eq!(err.status, StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(err.detail, "E_SOURCE_PIN_UNAVAILABLE");
+            assert_eq!(err.www_authenticate, None);
         }
     }
 }

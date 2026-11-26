@@ -21,6 +21,9 @@ pub enum PortError {
     Io(String),
     #[error("external error: {0}")]
     External(String),
+    /// C4: a helper could not be handed the pinned source descriptor (carries no path).
+    #[error("E_SOURCE_PIN_UNAVAILABLE")]
+    SourcePinUnavailable,
 }
 
 pub trait BookRepository: Send + Sync {
@@ -56,6 +59,18 @@ pub trait MetadataProvider: Send + Sync {
 
 pub trait FileExtractor: Send + Sync {
     fn extract(&self, path: &str) -> Result<ExtractedMetadata, PortError>;
+
+    /// N16.5/C4: extraction of a PINNED source: `path` is the `/proc/self/fd/<n>` alias of
+    /// `source`, the typed descriptor that helper processes must hold under the same number.
+    /// The default ignores `source` (an in-process extractor just reads `path`).
+    fn extract_pinned(
+        &self,
+        path: &str,
+        source: std::os::fd::BorrowedFd<'_>,
+    ) -> Result<ExtractedMetadata, PortError> {
+        let _ = source;
+        self.extract(path)
+    }
 }
 
 pub trait FileSystem: Send + Sync {

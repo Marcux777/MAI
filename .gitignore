@@ -5,8 +5,13 @@ __pycache__/
 
 # Virtual environments
 .venv/
+.venv-build/
 venv/
 env/
+
+# Build artifacts
+dist/
+build/
 
 # Tool caches
 .pytest_cache/

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import List
@@ -38,15 +40,29 @@ class Settings(BaseSettings):
     reading_pages_per_hour: float = 40.0
 
     # UI (Qt)
-    qt_theme: str | None = "dark_teal.xml"
+    qt_theme: str | None = "editorial"  # "<arquivo>.xml" = qt-material (legado); "none" = sem tema
 
     class Config:
         env_prefix = "MAI_"
         env_file = ".env"
 
 
+def _is_frozen() -> bool:
+    return bool(getattr(sys, "frozen", False) and getattr(sys, "_MEIPASS", None))
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     settings = Settings()
+    if _is_frozen():
+        meipass = Path(sys._MEIPASS)  # type: ignore[attr-defined]
+        if not os.getenv("MAI_SCHEMA_PATH") and not settings.schema_path.exists():
+            settings.schema_path = meipass / "db" / "schema.sql"
+        if not os.getenv("MAI_DB_PATH") and not settings.db_path.exists():
+            settings.db_path = Path.home() / ".mai" / "data" / "mai.db"
+        if not os.getenv("MAI_UPLOAD_DIR") and not settings.upload_dir.exists():
+            settings.upload_dir = Path.home() / ".mai" / "uploads"
     settings.db_path.parent.mkdir(parents=True, exist_ok=True)
+    if _is_frozen():
+        settings.upload_dir.mkdir(parents=True, exist_ok=True)
     return settings

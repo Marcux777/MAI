@@ -55,7 +55,7 @@ class TasksPage(QWidget):
         layout = QVBoxLayout(self)
 
         header_layout = QHBoxLayout()
-        header = QLabel("<h2>Tarefas</h2><p>Fila de processamento e status das operacoes em background.</p>")
+        header = QLabel("<h2>Tarefas</h2><p>Fila de processamento e status das operações em background.</p>")
         header.setTextFormat(Qt.TextFormat.RichText)
         header_layout.addWidget(header, 1)
 

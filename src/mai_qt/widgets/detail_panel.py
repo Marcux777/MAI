@@ -4,10 +4,11 @@ import os
 from dataclasses import dataclass
 from typing import Callable
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, Slot, QTimer
+from PySide6.QtCore import QObject, QRunnable, QSize, QThreadPool, Qt, Signal, Slot, QTimer
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
+    QFrame,
     QDialog,
     QTabWidget,
     QComboBox,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
     QTextBrowser,
     QTextEdit,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QLabel,
     QTableWidget,
@@ -29,6 +31,8 @@ from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView
 
 from ..services import EditionDetail
+from ..theme import COLORS, TYPE, serif_font
+from .covers import fallback_pixmap, shared_cover_store
 
 
 @dataclass(frozen=True)
@@ -155,7 +159,7 @@ class PreviewTab(QWidget):
 
     def _open_current(self) -> None:
         path = self._current_path()
-        if not path:
+        if not path or not os.path.isfile(path):
             return
         QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
@@ -254,7 +258,7 @@ class ReaderDialog(QDialog):
         self.stack.addWidget(self.pdf_view)
 
         self.html = QTextBrowser()
-        self.html.setOpenExternalLinks(True)
+        self.html.setOpenExternalLinks(False)
         self.stack.addWidget(self.html)
 
         layout.addWidget(self.stack, 1)
@@ -277,7 +281,7 @@ class ReaderDialog(QDialog):
         self._open_external()
 
     def _open_external(self) -> None:
-        if not self._current_path:
+        if not self._current_path or not os.path.isfile(self._current_path):
             return
         QDesktopServices.openUrl(QUrl.fromLocalFile(self._current_path))
 
@@ -321,32 +325,257 @@ class PathLike:
 
 
 class DetailPanel(QWidget):
+    """Inspector do livro: capa, identidade, ações de leitura e edição de metadados."""
+
+    COVER_SIZE = QSize(92, 138)
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        layout = QVBoxLayout(self)
+        self.setObjectName("inspector")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._cover_url: str | None = None
+        self._cover_title = ""
+        self._cover_author = ""
+        self._cover_fmt = ""
+        self.store = shared_cover_store()
+        self.store.cover_ready.connect(self._on_cover_ready)  # type: ignore[attr-defined]
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        self.pages = QStackedWidget()
+        root.addWidget(self.pages)
+
+        # página 0: nenhum livro / seleção múltipla
+        self.empty_page = QWidget()
+        empty_layout = QVBoxLayout(self.empty_page)
+        empty_layout.setContentsMargins(24, 24, 24, 24)
+        empty_layout.addStretch(1)
+        self.empty_title = QLabel("Nenhum livro selecionado")
+        self.empty_title.setFont(serif_font(TYPE.title_pt))
+        self.empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_title.setWordWrap(True)
+        self.empty_body = QLabel("Selecione um livro na biblioteca para ver capa, arquivos e editar metadados.")
+        self.empty_body.setObjectName("inspectorMuted")
+        self.empty_body.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_body.setWordWrap(True)
+        empty_layout.addWidget(self.empty_title)
+        empty_layout.addWidget(self.empty_body)
+        empty_layout.addStretch(2)
+        self.pages.addWidget(self.empty_page)
+
+        # página 1: conteúdo
+        self.content_page = QWidget()
+        layout = QVBoxLayout(self.content_page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._build_header())
         self.tabs = QTabWidget()
+        self.tabs.setUsesScrollButtons(True)
+        self.tabs.setDocumentMode(True)
         self.tabs.addTab(self._metadata_tab(), "Metadados")
         self.ident_table = self._create_table(["Esquema", "Valor"])
         self.file_table = self._create_table(["Arquivo", "Formato", "Tamanho", "Adicionado"])
         self.provider_table = self._create_table(["Provedor", "Remote ID", "Score", "Quando"])
-        self.history_table = self._create_table(["Stage", "Provider", "Score", "Aceito", "Quando"])
-        self.tabs.addTab(self.ident_table, "Identificadores")
+        self.history_table = self._create_table(["Etapa", "Provedor", "Score", "Aceito", "Quando"])
+        self.tabs.addTab(self.ident_table, "IDs")
         self.tabs.addTab(self.file_table, "Arquivos")
         self.tabs.addTab(self.provider_table, "Provedores")
         self.tabs.addTab(self.history_table, "Histórico")
         self.preview_tab = PreviewTab()
         self.preview_index = self.tabs.addTab(self.preview_tab, "Preview")
         self.tabs.currentChanged.connect(self._on_tab_changed)  # type: ignore[attr-defined]
-        layout.addWidget(self.tabs)
+        layout.addWidget(self.tabs, 1)
         self.status = QLabel("Selecione um item para editar.")
+        self.status.setObjectName("inspectorMuted")
+        self.status.setContentsMargins(12, 4, 12, 6)
         layout.addWidget(self.status)
+        self.pages.addWidget(self.content_page)
+        self.pages.setCurrentWidget(self.empty_page)
+
         self._on_save: Callable[[EditionDetail], None] | None = None
         self._on_fetch: Callable[[], None] | None = None
         self.current_detail: EditionDetail | None = None
 
+    def _build_header(self) -> QWidget:
+        box = QWidget()
+        outer = QVBoxLayout(box)
+        outer.setContentsMargins(14, 14, 14, 10)
+        outer.setSpacing(8)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        self.cover_label = QLabel()
+        self.cover_label.setFixedSize(self.COVER_SIZE)
+        top.addWidget(self.cover_label, 0, Qt.AlignmentFlag.AlignTop)
+
+        info = QVBoxLayout()
+        info.setSpacing(3)
+        self.header_title = QLabel("")
+        self.header_title.setFont(serif_font(13, bold=True))
+        self.header_title.setWordWrap(True)
+        self.header_title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.header_authors = QLabel("")
+        self.header_authors.setWordWrap(True)
+        self.header_authors.setStyleSheet(f"color: {COLORS.text_muted};")
+        self.header_meta = QLabel("")
+        self.header_meta.setObjectName("inspectorMuted")
+        self.chips_row = QHBoxLayout()
+        self.chips_row.setSpacing(4)
+        info.addWidget(self.header_title)
+        info.addWidget(self.header_authors)
+        info.addWidget(self.header_meta)
+        info.addLayout(self.chips_row)
+        info.addStretch(1)
+        top.addLayout(info, 1)
+        outer.addLayout(top)
+
+        self.tags_row = QHBoxLayout()
+        self.tags_row.setSpacing(4)
+        outer.addLayout(self.tags_row)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(6)
+        self.read_btn_top = QPushButton("Ler")
+        self.read_btn_top.setProperty("variant", "primary")
+        self.read_btn_top.setToolTip("Abrir no leitor integrado (PDF/EPUB)")
+        self.read_btn_top.clicked.connect(self.open_reader)  # type: ignore[attr-defined]
+        self.open_file_btn = QPushButton("Abrir arquivo")
+        self.open_file_btn.setToolTip("Abrir com o aplicativo padrão do sistema")
+        self.open_file_btn.clicked.connect(self._open_file_system)  # type: ignore[attr-defined]
+        self.open_folder_btn = QPushButton("Pasta")
+        self.open_folder_btn.setToolTip("Mostrar a pasta do arquivo")
+        self.open_folder_btn.clicked.connect(self._open_folder)  # type: ignore[attr-defined]
+        for b in (self.read_btn_top, self.open_file_btn, self.open_folder_btn):
+            actions.addWidget(b)
+        actions.addStretch(1)
+        outer.addLayout(actions)
+
+        self.location_label = QLabel("")
+        self.location_label.setObjectName("inspectorMuted")
+        self.location_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.location_label.setWordWrap(False)
+        outer.addWidget(self.location_label)
+        line = QFrame()
+        line.setFrameShape(QFrame.Shape.HLine)
+        line.setStyleSheet(f"color: {COLORS.border};")
+        outer.addWidget(line)
+        return box
+
+    # ------------------------------------------------------------ cabeçalho
+    def _clear_row(self, row: QHBoxLayout) -> None:
+        while row.count():
+            item = row.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+
+    def _add_chip(self, row: QHBoxLayout, text: str, accent: bool = False) -> None:
+        chip = QLabel(text)
+        chip.setObjectName("chipAccent" if accent else "chip")
+        row.addWidget(chip)
+
+    def _fill_chips(self, detail: EditionDetail) -> None:
+        self._clear_row(self.chips_row)
+        self._clear_row(self.tags_row)
+        formats: list[str] = []
+        for f in detail.files:
+            fmt = (f.fmt or PathLike.guess_fmt(f.path)).upper()
+            if fmt and fmt not in formats:
+                formats.append(fmt)
+        for fmt in formats[:3]:
+            self._add_chip(self.chips_row, fmt, accent=True)
+        if detail.read_status == "read":
+            self._add_chip(self.chips_row, "Lido")
+        self.chips_row.addStretch(1)
+        for tag in detail.tags[:4]:
+            self._add_chip(self.tags_row, tag)
+        if len(detail.tags) > 4:
+            self._add_chip(self.tags_row, f"+{len(detail.tags) - 4}")
+        self.tags_row.addStretch(1)
+
+    def _render_cover(self) -> None:
+        pix = self.store.peek(self._cover_url)
+        if pix is None and self._cover_url:
+            self.store.request(self._cover_url)
+        ratio = self.devicePixelRatioF() or 1.0
+        if pix is not None and not pix.isNull():
+            scaled = pix.scaled(
+                self.COVER_SIZE * ratio,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            scaled.setDevicePixelRatio(ratio)
+            self.cover_label.setPixmap(scaled)
+        else:
+            self.cover_label.setPixmap(
+                fallback_pixmap(self.COVER_SIZE, self._cover_title, self._cover_author, self._cover_fmt, ratio)
+            )
+
+    def _on_cover_ready(self, url: str) -> None:
+        if url == self._cover_url:
+            self._render_cover()
+
+    def _first_path(self) -> str | None:
+        if self.current_detail and self.current_detail.files:
+            return self.current_detail.files[0].path
+        return None
+
+    def _open_file_system(self) -> None:
+        path = self.preview_tab._current_path() or self._first_path()
+        if path and os.path.isfile(path):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    def _open_folder(self) -> None:
+        path = self._first_path()
+        if path:
+            folder = os.path.dirname(path)
+            if folder and os.path.isdir(folder):
+                QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
+    def show_message(self, title: str, body: str) -> None:
+        self.empty_title.setText(title)
+        self.empty_body.setText(body)
+        self.pages.setCurrentWidget(self.empty_page)
+
+    def _update_header(self, detail: EditionDetail) -> None:
+        title = detail.title or "(sem título)"
+        self.header_title.setText(title if len(title) <= 90 else title[:89].rstrip() + "…")
+        self.header_title.setToolTip(title)
+        authors = ", ".join(detail.authors) or "Autor desconhecido"
+        self.header_authors.setText(authors)
+        meta = [str(detail.year)] if detail.year else []
+        if detail.pages:
+            meta.append(f"{detail.pages} págs.")
+        if detail.language:
+            meta.append(detail.language.upper())
+        if detail.series:
+            pos = f" #{detail.series_position:g}" if detail.series_position is not None else ""
+            meta.append(f"{detail.series}{pos}")
+        self.header_meta.setText(" · ".join(meta))
+        self._fill_chips(detail)
+        has_file = bool(detail.files)
+        for b in (self.read_btn_top, self.open_file_btn, self.open_folder_btn):
+            b.setEnabled(has_file)
+        path = self._first_path()
+        if path:
+            more = f" (+{len(detail.files) - 1})" if len(detail.files) > 1 else ""
+            self.location_label.setText(self.location_label.fontMetrics().elidedText(path, Qt.TextElideMode.ElideMiddle, 300) + more)
+            self.location_label.setToolTip("\n".join(f.path for f in detail.files))
+        else:
+            self.location_label.setText("Sem arquivo associado")
+            self.location_label.setToolTip("")
+        self._cover_title = detail.title
+        self._cover_author = authors if detail.authors else ""
+        self._cover_fmt = (detail.files[0].fmt or "") if detail.files else ""
+        self._render_cover()
+
     def _metadata_tab(self) -> QWidget:
         widget = QWidget()
         form = QFormLayout(widget)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        form.setContentsMargins(14, 12, 14, 12)
         self.title_edit = QLineEdit()
         self.subtitle_edit = QLineEdit()
         self.series_edit = QLineEdit()
@@ -380,6 +609,7 @@ class DetailPanel(QWidget):
         form.addRow("Descrição", self.description_edit)
         button_row = QHBoxLayout()
         self.save_btn = QPushButton("Salvar")
+        self.save_btn.setProperty("variant", "primary")
         self.save_btn.clicked.connect(self._emit_save)
         self.fetch_btn = QPushButton("Enriquecer metadados")
         self.fetch_btn.clicked.connect(self._emit_fetch)
@@ -390,7 +620,13 @@ class DetailPanel(QWidget):
         button_row.addWidget(self.save_btn)
         button_row.addWidget(self.fetch_btn)
         form.addRow(button_row)
-        return widget
+        self.description_edit.setMinimumHeight(110)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(widget)
+        return scroll
 
     def bind_save(self, handler: Callable[[EditionDetail], None]) -> None:
         self._on_save = handler
@@ -398,9 +634,15 @@ class DetailPanel(QWidget):
     def bind_fetch(self, handler: Callable[[], None]) -> None:
         self._on_fetch = handler
 
-    def set_detail(self, detail: EditionDetail | None) -> None:
+    def set_detail(self, detail: EditionDetail | None, cover_url: str | None = None) -> None:
         self.current_detail = detail
+        self._cover_url = cover_url
         if not detail:
+            self.show_message(
+                "Nenhum livro selecionado",
+                "Selecione um livro na biblioteca para ver capa, arquivos e editar metadados.",
+            )
+            self.location_label.setText("")
             self.title_edit.clear()
             self.subtitle_edit.clear()
             self.series_edit.clear()
@@ -421,12 +663,17 @@ class DetailPanel(QWidget):
             return
         self.save_btn.setEnabled(True)
         self.fetch_btn.setEnabled(True)
+        self.pages.setCurrentWidget(self.content_page)
+        self._update_header(detail)
         self.title_edit.setText(detail.title)
+        self.title_edit.setCursorPosition(0)
         self.subtitle_edit.setText(detail.subtitle or "")
         self.series_edit.setText(detail.series or "")
         self.series_position_edit.setText("" if detail.series_position is None else str(detail.series_position))
         self.author_edit.setText(", ".join(detail.authors))
+        self.author_edit.setCursorPosition(0)
         self.tags_edit.setText(", ".join(detail.tags))
+        self.tags_edit.setCursorPosition(0)
         self.year_edit.setText(str(detail.year or ""))
         self.pages_edit.setText(str(detail.pages or ""))
         self.language_edit.setText(detail.language or "")
