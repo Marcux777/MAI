@@ -1246,6 +1246,7 @@ dependencies = [
  "axum",
  "clap",
  "dotenvy",
+ "libc",
  "mai-api",
  "mai-core",
  "mai-db",
@@ -1286,6 +1287,7 @@ dependencies = [
 name = "mai-extract"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "lopdf",
  "mai-core",
  "quick-xml",
@@ -1332,6 +1334,13 @@ dependencies = [
  "thiserror",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "mai-testkit"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

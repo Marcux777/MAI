@@ -64,11 +64,15 @@ fn collect_files_recursive(
 }
 
 /// S-E: runs `f` with a path whose resolution is the ALREADY VALIDATED inode (the descriptor that
-/// was hashed): `<tmp>/mai-pin-<uuid>/<same file name>` -> `/proc/<pid>/fd/<n>`. The extractor (and the
+/// was hashed): `<tmp>/mai-pin-<uuid>/<same file name>` -> `/proc/self/fd/<n>`. The extractor (and the
 /// helper processes it spawns) therefore read the same source that was hashed, whatever happens to
-/// the name meanwhile. FAILS CLOSED: if the alias cannot be built (no `/proc`, temp dir missing
-/// or read-only, ...) the source cannot be pinned and the ingestion of this file is refused with
-/// `SourcePinUnavailable` (nothing is extracted from the name, nothing is persisted).
+/// the name meanwhile. N16.5: `/proc/self` (not `/proc/<pid>`) because the process is
+/// non-dumpable (N16.4) and another process cannot open its `/proc/<pid>/fd`; a helper resolves
+/// `/proc/self` as itself, so the extractor gets the descriptor TYPED (`extract_pinned`) and
+/// hands it to the helper under the same number (C4; not handed over => the extraction fails
+/// with `E_SOURCE_PIN_UNAVAILABLE`; the helper never reads by name). FAILS CLOSED: if the
+/// alias cannot be built (no `/proc`, temp dir missing or read-only, ...) the source cannot be
+/// pinned and the ingestion of this file is refused with `SourcePinUnavailable` (nothing is extracted from the name, nothing is persisted).
 fn with_pinned_source<T>(
     file: &std::fs::File,
     path: &Path,
@@ -76,7 +80,7 @@ fn with_pinned_source<T>(
 ) -> Result<T, RuntimeError> {
     use std::os::fd::AsRawFd;
     let alias = (|| -> Option<(PathBuf, PathBuf)> {
-        let target = format!("/proc/{}/fd/{}", std::process::id(), file.as_raw_fd());
+        let target = format!("/proc/self/fd/{}", file.as_raw_fd());
         if !Path::new(&target).exists() {
             return None;
         }
@@ -199,7 +203,9 @@ pub fn ingest_file_blocking(
 
     let hint = stem_hint(path);
     // S-E: extraction reads the SAME validated inode that was hashed (not a re-opened name).
-    let extracted = with_pinned_source(&file, path, |p| extractor.extract(p))??;
+    let extracted = with_pinned_source(&file, path, |p| {
+        extractor.extract_pinned(p, std::os::fd::AsFd::as_fd(&file))
+    })??;
     let mut identifiers = extracted.identifiers.clone();
     if !hint.is_empty() {
         identifiers.push(hint.clone());

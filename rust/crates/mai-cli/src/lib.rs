@@ -19,6 +19,8 @@ use std::{
     time::Duration,
 };
 
+pub mod listen_fd;
+
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 pub fn pool(cfg: &ApiConfig) -> Result<Arc<DbPool>, Error> {
@@ -37,8 +39,14 @@ pub fn providers() -> Vec<Arc<dyn MetadataProvider>> {
     ]
 }
 
-pub async fn serve(mut cfg: ApiConfig) -> Result<(), Error> {
+pub async fn serve(cfg: ApiConfig) -> Result<(), Error> {
     let listener = tokio::net::TcpListener::bind((cfg.api_host.as_str(), cfg.api_port)).await?;
+    serve_on(cfg, listener).await
+}
+
+/// Serves on `listener` (bound by `serve`, or the inherited one of N16.3): the REQ14 listener
+/// classification and the `api_listening` port come from its real local address.
+pub async fn serve_on(mut cfg: ApiConfig, listener: tokio::net::TcpListener) -> Result<(), Error> {
     let addr = listener.local_addr()?;
     cfg.api_port = addr.port();
     let auth = Arc::new(AuthState::from_boot(&cfg, &[addr])?);
@@ -143,7 +151,7 @@ pub async fn serve(mut cfg: ApiConfig) -> Result<(), Error> {
         ws_connections: Arc::new(AtomicUsize::new(0)),
         staging: staging_lock,
     };
-    log_event("INFO", "api_listening");
+    eprintln!("{}", listening_event(addr.port()));
     axum::serve(listener, mai_api::router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
@@ -170,6 +178,29 @@ pub fn exclusive_worker_lock(
         }
         other => other.into(),
     })
+}
+
+/// N16.1: `api_listening` carries the port ACTUALLY bound (with `--port 0` the kernel picks an
+/// ephemeral one), so a supervising process (the Qt `ManagedBackend`) can learn it from the child.
+/// Only the number: no host, path or secret (spec rev. 12, N16.1).
+pub fn listening_event(port: u16) -> serde_json::Value {
+    serde_json::json!({"level": "INFO", "event": "api_listening", "port": port})
+}
+
+/// N16.4: protects the process (non-dumpable, `RLIMIT_CORE` 0/0) and, with
+/// `MAI_MANAGED_PARENT_PID` in the REAL environment (read before any `.env`), ties its life to
+/// that parent. Any failure exits at once (`process_protection_failed` / `parent_gone`).
+pub fn protect_process_or_exit() {
+    use mai_runtime::protection::{bind_to_managed_parent, protect_process, ProtectionError};
+    let result = protect_process().and_then(|()| match std::env::var("MAI_MANAGED_PARENT_PID") {
+        Ok(declared) => bind_to_managed_parent(&declared),
+        Err(std::env::VarError::NotPresent) => Ok(()),
+        Err(std::env::VarError::NotUnicode(_)) => Err(ProtectionError::ParentGone),
+    });
+    if let Err(e) = result {
+        log_event("ERROR", e.event());
+        std::process::exit(1);
+    }
 }
 
 pub fn log_event(level: &str, event: &str) {
@@ -202,4 +233,17 @@ pub fn absolute_path(path: std::path::PathBuf) -> Result<std::path::PathBuf, Err
     } else {
         std::env::current_dir()?.join(path)
     })
+}
+
+#[cfg(test)]
+mod listening_event_tests {
+    #[test]
+    fn api_listening_reports_only_level_event_and_port() {
+        let ev = super::listening_event(43123);
+        assert_eq!(
+            ev,
+            serde_json::json!({"level": "INFO", "event": "api_listening", "port": 43123})
+        );
+        assert_eq!(ev.as_object().map(|o| o.len()), Some(3));
+    }
 }

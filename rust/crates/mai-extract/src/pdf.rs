@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::os::fd::BorrowedFd;
 use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -54,6 +55,17 @@ struct PdfInfo {
 }
 
 pub fn extract_pdf_meta(path: &Path, config: &ExtractConfig) -> Result<ExtractedMetadata, PortError> {
+    extract_pdf_meta_pinned(path, config, None)
+}
+
+/// C4: `source` is the pinned descriptor behind `path`, handed TYPED to the helpers that read the
+/// source (`pdftotext`, `pdftoppm`); if it cannot be handed over the extraction fails closed with
+/// `PortError::SourcePinUnavailable`.
+pub fn extract_pdf_meta_pinned(
+    path: &Path,
+    config: &ExtractConfig,
+    source: Option<BorrowedFd<'_>>,
+) -> Result<ExtractedMetadata, PortError> {
     let doc = Document::load(path)
         .map_err(|e| PortError::InvalidInput(format!("PDF inválido {}: {e}", path.display())))?;
 
@@ -80,7 +92,10 @@ pub fn extract_pdf_meta(path: &Path, config: &ExtractConfig) -> Result<Extracted
             path,
             max_preview_pages,
             Duration::from_secs_f64(config.pdftotext_timeout_seconds.max(1.0)),
-        ) {
+            source,
+        )
+        .map_err(|_| PortError::SourcePinUnavailable)?
+        {
             if !txt.trim().is_empty() {
                 page_texts = txt
                     .split('\x0c')
@@ -93,7 +108,7 @@ pub fn extract_pdf_meta(path: &Path, config: &ExtractConfig) -> Result<Extracted
 
     let first_page_text = page_texts.first().map(|s| s.as_str()).unwrap_or("");
     let (inferred_title, inferred_authors) = infer_pdf_title_and_authors(first_page_text);
-    let identifiers = extract_isbn_tokens_from_pdf(path, &info, &page_texts, config);
+    let identifiers = extract_isbn_tokens_from_pdf(path, &info, &page_texts, config, source)?;
 
     let resolved_title = choose_pdf_title(info.title.as_deref(), inferred_title.as_deref(), path);
     let resolved_authors = choose_pdf_authors(info.author.as_deref(), inferred_authors);
@@ -496,7 +511,8 @@ fn extract_isbn_tokens_from_pdf(
     info: &PdfInfo,
     page_texts: &[String],
     config: &ExtractConfig,
-) -> Vec<String> {
+    source: Option<BorrowedFd<'_>>,
+) -> Result<Vec<String>, PortError> {
     let mut tokens = Vec::new();
     for val in [&info.subject, &info.keywords, &info.title].into_iter().flatten() {
         if !val.trim().is_empty() {
@@ -504,7 +520,7 @@ fn extract_isbn_tokens_from_pdf(
         }
     }
     if !tokens.is_empty() {
-        return dedupe_preserve_order(tokens);
+        return Ok(dedupe_preserve_order(tokens));
     }
 
     let mut text_chars = 0usize;
@@ -515,12 +531,12 @@ fn extract_isbn_tokens_from_pdf(
         text_chars += text.chars().filter(|c| c.is_alphanumeric()).count();
         tokens.extend(extract_isbn_tokens(text));
         if !tokens.is_empty() {
-            return dedupe_preserve_order(tokens);
+            return Ok(dedupe_preserve_order(tokens));
         }
     }
 
     if !config.pdf_ocr_enabled || text_chars >= config.pdf_ocr_trigger_text_chars {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     let ocr_texts = ocr_pdf_pages(
@@ -529,15 +545,17 @@ fn extract_isbn_tokens_from_pdf(
         config.pdf_ocr_dpi,
         &config.pdf_ocr_lang,
         Duration::from_secs_f64(config.pdf_ocr_timeout_seconds.max(1.0)),
-    );
+        source,
+    )
+    .map_err(|_| PortError::SourcePinUnavailable)?;
     for text in ocr_texts {
         tokens.extend(extract_isbn_tokens(&text));
         if !tokens.is_empty() {
-            return dedupe_preserve_order(tokens);
+            return Ok(dedupe_preserve_order(tokens));
         }
     }
 
-    Vec::new()
+    Ok(Vec::new())
 }
 
 pub fn extract_isbn_tokens(text: &str) -> Vec<String> {

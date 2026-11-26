@@ -39,6 +39,7 @@ pub mod fs_anchored;
 pub mod ingest;
 pub mod lock;
 pub mod organizer;
+pub mod protection;
 pub mod queue;
 pub mod watcher;
 

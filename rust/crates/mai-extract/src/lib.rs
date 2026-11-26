@@ -4,6 +4,7 @@ pub mod mobi;
 pub mod ocr;
 pub mod pdf;
 
+use std::os::fd::BorrowedFd;
 use std::path::Path;
 
 use mai_core::domain::ExtractedMetadata;
@@ -93,6 +94,25 @@ impl LocalFileExtractor {
 
 impl FileExtractor for LocalFileExtractor {
     fn extract(&self, path: &str) -> Result<ExtractedMetadata, PortError> {
+        self.extract_from(path, None)
+    }
+
+    /// C4: the pinned descriptor goes TYPED to the helpers (never parsed back from `path`).
+    fn extract_pinned(
+        &self,
+        path: &str,
+        source: BorrowedFd<'_>,
+    ) -> Result<ExtractedMetadata, PortError> {
+        self.extract_from(path, Some(source))
+    }
+}
+
+impl LocalFileExtractor {
+    fn extract_from(
+        &self,
+        path: &str,
+        source: Option<BorrowedFd<'_>>,
+    ) -> Result<ExtractedMetadata, PortError> {
         let p = Path::new(path);
         if !p.exists() {
             return Err(PortError::NotFound(format!("arquivo não encontrado: {path}")));
@@ -106,7 +126,7 @@ impl FileExtractor for LocalFileExtractor {
 
         match ext.as_str() {
             ".epub" => epub::extract_epub_meta(p, self.config.ebook_chars_per_page),
-            ".pdf" => pdf::extract_pdf_meta(p, &self.config),
+            ".pdf" => pdf::extract_pdf_meta_pinned(p, &self.config, source),
             ".mobi" | ".azw" | ".azw3" => mobi::extract_mobi_meta(p),
             _ => Ok(ExtractedMetadata {
                 title: p

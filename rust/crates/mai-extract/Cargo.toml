@@ -5,6 +5,7 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
+libc.workspace = true
 lopdf.workspace = true
 mai-core = { path = "../mai-core" }
 quick-xml.workspace = true

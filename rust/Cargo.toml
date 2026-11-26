@@ -8,6 +8,7 @@ members = [
     "crates/mai-runtime",
     "crates/mai-api",
     "crates/mai-cli",
+    "crates/mai-testkit",
 ]
 
 [workspace.package]

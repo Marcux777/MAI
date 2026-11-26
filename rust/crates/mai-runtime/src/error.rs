@@ -74,6 +74,7 @@ impl From<PortError> for RuntimeError {
             PortError::InvalidInput(_) => Self::InvalidInput,
             PortError::Storage(_) => Self::Storage,
             PortError::Io(_) | PortError::External(_) => Self::Io,
+            PortError::SourcePinUnavailable => Self::SourcePinUnavailable,
         }
     }
 }
