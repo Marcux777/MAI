@@ -1,27 +1,28 @@
 {
   "schema": "mai-verify-floors/1",
-  "source": "Contagens de testes que passaram na base 8e9f7c8 em 24/11/2026 no host: cargo test --workspace --offline --locked (com a exclusão declarada) e pytest com binários Rust construídos. O pytest usou o .venv pip do usuário (Python 3.14), porque o cache do uv não tem as rodas travadas; a calibração no daemon confirma ou corrige estes pisos. Etapa cargo-test-failpoints (cargo test -p mai-runtime --features test-failpoints): 68 passed, 0 failed, 2 ignored, medido em 24/11/2026 no host (rede desligada) sobre ff1d6f9 e confirmado no sandbox D4; os 17 testes de mai-runtime sem gate de feature rodam também nesta etapa.",
+  "source": "Contagens de testes que passaram na base 8e9f7c8 em 24/11/2026 no host: cargo test --workspace --offline --locked (com a exclusão declarada) e pytest com binários Rust construídos. O pytest usou o .venv pip do usuário (Python 3.14), porque o cache do uv não tem as rodas travadas; a calibração no daemon confirma ou corrige estes pisos. Etapa cargo-test-failpoints (cargo test -p mai-runtime --features test-failpoints): 68 passed, 0 failed, 2 ignored, medido em 24/11/2026 no host (rede desligada) sobre ff1d6f9 e confirmado no sandbox D4; os 17 testes de mai-runtime sem gate de feature rodam também nesta etapa. Atualização de 26/11/2026 (Rota A, base a1c59d7 = fix16 + specs r5): medido no sandbox do verificador (HOME escondida, sem rede, toolchain só leitura, caches em overlay descartável), com as exclusões declaradas: cargo-test 75 (crates mai-api 8, mai-cli 4, mai-core 12, mai-db 13, mai-extract 9, mai-providers 5, mai-runtime 24, mai-testkit 0), cargo-test-failpoints 75 (mai-runtime 75) e pytest 208 (2 falhas conhecidas declaradas). Pisos = contagens medidas; mai-testkit entra com 0 para exigir que o crate seja executado.",
   "stages": {
     "cargo-test": {
-      "min_passed": 60,
+      "min_passed": 75,
       "crates": {
-        "mai-api": 7,
-        "mai-cli": 0,
+        "mai-api": 8,
+        "mai-cli": 4,
         "mai-core": 12,
         "mai-db": 13,
-        "mai-extract": 6,
+        "mai-extract": 9,
         "mai-providers": 5,
-        "mai-runtime": 17
+        "mai-runtime": 24,
+        "mai-testkit": 0
       }
     },
     "cargo-test-failpoints": {
-      "min_passed": 68,
+      "min_passed": 75,
       "crates": {
-        "mai-runtime": 68
+        "mai-runtime": 75
       }
     },
     "pytest": {
-      "min_passed": 100
+      "min_passed": 208
     }
   }
 }

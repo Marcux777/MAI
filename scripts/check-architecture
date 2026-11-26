@@ -6,10 +6,13 @@ Composition Root) e a separação UI Qt / backend. Regras específicas da MAI fi
 
 D1  Membros do workspace Rust == crates em rust/crates (nenhum crate fora do workspace nem fantasma).
 D2  Dependências internas mai-* (normais, dev e build) só nas direções permitidas; mai-core não
-    depende de adaptadores e ninguém depende de mai-cli (composition root).
+    depende de adaptadores, ninguém depende de mai-cli (composition root) e ninguém depende de
+    mai-testkit (dublê de teste, N16.6: fora dos builds de produção; ele não depende de mai-*).
 D3  mai-core sem I/O: sem crates de I/O no Cargo.toml e, fora de #[cfg(test)], sem std::fs,
     std::net, std::env, std::process, SystemTime::now ou Instant::now.
-D4  `unsafe` só nos arquivos auditados da contenção de caminhos/lock/failpoints de mai-runtime.
+D4  `unsafe` só nos arquivos auditados: contenção de caminhos/lock/failpoints de mai-runtime e as
+    chamadas de sistema do REQ16 (N16.3 listen-fd, N16.4 proteção do processo, N16.5 pre_exec dos
+    auxiliares, N16.6 dublê de teste), cada uma com o motivo abaixo.
 D5  Pacote Python `mai` (backend) não importa a UI (`mai_qt`) nem PySide6; `mai.core` não importa
     outros subpacotes de `mai`.
 """
@@ -37,6 +40,9 @@ ALLOWED_INTERNAL = {
     "mai-runtime": {"mai-core", "mai-db", "mai-extract", "mai-providers"},
     "mai-api": {"mai-core", "mai-db", "mai-extract", "mai-providers", "mai-runtime"},
     "mai-cli": {"mai-api", "mai-core", "mai-db", "mai-extract", "mai-providers", "mai-runtime"},
+    # N16.6 (docs/specs/rust-backend-migration.md, REQ16): dublê `mai-fake-api`, publish = false.
+    # Não depende de nenhum mai-*; como não aparece em nenhum conjunto acima, ninguém pode depender dele.
+    "mai-testkit": set(),
 }
 CORE_FORBIDDEN_CRATES = {
     "rusqlite", "reqwest", "tokio", "tokio-util", "axum", "hyper", "tower", "tower-http", "notify",
@@ -48,6 +54,20 @@ UNSAFE_ALLOWED = {
     "rust/crates/mai-runtime/src/lock.rs",
     "rust/crates/mai-runtime/src/failpoints.rs",
     "rust/crates/mai-runtime/tests/s_b_race_tests.rs",
+    # REQ16, fix16 (VSDD seq. 1660 APPROVE; Segurança seq. 1672 APROVADO, conforme a matriz da spec).
+    # Todo bloco tem comentário `// SAFETY:` no código.
+    # N16.3: getsockopt/fstat/fcntl(FD_CLOEXEC) no fd herdado e TcpListener::from_raw_fd do socket
+    # conferido (dono único, adotado antes do runtime).
+    "rust/crates/mai-cli/src/listen_fd.rs",
+    # N16.5 (rev. 14/15): pre_exec dos auxiliares só com chamadas async-signal-safe (prctl PDEATHSIG,
+    # getppid, close_range CLOEXEC, fcntl F_SETFD do fd fixado); no módulo de teste, fcntl F_SETFD 0
+    # para tornar herdáveis os fds da condição testada.
+    "rust/crates/mai-extract/src/ocr.rs",
+    # N16.4: prctl(PR_SET_DUMPABLE 0 / PR_SET_PDEATHSIG SIGKILL / PR_GET_DUMPABLE), setrlimit e
+    # getrlimit(RLIMIT_CORE), getppid; só inteiros ou structs inicializadas que vivem durante a chamada.
+    "rust/crates/mai-runtime/src/protection.rs",
+    # N16.6: TcpListener::from_raw_fd do fd passado pelo pai (pass_fds) ao dublê de teste.
+    "rust/crates/mai-testkit/src/bin/mai-fake-api.rs",
 }
 UNSAFE_RE = re.compile(r"\bunsafe\s*(\{|fn\b|impl\b|trait\b|extern\b)")
 

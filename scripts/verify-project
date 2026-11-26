@@ -45,6 +45,16 @@ for required in pyproject.toml uv.lock rust/Cargo.toml rust/Cargo.lock "$floors"
   fi
 done
 
+# Os testes da Fatia 4 (tests/contract/slice4_support.py, tests/qt/mb_support.py) procuram os binários em
+# caminhos fixos de rust/target (gitignored); o verify os põe lá depois de compilar. Um rust/target que já
+# venha na árvore (forçado no commit) poderia trazer binário plantado: BLOCKED.
+if [[ -e rust/target || -L rust/target ]]; then
+  if [[ -f "$summarizer" ]]; then
+    "$system_python" -I "$summarizer" blocked "$evidence" "rust/target já existe na árvore (deve vir só da compilação)"
+  fi
+  exit 3
+fi
+
 # Scratch e CARGO_TARGET_DIR dentro do checkout (ignorado em .vsdd/.gitignore), fora do /tmp:
 # o alvo Rust passa de 5 GB e o /tmp do host tem cota.
 mkdir -p "$root/.vsdd" || exit 3
@@ -82,7 +92,7 @@ else
 fi
 
 # 3. Binário com failpoints para os testes de crash (tests/contract/test_hardening.py).
-fp_bin="$scratch/failpoints/mai-api"
+fp_bin="$root/rust/target/failpoints/debug/mai-api"   # caminho fixo de FAILPOINTS_BIN nos testes da Fatia 4
 if passed rust-deps; then
   run_stage rust-build-failpoints bash -c '
     cargo build --offline --locked --manifest-path rust/Cargo.toml -p mai-cli --features test-failpoints &&
@@ -122,16 +132,21 @@ fi
 
 # 6. Binários normais usados pelos testes de contrato Python (MAI_API_BIN e irmãos).
 if passed rust-deps; then
-  run_stage rust-build-bins cargo build --offline --locked --workspace --bins --manifest-path rust/Cargo.toml
+  # mai-api e o dublê mai-fake-api (N16.6) também nos caminhos fixos de API_BIN/FAKE_BIN dos testes da Fatia 4.
+  run_stage rust-build-bins bash -c '
+    cargo build --offline --locked --workspace --bins --manifest-path rust/Cargo.toml &&
+    mkdir -p rust/target/debug && cp "$CARGO_TARGET_DIR/debug/mai-api" "$CARGO_TARGET_DIR/debug/mai-fake-api" rust/target/debug/' 
 else
   block_stage rust-build-bins "depende de rust-deps"
 fi
 
-# 7. pytest completo (legado Python + contratos contra o backend Rust), headless.
+# 7. pytest completo (legado Python + contratos contra o backend Rust), headless. Erro de coleta de um módulo
+# não interrompe os outros: ele entra no junit como erro e conta como falha (salvo se declarado).
 if passed python-env && passed rust-build-bins && passed rust-build-failpoints; then
   run_stage pytest env PYTHONPATH="$root/src" MAI_DISABLE_WATCHER=1 QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 \
     MAI_API_BIN="$CARGO_TARGET_DIR/debug/mai-api" MAI_API_FAILPOINTS_BIN="$fp_bin" \
-    "$venv/bin/python" -m pytest -q -rA -p no:cacheprovider --junitxml="$scratch/pytest.xml"
+    "$venv/bin/python" -m pytest -q -rA -p no:cacheprovider --continue-on-collection-errors \
+    --junitxml="$scratch/pytest.xml"
 else
   block_stage pytest "depende de python-env, rust-build-bins e rust-build-failpoints"
 fi

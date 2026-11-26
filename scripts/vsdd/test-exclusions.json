@@ -31,50 +31,38 @@
         "cargo-test-failpoints"
       ],
       "justification": "#[ignore = \"child process entry point\"]: ponto de entrada do processo filho dos testes de crash; só existe com a feature test-failpoints e não é um teste por si."
+    },
+    {
+      "name": "real_pdftotext_extracts_isbn_under_protection",
+      "crate": "mai-runtime",
+      "file": "rust/crates/mai-runtime/tests/managed_protection.rs",
+      "stages": [
+        "cargo-test",
+        "cargo-test-failpoints"
+      ],
+      "justification": "#[ignore = \"needs poppler-utils (Docker stage rust-test, R16.13)\"] no código (fix16): exige o pdftotext real do Poppler e roda no estágio rust-test do Docker; o verify não instala pacotes. A extração sob proteção segue coberta pelos testes sem binário externo do mesmo arquivo."
+    },
+    {
+      "name": "real_ocr_extracts_isbn_from_scanned_fixture_under_protection",
+      "crate": "mai-runtime",
+      "file": "rust/crates/mai-runtime/tests/managed_protection.rs",
+      "stages": [
+        "cargo-test",
+        "cargo-test-failpoints"
+      ],
+      "justification": "#[ignore = \"needs poppler-utils + tesseract-ocr (Docker stage rust-test, R16.13)\"] no código (fix16): exige pdftoppm e tesseract reais (fixture tests/fixtures/ocr/scan-isbn.pdf) e roda no estágio rust-test do Docker; o verify não instala pacotes."
     }
   ],
   "pytest_skips": [],
   "pytest_known_failures": [
     {
-      "id": "tests.test_author_identifiers::test_persist_stores_author_identifiers",
-      "justification": "Falha real na base 8e9f7c8: o indexador Python legado (src/mai/db/indexer.py) usa o comando FTS 'delete' na tabela search criada com contentless_delete=1 (db/schema.sql, fatia 1), o que o SQLite recusa ('delete' may not be used with a contentless_delete=1 table). A correção está no slice 4 do usuário, ainda não commitado. Remover esta entrada ao integrar o slice 4; se o teste passar antes, o verify-project falha (quarentena obsoleta)."
+      "id": "::tests.qt.test_managed_backend",
+      "justification": "Erro de coleta na base a1c59d7: tests/qt/test_managed_backend.py importa mai_qt.managed_backend, que não existe na árvore nem em nenhum commit (git log --all -- src/mai_qt/managed_backend.py vazio). O arquivo testa o ManagedBackend MB1–MB11 da spec rev. 13; na rev. 15 (docs/specs/rust-backend-migration.md, REQ16) MB virou registro e o destino depende da decisão D7 de rust-desktop-ui.md. Nenhum teste deste arquivo roda nem conta no piso. Quando o módulo entrar (ou o arquivo sair por decisão de D7), o erro some e o verify falha até esta entrada ser removida."
     },
     {
-      "id": "tests.test_books_crud::test_patch_book_updates_metadata_and_search",
-      "justification": "Falha real na base 8e9f7c8: o indexador Python legado (src/mai/db/indexer.py) usa o comando FTS 'delete' na tabela search criada com contentless_delete=1 (db/schema.sql, fatia 1), o que o SQLite recusa ('delete' may not be used with a contentless_delete=1 table). A correção está no slice 4 do usuário, ainda não commitado. Remover esta entrada ao integrar o slice 4; se o teste passar antes, o verify-project falha (quarentena obsoleta)."
-    },
-    {
-      "id": "tests.test_import_upload::test_upload_triggers_metadata_fetch",
-      "justification": "Mesma causa (HTTP 500 no upload): a indexação FTS do upload executa o 'delete' recusado pela tabela contentless_delete=1. Falha real na base 8e9f7c8, corrigida no slice 4 não commitado."
-    },
-    {
-      "id": "tests.test_import_upload::test_upload_provider_failure_is_non_fatal",
-      "justification": "Mesma causa (HTTP 500 no upload): a indexação FTS do upload executa o 'delete' recusado pela tabela contentless_delete=1. Falha real na base 8e9f7c8, corrigida no slice 4 não commitado."
-    },
-    {
-      "id": "tests.test_import_upload::test_upload_duplicate_sha256_does_not_refetch_metadata",
-      "justification": "Mesma causa (HTTP 500 no upload): a indexação FTS do upload executa o 'delete' recusado pela tabela contentless_delete=1. Falha real na base 8e9f7c8, corrigida no slice 4 não commitado."
-    },
-    {
-      "id": "tests.test_pdf_ingest_isbn::test_pdf_isbn_triggers_get_by_isbn_and_autofills_metadata",
-      "justification": "Falha real na base 8e9f7c8: o indexador Python legado (src/mai/db/indexer.py) usa o comando FTS 'delete' na tabela search criada com contentless_delete=1 (db/schema.sql, fatia 1), o que o SQLite recusa ('delete' may not be used with a contentless_delete=1 table). A correção está no slice 4 do usuário, ainda não commitado. Remover esta entrada ao integrar o slice 4; se o teste passar antes, o verify-project falha (quarentena obsoleta)."
-    },
-    {
-      "id": "tests.test_pdf_ingest_ocr_isbn::test_pdf_ocr_can_extract_isbn_and_autofill_metadata",
-      "justification": "Falha real na base 8e9f7c8: o indexador Python legado (src/mai/db/indexer.py) usa o comando FTS 'delete' na tabela search criada com contentless_delete=1 (db/schema.sql, fatia 1), o que o SQLite recusa ('delete' may not be used with a contentless_delete=1 table). A correção está no slice 4 do usuário, ainda não commitado. Remover esta entrada ao integrar o slice 4; se o teste passar antes, o verify-project falha (quarentena obsoleta)."
-    },
-    {
-      "id": "tests.test_review_service::test_resolve_review_applies_candidate_metadata",
-      "justification": "Falha real na base 8e9f7c8: o indexador Python legado (src/mai/db/indexer.py) usa o comando FTS 'delete' na tabela search criada com contentless_delete=1 (db/schema.sql, fatia 1), o que o SQLite recusa ('delete' may not be used with a contentless_delete=1 table). A correção está no slice 4 do usuário, ainda não commitado. Remover esta entrada ao integrar o slice 4; se o teste passar antes, o verify-project falha (quarentena obsoleta)."
-    },
-    {
-      "id": "tests.test_services::test_save_detail_updates_metadata",
-      "justification": "Falha real na base 8e9f7c8: o indexador Python legado (src/mai/db/indexer.py) usa o comando FTS 'delete' na tabela search criada com contentless_delete=1 (db/schema.sql, fatia 1), o que o SQLite recusa ('delete' may not be used with a contentless_delete=1 table). A correção está no slice 4 do usuário, ainda não commitado. Remover esta entrada ao integrar o slice 4; se o teste passar antes, o verify-project falha (quarentena obsoleta)."
-    },
-    {
-      "id": "tests.test_services::test_save_detail_updates_tags_and_fts",
-      "justification": "Falha real na base 8e9f7c8: o indexador Python legado (src/mai/db/indexer.py) usa o comando FTS 'delete' na tabela search criada com contentless_delete=1 (db/schema.sql, fatia 1), o que o SQLite recusa ('delete' may not be used with a contentless_delete=1 table). A correção está no slice 4 do usuário, ainda não commitado. Remover esta entrada ao integrar o slice 4; se o teste passar antes, o verify-project falha (quarentena obsoleta)."
+      "id": "tests.test_qt_flows::test_import_upload_through_panel_with_local_api",
+      "justification": "Falha na árvore materializada (StopIteration em tests/test_qt_flows.py:154): o skipif só confere que beta_pack/ existe, e no commit ele tem apenas .gitkeep; as amostras *.pdf|*.epub são gitignored e só existem no checkout local do usuário. Mesma causa da exclusão Rust beta_pack_matches_python_baseline_exactly. Remover quando o teste conferir a presença de amostras ou o pacote for versionado; se passar antes, o verify falha (quarentena obsoleta)."
     }
   ],
-  "gui": "Os testes Python rodam com QT_QPA_PLATFORM=offscreen. Na base 8e9f7c8 o único teste que importa mai_qt é tests/test_services.py (serviço, sem janela) e roda headless. Nenhum teste da base exige display. Os testes Qt de tela (tests/test_qt_*.py) são do slice 4 não commitado: se algum não rodar headless, declare-o aqui com justificativa em vez de pular."
+  "gui": "Os testes Python rodam com QT_QPA_PLATFORM=offscreen. Na base a1c59d7 os testes Qt (tests/test_qt_*.py e tests/qt/) rodam headless; os de tests/qt usam HOME e XDG temporários (tests/qt/conftest.py, C7). Nenhum exige display. Se algum deixar de rodar headless, declare-o aqui com justificativa em vez de pular."
 }

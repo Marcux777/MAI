@@ -14,10 +14,10 @@ verifier_paths:
   - uv.lock
   - rust/Cargo.lock
 project_env: {}
-# Execuções de teste que passam na base (scripts/vsdd/verify-floors.json): cargo-test 60 +
-# cargo-test-failpoints 68 (mai-runtime com a feature; inclui os 17 testes sem gate, que rodam nas duas
-# etapas) + pytest 100 = 228.
-min_assertions: 228
+# Execuções de teste que passam na base a1c59d7 (scripts/vsdd/verify-floors.json): cargo-test 75 +
+# cargo-test-failpoints 75 (mai-runtime com a feature; inclui os 24 testes sem gate, que rodam nas duas
+# etapas) + pytest 208 = 358.
+min_assertions: 358
 # A: uma asserção Rust (teste unitário de mai-core, fora dos congelados) e uma Python
 # (tests/test_opds.py, fora dos congelados) quebradas; ambas compilam. Esperado: cargo-test=FAIL
 # e pytest=FAIL, listados separadamente na saída e em stages/*.json.
