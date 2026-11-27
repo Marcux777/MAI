@@ -106,7 +106,7 @@ def test_network_redaction_and_opds_isolation(server):
 def test_cli_init_social(tmp_path):
     env = {k: v for k, v in os.environ.items() if not k.startswith('MAI_')}
     env['MAI_DB_PATH'] = str(tmp_path / 'cli.db')
-    subprocess.run([str(BIN.with_name('mai-init-db'))], env=env, cwd=Path(env["MAI_DB_PATH"]).parent, check=True, capture_output=True)
+    subprocess.run([str(BIN.with_name('mai-init-db')), '--create'], env=env, cwd=Path(env["MAI_DB_PATH"]).parent, check=True, capture_output=True)
     csv = tmp_path / 'input.csv'
     csv.write_text('Title,Author,Book Id\nLivro,Autor,17\n')
     result = subprocess.run([str(BIN.with_name('mai-social')), 'goodreads', 'import', str(csv)], env=env, cwd=Path(env["MAI_DB_PATH"]).parent, check=True, capture_output=True)
@@ -193,7 +193,13 @@ def test_organize_scan_tasks_and_cli(server):
             ['mai-organize', 'inspect', str(mid)],
         ]:
             result = subprocess.run([str(BIN.with_name(command[0])), *command[1:]], env=env, cwd=Path(env["MAI_DB_PATH"]).parent, check=False, capture_output=True, timeout=10)
-            assert result.returncode == 0, result.stderr
+            assert result.returncode == 3 and b'db_locked' in result.stderr
+    for command in [
+        ['mai-organize', 'preview', '--root', env['MAI_LIBRARY_DIR']],
+        ['mai-organize', 'inspect', str(mid)],
+    ]:
+        result = subprocess.run([str(BIN.with_name(command[0])), *command[1:]], env=env, cwd=Path(env["MAI_DB_PATH"]).parent, check=False, capture_output=True, timeout=10)
+        assert result.returncode == 0, result.stderr
 
 
 def test_provider_fetch_local_mock(server):

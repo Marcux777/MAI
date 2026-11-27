@@ -206,7 +206,7 @@ MAI_PROVIDER_TIMEOUT=0.1
     env = isolated_env()
     env['MAI_DB_PATH'] = str(database)
     for name, args in [
-        ('mai-init-db', []),
+        ('mai-init-db', ['--create']),
         ('mai-social', ['goodreads', 'import', str(csv)]),
         ('mai-import', []),
         ('mai-organize', ['preview', '--root', str(library), '--sample', '0']),
@@ -341,7 +341,7 @@ def test_cli_flags_behavior_and_python_surface(tmp_path):
     env.update(MAI_DB_PATH=str(tmp_path / 'flags.db'), MAI_UPLOAD_DIR=str(upload), MAI_ALLOWED_SOURCE_ROOTS=str(upload), MAI_LIBRARY_DIR=str(library), MAI_DISABLE_WATCHER='1', MAI_PROVIDER_TIMEOUT='0.1', MAI_OPENLIBRARY_BASE_URL='http://127.0.0.1:1', MAI_GOOGLEBOOKS_BASE_URL='http://127.0.0.1:1', MAI_BOOKBRAINZ_BASE_URL='http://127.0.0.1:1')
     schema = tmp_path / 'schema.sql'
     schema.write_text('CREATE TABLE custom_schema_marker(id INTEGER);')
-    run_cli('mai-init-db', ['--schema', str(schema)], env, tmp_path)
+    run_cli('mai-init-db', ['--create', '--schema', str(schema)], env, tmp_path)
     (upload / 'local.epub').write_bytes(epub())
     run_cli('mai-import', ['uploads/local.epub', '--google-key', 'FAKE_TEST_KEY'], env, tmp_path)
     with sqlite3.connect(env['MAI_DB_PATH']) as db:

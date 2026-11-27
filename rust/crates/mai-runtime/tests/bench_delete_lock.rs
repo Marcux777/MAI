@@ -14,6 +14,21 @@ use mai_runtime::ingest::ingest_file_blocking;
 use mai_runtime::lock::OperationLock;
 use mai_runtime::organizer::apply_manifest;
 
+/// A0: every pool comes from `mai_runtime::catalog` (lock on the file, `--create` semantics for a
+/// new file, no implicit structural change).
+fn open_pool(path: &std::path::Path, readers: usize) -> std::sync::Arc<mai_db::DbPool> {
+    let req = mai_runtime::catalog::OpenRequest {
+        db_path: path.to_path_buf(),
+        create: !path.exists(),
+        readers,
+        ..Default::default()
+    };
+    mai_runtime::catalog::open(&req)
+        .unwrap_or_else(|e| panic!("catalog open: {e}"))
+        .pool
+}
+
+
 struct TitleExtractor;
 
 impl mai_core::ports::FileExtractor for TitleExtractor {
@@ -52,7 +67,7 @@ fn bench_delete_1gb_with_concurrent_ingest_and_organize() {
     fs::create_dir(&root).unwrap();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
     let roots = AuthorizedRoots::new(vec![root.clone()], vec![]);
-    let pool = mai_db::DbPool::open(tmp.path().join("b.db"), 4).unwrap();
+    let pool = open_pool(tmp.path().join("b.db").as_ref(), 4);
     let lock = OperationLock::new();
 
     let big = root.join("big.pdf");

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from conftest import BIN, ROOT, TOKEN
+from conftest import create_db as _create_db
 
 FAKE_BIN = ROOT / 'rust/target/debug/mai-fake-api'
 FAILPOINTS_BIN = ROOT / 'rust/target/failpoints/debug/mai-api'
@@ -76,11 +77,16 @@ def tcp_listener(host: str = '127.0.0.1', listen: bool = True) -> socket.socket:
 
 
 def spawn(run: Path, argv: list[str], *, env: dict | None = None, pass_fds=(), stdin=subprocess.DEVNULL,
-          log_name: str = 'api.log', binary: Path = BIN) -> tuple[subprocess.Popen, Path]:
-    """Starts `<binary> <argv>` with a private stderr file and `close_fds=True` (as in MB3)."""
+          log_name: str = 'api.log', binary: Path = BIN, create_db: bool = True) -> tuple[subprocess.Popen, Path]:
+    """Starts `<binary> <argv>` with a private stderr file and `close_fds=True` (as in MB3).
+    A0: the database is first created by `mai-init-db --create` (`create_db=False` where the test
+    proves the process refuses before any database exists)."""
     log = run / log_name
+    real_env = env if env is not None else api_env(run)
+    if create_db and binary != FAKE_BIN and 'MAI_DB_PATH' in real_env:
+        _create_db(real_env, run)
     with log.open('wb') as fh:
-        proc = subprocess.Popen([str(require_binary(binary)), *argv], env=env if env is not None else api_env(run),
+        proc = subprocess.Popen([str(require_binary(binary)), *argv], env=real_env,
                                 cwd=run, stdin=stdin, stdout=subprocess.DEVNULL, stderr=fh,
                                 close_fds=True, pass_fds=tuple(pass_fds))
     return proc, log

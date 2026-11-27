@@ -13,6 +13,15 @@ BIN = Path(os.environ.get('MAI_API_BIN', ROOT / 'rust/target/debug/mai-api'))
 TOKEN = '0b4d28c1a9e76f035b9cf48d06e2137a6f825ba1d3e940c86712fd0ab3594e6c'
 
 
+def create_db(env, cwd=None):
+    """A0 (spec §A0, item 1; matriz AC-14): a database is created ONLY by `mai-init-db --create`
+    (never implicitly by the other entries). No-op when it already exists."""
+    db = Path(env['MAI_DB_PATH'])
+    if not db.exists():
+        subprocess.run([str(BIN.with_name('mai-init-db')), '--create'], env=env, cwd=cwd or db.parent,
+                       check=True, capture_output=True, timeout=30)
+
+
 @pytest.fixture
 def server(tmp_path):
     @contextmanager
@@ -35,6 +44,7 @@ def server(tmp_path):
                    MAI_GOOGLEBOOKS_BASE_URL='http://127.0.0.1:1',
                    MAI_BOOKBRAINZ_BASE_URL='http://127.0.0.1:1')
         env.update(extra or {})
+        create_db(env, run)
         with (run / 'server.log').open('w+') as log:
             proc = subprocess.Popen([str(BIN), '--host', host, '--port', str(port)],
                                     env=env, cwd=run, stdout=log, stderr=log)

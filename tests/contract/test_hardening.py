@@ -15,7 +15,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import BIN, ROOT, TOKEN
+from conftest import BIN, ROOT, TOKEN, create_db
 from test_review import epub_with
 
 FP_BIN = Path(os.environ.get('MAI_API_FAILPOINTS_BIN',
@@ -41,6 +41,7 @@ def _api(run, binary, extra=None):
         port = sock.getsockname()[1]
     env = _env(run)
     env.update(extra or {})
+    create_db(env, run)
     log = (run / f'server-{time.monotonic_ns()}.log').open('w+')
     proc = subprocess.Popen([str(binary), '--host', '127.0.0.1', '--port', str(port)],
                             env=env, cwd=run, stdout=log, stderr=log)

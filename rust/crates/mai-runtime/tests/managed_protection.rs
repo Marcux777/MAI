@@ -19,6 +19,21 @@ use mai_runtime::lock::OperationLock;
 use mai_runtime::protection;
 use tempfile::TempDir;
 
+/// A0: every pool comes from `mai_runtime::catalog` (lock on the file, `--create` semantics for a
+/// new file, no implicit structural change).
+fn open_pool(path: &std::path::Path, readers: usize) -> std::sync::Arc<mai_db::DbPool> {
+    let req = mai_runtime::catalog::OpenRequest {
+        db_path: path.to_path_buf(),
+        create: !path.exists(),
+        readers,
+        ..Default::default()
+    };
+    mai_runtime::catalog::open(&req)
+        .unwrap_or_else(|e| panic!("catalog open: {e}"))
+        .pool
+}
+
+
 const ISBN: &str = "9780306406157";
 const TOKEN_SENTINEL: &str = "sentinel-token-5d1c";
 const PASSWORD_SENTINEL: &str = "sentinel-password-9e2b";
@@ -76,7 +91,7 @@ struct Case {
     out: PathBuf,
     fakebin: PathBuf,
     roots: AuthorizedRoots,
-    pool: mai_db::DbPool,
+    pool: std::sync::Arc<mai_db::DbPool>,
 }
 
 fn case() -> Case {
@@ -90,7 +105,7 @@ fn case() -> Case {
         fs::set_permissions(d, fs::Permissions::from_mode(0o755)).unwrap();
     }
     let roots = AuthorizedRoots::new(vec![inbox.clone()], vec![]);
-    let pool = mai_db::DbPool::open(tmp.path().join("t.db"), 2).unwrap();
+    let pool = open_pool(tmp.path().join("t.db").as_ref(), 2);
     Case {
         _tmp: tmp,
         inbox,

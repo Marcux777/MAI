@@ -17,7 +17,7 @@ import time
 
 import httpx
 import pytest
-from conftest import BIN, TOKEN
+from conftest import BIN, TOKEN, create_db
 from slice4_support import (
     FAILPOINTS_BIN,
     HELPER_ENV_ALLOWLIST,
@@ -109,6 +109,7 @@ def test_managed_child_dies_with_its_parent(tmp_path):
     """MB7/N16.4: the managing parent is SIGKILLed => the child disappears within 2 s."""
     run = run_dir(tmp_path)
     log = run / 'api.log'
+    create_db(api_env(run), run)
     parent = subprocess.Popen([sys.executable, '-I', '-c', PARENT, str(require_binary(BIN)), str(log), str(run)],
                               env=api_env(run), stdout=subprocess.PIPE, text=True)
     child = None
@@ -137,7 +138,7 @@ def test_managed_child_refuses_a_parent_other_than_the_declared_one(tmp_path, de
     run = run_dir(tmp_path)
     owner = tcp_listener()
     try:
-        proc, log = spawn_on_fd(run, owner, env=api_env(run, MAI_MANAGED_PARENT_PID=declared))
+        proc, log = spawn_on_fd(run, owner, env=api_env(run, MAI_MANAGED_PARENT_PID=declared), create_db=False)
         try:
             code = proc.wait(timeout=15)
         finally:
@@ -368,7 +369,7 @@ def test_protection_failure_exits_before_anything_else(tmp_path, point):
     owner = tcp_listener()
     env = api_env(run, MAI_MANAGED_PARENT_PID=str(os.getpid()), MAI_TEST_FAILPOINT=point)
     try:
-        proc, log = spawn_on_fd(run, owner, env=env, binary=FAILPOINTS_BIN)
+        proc, log = spawn_on_fd(run, owner, env=env, binary=FAILPOINTS_BIN, create_db=False)
         try:
             code = proc.wait(timeout=15)
         finally:

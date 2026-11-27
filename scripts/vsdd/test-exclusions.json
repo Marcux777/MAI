@@ -33,6 +33,16 @@
       "justification": "#[ignore = \"child process entry point\"]: ponto de entrada do processo filho dos testes de crash; só existe com a feature test-failpoints e não é um teste por si."
     },
     {
+      "name": "a0_helper_entry",
+      "crate": "mai-runtime",
+      "file": "rust/crates/mai-runtime/tests/a0_catalog.rs",
+      "stages": [
+        "cargo-test",
+        "cargo-test-failpoints"
+      ],
+      "justification": "ponto de entrada do processo auxiliar dos testes da A0"
+    },
+    {
       "name": "real_pdftotext_extracts_isbn_under_protection",
       "crate": "mai-runtime",
       "file": "rust/crates/mai-runtime/tests/managed_protection.rs",

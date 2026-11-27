@@ -75,6 +75,15 @@ block_stage() {  # block_stage <nome> <motivo>
 }
 passed() { [[ -f "$scratch/$1.exit" && "$(cat "$scratch/$1.exit")" == 0 ]]; }
 
+# Δ4 (DECISAO.md r5): só as etapas cargo-test e cargo-test-failpoints rodam com TMPDIR em disco, dentro
+# do checkout (a A0 recusa backup em tmpfs, e os testes Rust fazem backup sob TMPDIR); se esse TMPDIR for
+# tmpfs, as duas etapas ficam BLOCKED. O pytest mantém o TMPDIR herdado, curto: o socket Unix com caminho
+# de tests/contract (test_slice4_listen_fd.py) não cabe nos 107 bytes do sun_path dentro do checkout.
+cargo_tmp="$scratch/t"
+mkdir -p "$cargo_tmp" || exit 3
+cargo_tmp_fs=$(stat -f -c %T "$cargo_tmp" 2>/dev/null) || cargo_tmp_fs=unknown
+cargo_tmp_on_disk() { [[ "$cargo_tmp_fs" != tmpfs ]]; }
+
 # 1. Ambiente Python travado (uv.lock), só do cache, sem baixar interpretador.
 venv="$scratch/venv"
 if command -v uv >/dev/null 2>&1; then
@@ -107,12 +116,16 @@ else
 fi
 
 # 5. cargo test do workspace inteiro, sem parar na primeira falha; exclusões vêm do arquivo declarado.
-if passed rust-build-tests; then
+if passed rust-build-tests && ! cargo_tmp_on_disk; then
+  block_stage cargo-test "TMPDIR das etapas cargo em tmpfs ($cargo_tmp_fs)"
+elif passed rust-build-tests; then
   mapfile -t skips < <("$system_python" -I -c 'import json,sys
 for item in json.load(open(sys.argv[1], encoding="utf-8"))["rust_skip"]:
     print("--skip"); print(item["name"])' "$exclusions")
-  run_stage cargo-test cargo test --workspace --offline --locked --no-fail-fast \
-    --manifest-path rust/Cargo.toml -- --exact "${skips[@]}"
+  run_stage cargo-test env TMPDIR="$cargo_tmp" bash -c '
+    printf "TMPDIR stat -f -c %%T=%s len=%s\n" "$(stat -f -c %T "$TMPDIR")" "${#TMPDIR}" &&
+    cargo test --workspace --offline --locked --no-fail-fast \
+      --manifest-path rust/Cargo.toml -- --exact "$@"' _ "${skips[@]}"
 else
   block_stage cargo-test "depende de rust-build-tests"
 fi
@@ -120,8 +133,11 @@ fi
 # 5b. cargo test do mai-runtime com a feature test-failpoints: os testes congelados de crash/corrida
 # (organizer_failpoint_tests, s_b_race_tests::deterministic, partes de security_tests) só compilam com
 # ela. Etapa própria com piso próprio; o JSON de artefatos mapeia executável -> crate como na etapa 5.
-if passed rust-deps; then
-  run_stage cargo-test-failpoints bash -c '
+if passed rust-deps && ! cargo_tmp_on_disk; then
+  block_stage cargo-test-failpoints "TMPDIR das etapas cargo em tmpfs ($cargo_tmp_fs)"
+elif passed rust-deps; then
+  run_stage cargo-test-failpoints env TMPDIR="$cargo_tmp" bash -c '
+    printf "TMPDIR stat -f -c %%T=%s len=%s\n" "$(stat -f -c %T "$TMPDIR")" "${#TMPDIR}" &&
     cargo test -p mai-runtime --features test-failpoints --offline --locked --no-fail-fast --no-run \
       --manifest-path rust/Cargo.toml --message-format=json-render-diagnostics >"$1" &&
     cargo test -p mai-runtime --features test-failpoints --offline --locked --no-fail-fast \
@@ -142,8 +158,18 @@ fi
 
 # 7. pytest completo (legado Python + contratos contra o backend Rust), headless. Erro de coleta de um módulo
 # não interrompe os outros: ele entra no junit como erro e conta como falha (salvo se declarado).
-if passed python-env && passed rust-build-bins && passed rust-build-failpoints; then
-  run_stage pytest env PYTHONPATH="$root/src" MAI_DISABLE_WATCHER=1 QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 \
+# Δ4, extensão da r6 (DECISAO.md r7): só o pytest recebe XDG_RUNTIME_DIR, pasta privada criada aqui (0700,
+# dono = este UID; senão BLOCKED), como no ambiente E0 da matriz. A cópia de inspeção da A0 usa essa pasta
+# quando o teste aponta TMPDIR para pasta inexistente; a falta dela é a divergência (m), provada por T6.
+xdg_dir="$scratch/x"
+mkdir -m 700 "$xdg_dir" || exit 3
+xdg_private() { [[ "$(stat -c '%a %u' "$xdg_dir")" == "700 $(id -u)" ]]; }
+if passed python-env && passed rust-build-bins && passed rust-build-failpoints && ! xdg_private; then
+  block_stage pytest "XDG_RUNTIME_DIR do pytest não é privado ($(stat -c '%a %u' "$xdg_dir"))"
+elif passed python-env && passed rust-build-bins && passed rust-build-failpoints; then
+  run_stage pytest env XDG_RUNTIME_DIR="$xdg_dir" bash -c '
+    printf "XDG_RUNTIME_DIR stat -c %%a/%%U/%%u=%s\n" "$(stat -c %a/%U/%u "$XDG_RUNTIME_DIR")" &&
+    exec "$@"' _ env PYTHONPATH="$root/src" MAI_DISABLE_WATCHER=1 QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 \
     MAI_API_BIN="$CARGO_TARGET_DIR/debug/mai-api" MAI_API_FAILPOINTS_BIN="$fp_bin" \
     "$venv/bin/python" -m pytest -q -rA -p no:cacheprovider --continue-on-collection-errors \
     --junitxml="$scratch/pytest.xml"

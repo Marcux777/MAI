@@ -51,7 +51,6 @@ CORE_FORBIDDEN_CRATES = {
 CORE_FORBIDDEN_CODE = re.compile(r"std::(fs|net|env|process)\b|SystemTime::now|Instant::now")
 UNSAFE_ALLOWED = {
     "rust/crates/mai-runtime/src/fs_anchored.rs",
-    "rust/crates/mai-runtime/src/lock.rs",
     "rust/crates/mai-runtime/src/failpoints.rs",
     "rust/crates/mai-runtime/tests/s_b_race_tests.rs",
     # REQ16, fix16 (VSDD seq. 1660 APPROVE; Segurança seq. 1672 APROVADO, conforme a matriz da spec).
@@ -68,6 +67,16 @@ UNSAFE_ALLOWED = {
     "rust/crates/mai-runtime/src/protection.rs",
     # N16.6: TcpListener::from_raw_fd do fd passado pelo pai (pass_fds) ao dublê de teste.
     "rust/crates/mai-testkit/src/bin/mai-fake-api.rs",
+    # A0 (DECISAO.md r5, Δ5; lista pela saída do D4 em P): 18 blocos `unsafe`, 18 `// SAFETY:`.
+    # catalog_lock.rs: sqlite3_file_control (SQLITE_FCNTL_HAS_MOVED da conexão viva).
+    "rust/crates/mai-db/src/catalog_lock.rs",
+    # catalog.rs: openat2, from_raw_fd, fstat, fstatat, fstatfs, assume_init, getuid, flock, pread,
+    # fsync e unlinkat (abertura ancorada do banco, trava, identidade, cópia e backup verificado).
+    "rust/crates/mai-runtime/src/catalog.rs",
+    # a0_bins.rs (teste): kill(SIGINT) no filho que o próprio teste criou.
+    "rust/crates/mai-cli/tests/a0_bins.rs",
+    # a0_catalog.rs (teste): utimensat para fixar o mtime de um arquivo sintético.
+    "rust/crates/mai-runtime/tests/a0_catalog.rs",
 }
 UNSAFE_RE = re.compile(r"\bunsafe\s*(\{|fn\b|impl\b|trait\b|extern\b)")
 

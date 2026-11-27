@@ -122,7 +122,7 @@ def test_listen_fd_invalid_descriptor_is_refused_without_serving(tmp_path, case)
     keep = []
     try:
         fd, pass_fds, stdin = _invalid_descriptor(case, tmp_path, keep)
-        proc, log = spawn(run, ['--listen-fd', str(fd)], pass_fds=pass_fds, stdin=stdin)
+        proc, log = spawn(run, ['--listen-fd', str(fd)], pass_fds=pass_fds, stdin=stdin, create_db=False)
         try:
             code = proc.wait(timeout=15)
         finally:
@@ -144,7 +144,7 @@ def test_listen_fd_conflicts_with_host_or_port(tmp_path, extra):
     run = run_dir(tmp_path)
     owner = tcp_listener()
     try:
-        proc, log = spawn_on_fd(run, owner, extra)
+        proc, log = spawn_on_fd(run, owner, extra, create_db=False)
         try:
             code = proc.wait(timeout=15)
         finally:
