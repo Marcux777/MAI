@@ -451,12 +451,12 @@ impl From<RuntimeError> for ApiError {
             RuntimeError::UnexpectedConcurrentInodeChange => {
                 ApiError::conflict(err.sanitized_code())
             }
-            RuntimeError::WorkerLockHeld => ApiError::conflict(err.sanitized_code()),
             RuntimeError::IdentityMismatch => ApiError::conflict(err.sanitized_code()),
             RuntimeError::Storage
             | RuntimeError::Io
             | RuntimeError::SourcePinUnavailable
             | RuntimeError::AtomicRenameUnavailable
+            | RuntimeError::QueueAlreadyRunning
             | RuntimeError::InjectedCrash(_) => {
                 ApiError::internal(err.sanitized_code())
             }

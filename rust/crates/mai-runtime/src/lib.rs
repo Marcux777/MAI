@@ -32,6 +32,7 @@
 //! - Ops not selected by `apply --status` are closed as `skipped` (`not_selected`).
 //! - A manifest with `reverted`/`rolling_back` ops cannot be applied again; re-run `preview`.
 
+pub mod catalog;
 pub mod disk_delete;
 pub mod error;
 pub mod failpoints;
@@ -48,6 +49,6 @@ pub use fs_anchored::{
     open_regular_in_roots, unlink_catalogued_in_roots, unlink_verified_in_roots,
     verify_trusted_dir, AuthorizedRoots, FileIdentity, StagedUploadFile,
 };
-pub use lock::{InstanceFlock, OperationLock};
+pub use lock::OperationLock;
 pub use queue::{TaskQueueConfig, TaskQueueRuntime};
 pub use watcher::WatcherManager;

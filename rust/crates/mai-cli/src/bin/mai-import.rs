@@ -34,7 +34,6 @@ fn run() -> Result<(), mai_cli::Error> {
     let roots = cfg.build_authorized_roots();
     // N3: ingestion in a secondary process must exclude (and be excluded by) the owner of the
     // DB lock (mai-api / mai-organize apply|rollback); a live owner is refused explicitly.
-    let _flock = mai_cli::exclusive_worker_lock(&pool)?;
     mai_runtime::organizer::boot_reconcile(&pool, &roots, None)?;
     let lock = mai_runtime::OperationLock::new();
     let ext = mai_extract::LocalFileExtractor::default();

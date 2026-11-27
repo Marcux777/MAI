@@ -13,8 +13,10 @@ pub enum RuntimeError {
     PathTraversalOrSymlink,
     #[error("E_CONCURRENT_INODE_CHANGE")]
     UnexpectedConcurrentInodeChange,
-    #[error("E_WORKER_LOCK_HELD")]
-    WorkerLockHeld,
+    /// A0 (DECISAO.md r5, §3.3 T5): a task queue already runs on this database in this process
+    /// (internal; never reaches the API).
+    #[error("E_QUEUE_ALREADY_RUNNING")]
+    QueueAlreadyRunning,
     #[error("E_IDENTITY_MISMATCH")]
     IdentityMismatch,
     #[error("E_ALREADY_EXISTS")]
@@ -41,7 +43,7 @@ impl RuntimeError {
             Self::UntrustedDir => "E_UNTRUSTED_DIR",
             Self::PathTraversalOrSymlink => "E_PATH_TRAVERSAL_OR_SYMLINK",
             Self::UnexpectedConcurrentInodeChange => "E_CONCURRENT_INODE_CHANGE",
-            Self::WorkerLockHeld => "E_WORKER_LOCK_HELD",
+            Self::QueueAlreadyRunning => "E_QUEUE_ALREADY_RUNNING",
             Self::IdentityMismatch => "E_IDENTITY_MISMATCH",
             Self::AlreadyExists => "E_ALREADY_EXISTS",
             Self::InvalidInput => "E_INVALID_INPUT",
