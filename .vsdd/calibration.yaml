@@ -19,7 +19,9 @@ project_env: {}
 # (mai-runtime com a feature; inclui os 46 testes sem gate, que rodam nas duas etapas) + pytest 208 = 485.
 # Correção 2 da msg 2232 (F3, N1, P1, N2): +3 em cargo-test (mai-runtime 48, mai-cli 75) e +3 em
 # cargo-test-failpoints (mai-runtime 114): 169 + 114 + 208 = 491.
-min_assertions: 491
+# ADENDO-R9 (27/11/2026; L5-AC3, L5-AC8, T4-R, os três em mai-runtime sem gate de feature): medido em P2-r9,
+# +3 em cargo-test (mai-runtime 51) e +3 em cargo-test-failpoints (mai-runtime 117): 172 + 117 + 208 = 497.
+min_assertions: 497
 # A: uma asserção Rust (teste unitário de mai-core, fora dos congelados) e uma Python
 # (tests/test_opds.py, fora dos congelados) quebradas; ambas compilam. Esperado: cargo-test=FAIL
 # e pytest=FAIL, listados separadamente na saída e em stages/*.json.

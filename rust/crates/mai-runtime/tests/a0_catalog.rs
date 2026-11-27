@@ -320,6 +320,157 @@ fn a0_inspect_untrusted_schema() {
     assert_eq!(db_dir_names(&e), names, "and leaves nothing next to it");
 }
 
+/// L5 (fechamento/A0.md), AC-3 "cópia aberta sem confiar no esquema": the legacy FTS migration of
+/// the COPY reads `vw_edition_search`; a view that calls a function SQLite runs only from a
+/// trusted schema (`fts5()`, `rtreedepth()`: not innocuous) must make the inspection fail, and
+/// the original stays as it was. Control: the same legacy FTS with the normal view is inspected.
+#[test]
+fn a0_inspect_refuses_schema_that_needs_trust() {
+    let _g = serial();
+    let legacy_fts = |e: &Env, view_expr: Option<&str>| {
+        fresh(e);
+        let c = Connection::open(&e.db).unwrap();
+        c.execute_batch(
+            "DROP TRIGGER trg_search_insert; DROP TRIGGER trg_search_update; DROP TRIGGER trg_search_delete;
+             DROP TABLE search; CREATE VIRTUAL TABLE search USING fts5(title, authors, series, publisher, tags);
+             INSERT INTO work(title) VALUES ('Legado');",
+        )
+        .unwrap();
+        if let Some(expr) = view_expr {
+            c.execute_batch(&format!(
+                "DROP VIEW vw_edition_search; CREATE VIEW vw_edition_search AS SELECT id AS edition_id,
+                 title, {expr} AS authors, NULL AS series, NULL AS publisher, NULL AS tags FROM edition;"
+            ))
+            .unwrap();
+        }
+    };
+    let e = env();
+    legacy_fts(&e, None);
+    assert!(catalog::check(&e.db, None).is_ok(), "control: legacy FTS with the normal view");
+    for expr in ["fts5(NULL)", "rtreedepth(x'0000')"] {
+        let e = env();
+        legacy_fts(&e, Some(expr));
+        let before = originals(&e);
+        let names = db_dir_names(&e);
+        assert_eq!(catalog::check(&e.db, None).err(), Some(catalog::DB_INSPECTION_FAILED), "{expr}");
+        assert_eq!(originals(&e), before, "{expr}: the original is untouched");
+        assert_eq!(db_dir_names(&e), names, "{expr}: nothing next to it");
+    }
+}
+
+/// L5 (fechamento/A0.md), AC-8 `SQLITE_FCNTL_HAS_MOVED`: a VFS that wraps the default one and,
+/// armed once for the database path, makes SQLite open ANOTHER inode under that name and puts the
+/// locked inode back right after. The name (`lstat`) matches the lock again; only HAS_MOVED sees
+/// that the connection is on the other file.
+mod swap_vfs {
+    use rusqlite::ffi;
+    use std::ffi::{c_char, c_int, CStr};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    pub struct Plan {
+        pub target: PathBuf,
+        pub other: PathBuf,
+        pub held: PathBuf,
+    }
+
+    static PLAN: Mutex<Option<Plan>> = Mutex::new(None);
+    static REAL: AtomicPtr<ffi::sqlite3_vfs> = AtomicPtr::new(std::ptr::null_mut());
+    pub static SWAPS: AtomicUsize = AtomicUsize::new(0);
+    pub static SWAP_ERRORS: AtomicUsize = AtomicUsize::new(0);
+
+    extern "C" fn x_open(
+        _vfs: *mut ffi::sqlite3_vfs,
+        name: *const c_char,
+        file: *mut ffi::sqlite3_file,
+        flags: c_int,
+        out: *mut c_int,
+    ) -> c_int {
+        let real = REAL.load(Ordering::SeqCst);
+        let mut plan = None;
+        if !name.is_null() && flags & ffi::SQLITE_OPEN_MAIN_DB != 0 {
+            // SAFETY: SQLite passes a NUL-terminated path that lives for the whole call.
+            let opened = unsafe { CStr::from_ptr(name) }.to_str().ok().map(PathBuf::from);
+            let mut armed = PLAN.lock().unwrap_or_else(|e| e.into_inner());
+            if armed.as_ref().is_some_and(|p| Some(&p.target) == opened.as_ref()) {
+                plan = armed.take();
+            }
+        }
+        if let Some(p) = &plan {
+            let swapped = std::fs::hard_link(&p.target, &p.held).and_then(|()| std::fs::rename(&p.other, &p.target));
+            if swapped.is_err() {
+                SWAP_ERRORS.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        // SAFETY: `real` is the default VFS found by `install` (static in SQLite, never freed);
+        // the arguments are the ones SQLite gave this call, and the file belongs to `real`.
+        let rc = unsafe { ((*real).xOpen.expect("default VFS has xOpen"))(real, name, file, flags, out) };
+        if let Some(p) = &plan {
+            if std::fs::rename(&p.held, &p.target).is_ok() {
+                SWAPS.fetch_add(1, Ordering::SeqCst);
+            } else {
+                SWAP_ERRORS.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        rc
+    }
+
+    /// Registered as the default VFS until dropped (the tests of this binary are serialized).
+    pub struct Installed(*mut ffi::sqlite3_vfs);
+
+    pub fn install(plan: Plan) -> Installed {
+        // SAFETY: a NULL name asks for the default VFS; SQLite initializes itself if needed.
+        let real = unsafe { ffi::sqlite3_vfs_find(std::ptr::null()) };
+        assert!(!real.is_null(), "default VFS");
+        REAL.store(real, Ordering::SeqCst);
+        // SAFETY: `real` points to a live `sqlite3_vfs`; the struct is plain data (`Copy`).
+        let mut ours: ffi::sqlite3_vfs = unsafe { *real };
+        ours.zName = c"a0-swap".as_ptr();
+        ours.pNext = std::ptr::null_mut();
+        ours.xOpen = Some(x_open);
+        let ours: *mut ffi::sqlite3_vfs = Box::into_raw(Box::new(ours));
+        *PLAN.lock().unwrap_or_else(|e| e.into_inner()) = Some(plan);
+        // SAFETY: `ours` is a valid, leaked `sqlite3_vfs` that outlives its registration.
+        assert_eq!(unsafe { ffi::sqlite3_vfs_register(ours, 1) }, ffi::SQLITE_OK);
+        Installed(ours)
+    }
+
+    impl Drop for Installed {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` was registered by `install`; no connection opened through it is
+            // alive any more (the caller drops them first).
+            unsafe { ffi::sqlite3_vfs_unregister(self.0) };
+            PLAN.lock().unwrap_or_else(|e| e.into_inner()).take();
+        }
+    }
+}
+
+#[test]
+fn a0_connection_on_other_inode_refused_by_has_moved() {
+    use std::sync::atomic::Ordering;
+    let _g = serial();
+    let e = env();
+    fresh(&e);
+    let other = e.root.join("db/other.db");
+    std::fs::copy(&e.db, &other).unwrap();
+    let before = state(&e.db);
+    let target = std::fs::canonicalize(&e.db).unwrap();
+    let vfs = swap_vfs::install(swap_vfs::Plan {
+        held: target.with_file_name("held.db"),
+        other: std::fs::canonicalize(&other).unwrap(),
+        target,
+    });
+    // the catalog (and every connection of it) is dropped before the VFS is unregistered
+    let r = catalog::open(&req(&e)).map(drop);
+    drop(vfs);
+    assert_eq!(swap_vfs::SWAP_ERRORS.load(Ordering::SeqCst), 0);
+    assert_eq!(swap_vfs::SWAPS.load(Ordering::SeqCst), 1, "SQLite opened the other inode under the name");
+    assert_eq!(r, Err(catalog::DB_IDENTITY_CHANGED));
+    assert_eq!(state(&e.db), before, "the locked database is back under its name, untouched");
+    assert_eq!(db_dir_names(&e), vec!["mai.db".to_string()]);
+}
+
 // ------------------------------------------------------------------------------------- AC-4
 
 #[test]

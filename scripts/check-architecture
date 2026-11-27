@@ -67,7 +67,8 @@ UNSAFE_ALLOWED = {
     "rust/crates/mai-runtime/src/protection.rs",
     # N16.6: TcpListener::from_raw_fd do fd passado pelo pai (pass_fds) ao dublê de teste.
     "rust/crates/mai-testkit/src/bin/mai-fake-api.rs",
-    # A0 (DECISAO.md r5, Δ5; lista pela saída do D4 em P): 18 blocos `unsafe`, 18 `// SAFETY:`.
+    # A0 (DECISAO.md r5, Δ5; lista pela saída do D4 em P; contagem corrigida no ADENDO-R9): 25 blocos `unsafe`,
+    # 24 `// SAFETY:` (em `catalog.rs:858`, um comentário cobre os dois `fsync` da linha 859).
     # catalog_lock.rs: sqlite3_file_control (SQLITE_FCNTL_HAS_MOVED da conexão viva).
     "rust/crates/mai-db/src/catalog_lock.rs",
     # catalog.rs: openat2, from_raw_fd, fstat, fstatat, fstatfs, assume_init, getuid, flock, pread,
@@ -75,7 +76,9 @@ UNSAFE_ALLOWED = {
     "rust/crates/mai-runtime/src/catalog.rs",
     # a0_bins.rs (teste): kill(SIGINT) no filho que o próprio teste criou.
     "rust/crates/mai-cli/tests/a0_bins.rs",
-    # a0_catalog.rs (teste): utimensat para fixar o mtime de um arquivo sintético.
+    # a0_catalog.rs (teste): utimensat para fixar o mtime de um arquivo sintético; no módulo swap_vfs (L5-AC8,
+    # ADENDO-R9): sqlite3_vfs_find(NULL), cópia do struct sqlite3_vfs apontado, sqlite3_vfs_register(ours, 1),
+    # sqlite3_vfs_unregister, CStr::from_ptr sobre o nome passado ao xOpen e a chamada do xOpen do VFS padrão.
     "rust/crates/mai-runtime/tests/a0_catalog.rs",
 }
 UNSAFE_RE = re.compile(r"\bunsafe\s*(\{|fn\b|impl\b|trait\b|extern\b)")

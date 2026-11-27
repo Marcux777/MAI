@@ -461,6 +461,15 @@ fn a0_queue_concurrent_claim_each_task_once() {
     }
 }
 
+/// T4 (DECISAO r7 §3.3), candidate for the 1c: the race of the two-transaction mutant shows up in
+/// most rounds but not in all of them, so the same frozen round runs 10 times (fresh database each).
+#[test]
+fn a0_queue_concurrent_claim_each_task_once_ten_rounds() {
+    for _ in 0..10 {
+        a0_queue_concurrent_claim_each_task_once();
+    }
+}
+
 /// T5 helper: an extractor that blocks until the test opens its gate, announces every call and
 /// counts the calls per file (the pinned alias is resolved to the real file).
 struct GateExtractor {
