@@ -50,13 +50,23 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     head.append(&words);
     let random = {
         let (app, ids) = (Rc::clone(app), found.clone());
-        button("Sortear", &["yellow"], move || super::home::draw(&app, &ids))
+        button("Sortear um não lido", &["yellow"], move || super::home::draw(&app, &ids))
     };
     random.set_sensitive(!found.is_empty());
     head.append(&random);
     box_.append(&head);
-    box_.append(&label("Tamanho", &["strong", "small"]));
-    let sizes = widgets::flow(8);
+    // Humor: o lugar do protótipo, ainda sem dado.
+    let mood = hbox(10);
+    mood.append(&widgets::tag("Humor", &["strong", "small"]));
+    mood.append(&widgets::tag("Ainda não disponível", &["badge"]));
+    mood.set_widget_name("unavailable");
+    mood.set_margin_top(10);
+    box_.append(&mood);
+    // Tamanho, etiqueta e idioma numa linha, que quebra em janela estreita.
+    let filters = widgets::flow(24);
+    let size_group = vbox(6);
+    size_group.append(&label("Tamanho", &["strong", "small"]));
+    let sizes = hbox(8);
     for size in Size::ALL {
         let app = Rc::clone(app);
         let chip = button(size.label(), &["chip"], move || {
@@ -68,15 +78,14 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         }
         sizes.append(&chip);
     }
-    box_.append(&sizes);
-    let lists = hbox(24);
+    size_group.append(&sizes);
+    filters.append(&size_group);
     let tags = core::tags(snapshot).into_iter().map(|(t, _)| t).collect();
-    lists.append(&choice(app, "Etiqueta", tags, want.tag.clone(), |d, v| d.tag = v));
-    lists.append(&choice(app, "Idioma", core::languages(snapshot), want.language.clone(), |d, v| {
+    filters.append(&choice(app, "Etiqueta", tags, want.tag.clone(), |d, v| d.tag = v));
+    filters.append(&choice(app, "Idioma", core::languages(snapshot), want.language.clone(), |d, v| {
         d.language = v
     }));
-    box_.append(&lists);
-    box_.append(&widgets::unavailable(&["Escolher pelo humor"]));
+    box_.append(&filters);
     column.append(&box_);
 
     if found.is_empty() {
@@ -97,10 +106,14 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         };
         column.append(&widgets::shelf(app, snapshot, &result));
     }
-    column.append(&widgets::unavailable(&[
-        "Autores e séries que você acompanha",
-        "Lançamentos",
-        "Lista personalizada online",
-    ]));
+    column.append(&label("Autores e séries que você acompanha", &["h2"]));
+    column.append(&widgets::soon_grid(
+        &[
+            ("Acompanhar autor ou série", "Quantos você tem na estante e quantos faltam."),
+            ("Lançamentos", "Novos livros de quem você acompanha, quando estiver online."),
+            ("Lista personalizada", "Livros que ainda não estão no seu acervo."),
+        ],
+        3,
+    ));
     super::scrolled(&column)
 }

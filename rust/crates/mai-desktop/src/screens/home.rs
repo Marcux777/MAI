@@ -40,38 +40,47 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         return super::scrolled(&column);
     };
 
-    let top = hbox(0);
-    let hero = classed(hbox(28), &["hero"]);
+    // Destaque e, ao lado, os números do ano (ainda sem dado), num só painel como no protótipo.
+    let top = classed(hbox(0), &["hero-wrap"]);
+    let hero = classed(hbox(28), &["hero-main"]);
     hero.set_hexpand(true);
-    hero.append(&widgets::cover(app, latest, true));
+    let cover = widgets::cover(app, latest, true);
+    cover.set_valign(gtk::Align::Center);
+    hero.append(&cover);
     let words = vbox(10);
     words.set_valign(gtk::Align::Center);
     words.set_hexpand(true);
     words.append(&label("ADICIONADO RECENTEMENTE", &["eyebrow"]));
     words.append(&label(&latest.title, &["hero-title"]));
-    let mut about = vec![latest.authors.clone()];
-    about.extend(latest.pages.filter(|p| *p > 0).map(|p| format!("{p} páginas")));
-    about.retain(|s| !s.is_empty());
-    words.append(&label(&about.join(" · "), &["muted"]));
+    let about = core::byline(latest);
+    if !about.is_empty() {
+        words.append(&label(&about, &["muted"]));
+    }
     let actions = hbox(10);
+    actions.set_margin_top(8);
     let id = latest.id;
     let open = {
         let app = Rc::clone(app);
-        button("Mais detalhes", &["primary"], move || app.go(Screen::Book(id)))
+        button("Abrir ficha", &["primary"], move || app.go(Screen::Book(id)))
     };
     actions.append(&open);
+    let quick = {
+        let app = Rc::clone(app);
+        button("Mais detalhes", &[], move || app.quick(id, None))
+    };
+    quick.set_widget_name("hero-quick");
+    actions.append(&quick);
     words.append(&actions);
     hero.append(&words);
     top.append(&hero);
-    let side = vbox(12);
-    side.set_margin_start(16);
-    side.set_size_request(260, -1);
+    let side = classed(vbox(0), &["hero-side"]);
+    side.set_homogeneous(true);
+    side.set_size_request(240, -1);
     for name in ["Meta do ano", "Paginômetro do ano", "Sequência de leitura"] {
-        let card = classed(vbox(4), &["stat"]);
-        card.set_vexpand(true);
-        card.append(&label(name, &["muted", "small"]));
-        card.append(&label("Ainda não disponível", &["strong"]));
-        side.append(&card);
+        let cell = vbox(4);
+        cell.append(&label(name, &["muted", "small"]));
+        cell.append(&label("Ainda não disponível", &["strong"]));
+        side.append(&cell);
     }
     top.append(&side);
     column.append(&top);
@@ -80,12 +89,20 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         column.append(&widgets::shelf(app, snapshot, &shelf));
     }
 
+    column.append(&widgets::unavailable(&[
+        "Continuar lendo",
+        "Sua fila",
+        "Recomendações pelo seu histórico",
+        "Desafios",
+    ]));
+
     let unread: Vec<i64> = core::filtered(snapshot, &Filter::ToRead, None)
         .iter()
         .map(|b| b.id)
         .collect();
     if !unread.is_empty() {
         let banner = classed(hbox(12), &["banner"]);
+        banner.set_widget_name("draw-banner");
         let words = vbox(4);
         words.set_hexpand(true);
         words.append(&label("Sem saber o que ler agora?", &["h2"]));
@@ -98,16 +115,10 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         banner.append(&choose);
         let random = {
             let app = Rc::clone(app);
-            button("Sortear um não lido", &[], move || draw(&app, &unread))
+            button("Sortear um não lido", &["ghost-on-dark"], move || draw(&app, &unread))
         };
         banner.append(&random);
         column.append(&banner);
     }
-    column.append(&widgets::unavailable(&[
-        "Continuar lendo",
-        "Sua fila",
-        "Recomendações pelo seu histórico",
-        "Desafios",
-    ]));
     super::scrolled(&column)
 }

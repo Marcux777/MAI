@@ -7,6 +7,7 @@ mod discover;
 mod home;
 mod insights;
 mod library;
+mod quick;
 
 use std::rc::Rc;
 
@@ -15,6 +16,8 @@ use gtk::prelude::*;
 use mai_desktop_core::{Screen, Snapshot};
 
 use crate::app::App;
+
+pub(crate) use quick::build as quick;
 use crate::widgets::{classed, label, vbox};
 
 /// Corpo rolável padrão, com a coluna central do protótipo.

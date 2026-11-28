@@ -63,6 +63,8 @@ pub(crate) struct State {
     pub detail: Option<Rc<EditionDetail>>,
     pub book_tab: String,
     pub imports: Imports,
+    /// Livro nos detalhes rápidos (janela sobre a tela), se aberto.
+    pub quick: Option<i64>,
 }
 
 pub struct App {
@@ -71,6 +73,11 @@ pub struct App {
     pub(crate) state: RefCell<State>,
     css: gtk::CssProvider,
     topbar: gtk::Box,
+    root: gtk::Box,
+    overlay: gtk::Overlay,
+    /// Camada dos detalhes rápidos e o widget que a abriu (o foco volta para ele).
+    layer: RefCell<Option<gtk::Widget>>,
+    opener: RefCell<Option<glib::WeakRef<gtk::Widget>>>,
     content: gtk::Box,
     status: gtk::Box,
     tabs: Vec<(Screen, gtk::Button)>,
@@ -114,13 +121,16 @@ impl App {
         search.set_placeholder_text(Some("Título, autor ou ISBN"));
         search.set_hexpand(true);
         search.set_halign(gtk::Align::End);
-        search.set_width_chars(24);
+        // Estreita o bastante para a janela caber em ~900 px; cresce quando há espaço.
+        search.set_width_chars(10);
         search.set_valign(gtk::Align::Center);
         search.set_widget_name("search");
         topbar.append(&search);
         let theme_button = gtk::Button::new();
         theme_button.set_valign(gtk::Align::Center);
         theme_button.set_tooltip_text(Some("Alternar claro e escuro"));
+        theme_button
+            .update_property(&[gtk::accessible::Property::Label("Alternar tema claro e escuro")]);
         topbar.append(&theme_button);
 
         let root = vbox(0);
@@ -130,9 +140,11 @@ impl App {
         root.append(&topbar);
         root.append(&content);
         root.append(&status);
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&root));
         window.add_css_class("mai");
         window.set_title(Some("MAI"));
-        window.set_child(Some(&root));
+        window.set_child(Some(&overlay));
 
         let app = Rc::new(App {
             environment,
@@ -154,9 +166,14 @@ impl App {
                 detail: None,
                 book_tab: "geral".into(),
                 imports: Imports::default(),
+                quick: None,
             }),
             css,
             topbar,
+            root,
+            overlay,
+            layer: RefCell::new(None),
+            opener: RefCell::new(None),
             content,
             status,
             tabs,
@@ -313,6 +330,7 @@ impl App {
             state.found = None;
             state.search.clear();
             state.error = None;
+            state.quick = None;
         }
         self.search.set_text("");
         self.save_config();
@@ -331,6 +349,7 @@ impl App {
                 state.detail = None;
                 state.chooser = Chooser::default();
                 state.error = None;
+                state.quick = None;
             }
         }
         self.render();
@@ -379,6 +398,7 @@ impl App {
             if state.screen != screen {
                 state.error = None;
             }
+            state.quick = None;
             if let Screen::Book(id) = screen {
                 if state.detail.as_ref().is_none_or(|d| d.edition_id != id) {
                     state.detail = None;
@@ -653,6 +673,51 @@ impl App {
         self.theme_button.set_label(if self.dark() { "☀" } else { "☾" });
         self.topbar.set_visible(true);
         self.render_status();
+        self.render_quick();
+    }
+
+    /// Abre os detalhes rápidos de um livro do acervo; `from` recebe o foco ao fechar.
+    pub fn quick(self: &Rc<Self>, id: i64, from: Option<gtk::Widget>) {
+        let known = {
+            let state = self.state.borrow();
+            state.snapshot.as_ref().is_some_and(|s| mai_desktop_core::find(s, id).is_some())
+        };
+        if !known {
+            return;
+        }
+        *self.opener.borrow_mut() = from.map(|w| w.downgrade());
+        self.state.borrow_mut().quick = Some(id);
+        self.render_quick();
+    }
+
+    pub(crate) fn close_quick(self: &Rc<Self>) {
+        self.state.borrow_mut().quick = None;
+        self.render_quick();
+        if let Some(from) = self.opener.borrow_mut().take().and_then(|w| w.upgrade()) {
+            from.grab_focus();
+        }
+    }
+
+    /// Camada modal: o resto da janela não recebe foco nem clique enquanto ela existe.
+    fn render_quick(self: &Rc<Self>) {
+        if let Some(old) = self.layer.borrow_mut().take() {
+            self.overlay.remove_overlay(&old);
+        }
+        let book = {
+            let state = self.state.borrow();
+            state
+                .quick
+                .zip(state.snapshot.clone())
+                .and_then(|(id, s)| mai_desktop_core::find(&s, id).cloned())
+        };
+        let open = book.is_some();
+        self.root.set_can_focus(!open);
+        self.root.set_can_target(!open);
+        let Some(book) = book else { return };
+        let (layer, first) = screens::quick(self, &book);
+        self.overlay.add_overlay(&layer);
+        *self.layer.borrow_mut() = Some(layer);
+        first.grab_focus();
     }
 
     /// Há trabalho em segundo plano que ainda vai mudar a tela?

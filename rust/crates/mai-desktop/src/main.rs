@@ -35,7 +35,7 @@ fn main() -> glib::ExitCode {
         }
         let window = gtk::ApplicationWindow::builder()
             .application(application)
-            .default_width(1280)
+            .default_width(1180)
             .default_height(860)
             .build();
         let app = App::new(

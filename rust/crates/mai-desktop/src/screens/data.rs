@@ -5,7 +5,7 @@ use gtk::prelude::*;
 use mai_desktop_core::{self as core, Snapshot};
 
 use crate::app::App;
-use crate::widgets::{self, button, hbox, label, page_title, panel, vbox};
+use crate::widgets::{self, button, classed, hbox, label, page_title, panel, vbox};
 
 pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     let column = vbox(22);
@@ -14,31 +14,38 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         "Sua biblioteca fica no seu computador. Sem conta e sem servidor.",
     ));
 
-    let look = panel("Aparência");
-    let modes = hbox(8);
-    for (name, dark) in [("Claro", false), ("Escuro", true)] {
-        let handle = Rc::clone(app);
-        let mode = button(name, &["chip"], move || handle.set_dark(dark));
-        if app.dark() == dark {
-            mode.add_css_class("active");
-        }
-        modes.append(&mode);
-    }
-    look.append(&modes);
+    // Aparência: título à esquerda, escolha Claro | Escuro à direita.
+    let look = classed(hbox(16), &["panel"]);
+    let words = vbox(4);
+    words.set_hexpand(true);
+    words.append(&label("Aparência", &["h2"]));
+    words.append(&label("Cores do Brasil nos dois modos.", &["muted", "small"]));
+    look.append(&words);
+    let handle = Rc::clone(app);
+    look.append(&widgets::segmented(
+        &[("Claro", !app.dark()), ("Escuro", app.dark())],
+        move |i| handle.set_dark(i == 1),
+    ));
     column.append(&look);
 
-    let library = panel("Seu acervo");
-    let path = label(&snapshot.db_path.display().to_string(), &["strong"]);
+    // Acervo: faixa amarela, caminho em destaque, pastas e ações.
+    let library = classed(panel("Seu acervo"), &["yellow-left"]);
+    let where_ = classed(hbox(12), &["pathbox"]);
+    let path = label(&snapshot.db_path.display().to_string(), &["mono"]);
     path.set_selectable(true);
     path.set_widget_name("db-path");
-    library.append(&path);
-    library.append(&label(&core::file_size(snapshot.db_bytes), &["muted", "small"]));
+    path.set_hexpand(true);
+    where_.append(&path);
+    let size = widgets::tag(&core::file_size(snapshot.db_bytes), &["muted", "small"]);
+    size.set_valign(gtk::Align::Center);
+    where_.append(&size);
+    library.append(&where_);
     if let Some(open) = app.library() {
         let config = open.config();
         let mut folders = vec![format!("Importação: {}", config.uploads_dir.display())];
         folders.extend(config.source_dirs.iter().map(|d| format!("Livros: {}", d.display())));
         folders.extend(config.library_dirs.iter().map(|d| format!("Organizada: {}", d.display())));
-        let list = label(&folders.join("\n"), &["small"]);
+        let list = label(&folders.join("\n"), &["small", "muted"]);
         list.set_selectable(true);
         library.append(&list);
     }
@@ -53,12 +60,14 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         actions.append(&button("Abrir a pasta", &[], move || app.launch(&folder)));
     }
     library.append(&actions);
+    library.append(&label("Backup manual e restauração: ainda não disponível.", &["muted", "small"]));
     column.append(&library);
 
+    // Duas colunas: o que já funciona hoje.
     let import = panel("Importar arquivos");
     import.append(&label(
         "EPUB, PDF e MOBI são copiados para a pasta de importação e identificados nas fontes abertas \
-         (Open Library, Google Books, BookBrainz).",
+         (Open Library, Google Books, BookBrainz). Os originais não são movidos.",
         &["muted"],
     ));
     let pick = {
@@ -67,7 +76,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     };
     pick.set_halign(gtk::Align::Start);
     import.append(&pick);
-    column.append(&import);
+    import.append(&label("Também dá para arrastar os arquivos para a janela.", &["muted", "small"]));
 
     let tasks = panel("Tarefas recentes");
     if snapshot.tasks.is_empty() {
@@ -80,15 +89,19 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
             &["small"],
         ));
     }
-    column.append(&tasks);
-    column.append(&widgets::unavailable(&[
-        "Backup e restauração",
-        "Importar CSV do Goodreads ou do Skoob",
-        "Exportar",
-        "Opções online",
-        "Lembretes",
-        "Revisão de identificações",
-        "Organizador",
-    ]));
+    column.append(&widgets::columns(20, &[import.upcast_ref(), tasks.upcast_ref()]));
+
+    column.append(&label("Próximas etapas", &["h2"]));
+    column.append(&widgets::soon_grid(
+        &[
+            ("Trazer seu histórico", "CSV do Goodreads ou do Skoob."),
+            ("Exportar", "CSV compatível com Goodreads e JSON completo."),
+            ("Quando estiver online", "Lançamentos, recomendações e capas do Open Library."),
+            ("Lembretes", "Aviso quando um livro em leitura ficar parado."),
+            ("Revisão", "Confirmar identificações com pontuação intermediária."),
+            ("Organizador", "Renomear e mover arquivos, com prévia e desfazer."),
+        ],
+        3,
+    ));
     super::scrolled(&column)
 }

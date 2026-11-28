@@ -358,3 +358,93 @@ pub fn cover_color(title: &str) -> usize {
         .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
     (hash % 12) as usize
 }
+
+/// Altura da capa numa prateleira, pelo número de páginas: livros grossos ficam mais altos, como
+/// numa estante de verdade. Sem contagem, a altura do meio.
+pub fn cover_height(pages: Option<i32>) -> i32 {
+    const SHORT: i32 = 172;
+    const TALL: i32 = 214;
+    match pages.filter(|p| *p > 0) {
+        None => (SHORT + TALL) / 2,
+        Some(p) => SHORT + (TALL - SHORT) * p.clamp(80, 720).saturating_sub(80) / (720 - 80),
+    }
+}
+
+/// Situação do livro na estante, como aparece em destaque (sobretítulo).
+pub fn shelf_status(book: &Book) -> &'static str {
+    if book.read {
+        "Lido"
+    } else {
+        "Para ler"
+    }
+}
+
+/// Linha da nota nos detalhes rápidos.
+pub fn rating_line(rating: Option<f64>) -> String {
+    match rating {
+        Some(value) => format!("★ {} · sua nota", decimal(value)),
+        None => "Ainda sem nota sua".into(),
+    }
+}
+
+/// Autor, ano e páginas, só com o que existe.
+pub fn byline(book: &Book) -> String {
+    let mut parts = Vec::new();
+    if !book.authors.is_empty() {
+        parts.push(book.authors.clone());
+    }
+    parts.extend(book.year.map(|y| y.to_string()));
+    parts.extend(book.pages.filter(|p| *p > 0).map(|p| format!("{p} páginas")));
+    parts.join(" · ")
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::*;
+
+    fn book(pages: Option<i32>) -> Book {
+        Book {
+            id: 1,
+            title: "T".into(),
+            authors: "A".into(),
+            year: None,
+            pages,
+            language: None,
+            tags: Vec::new(),
+            read: false,
+            rating: None,
+            cover_path: None,
+            has_file: false,
+        }
+    }
+
+    #[test]
+    fn cover_height_grows_with_pages_and_stays_in_range() {
+        assert_eq!(cover_height(None), 193);
+        assert_eq!(cover_height(Some(0)), 193);
+        assert_eq!(cover_height(Some(-5)), 193);
+        assert_eq!(cover_height(Some(40)), 172);
+        assert_eq!(cover_height(Some(80)), 172);
+        assert_eq!(cover_height(Some(720)), 214);
+        assert_eq!(cover_height(Some(5000)), 214);
+        assert_eq!(cover_height(Some(i32::MAX)), 214);
+        assert!(cover_height(Some(200)) < cover_height(Some(400)));
+    }
+
+    #[test]
+    fn rating_and_byline_only_show_what_exists() {
+        assert_eq!(rating_line(None), "Ainda sem nota sua");
+        assert_eq!(rating_line(Some(4.5)), "★ 4,5 · sua nota");
+        assert_eq!(rating_line(Some(3.0)), "★ 3 · sua nota");
+        let mut b = book(Some(264));
+        assert_eq!(byline(&b), "A · 264 páginas");
+        b.year = Some(2019);
+        assert_eq!(byline(&b), "A · 2019 · 264 páginas");
+        b.authors.clear();
+        b.pages = Some(0);
+        assert_eq!(byline(&b), "2019");
+        assert_eq!(shelf_status(&b), "Para ler");
+        b.read = true;
+        assert_eq!(shelf_status(&b), "Lido");
+    }
+}

@@ -90,7 +90,10 @@ pub fn unavailable(items: &[&str]) -> gtk::Box {
     column
 }
 
-const SIZES: [(i32, i32); 2] = [(132, 198), (190, 285)];
+/// Largura da capa na prateleira e tamanho da capa em destaque. Na prateleira a altura vem das
+/// páginas (`core::cover_height`).
+const SHELF_WIDTH: i32 = 132;
+const LARGE: (i32, i32) = (190, 285);
 
 fn fallback_cover(book: &Book, width: i32, height: i32) -> gtk::Box {
     let cover = classed(vbox(2), &["cover", &format!("c{}", core::cover_color(&book.title))]);
@@ -113,7 +116,8 @@ fn fallback_cover(book: &Book, width: i32, height: i32) -> gtk::Box {
 
 /// Capa local, se aceitável, carregada fora da thread da interface; senão a de reserva.
 pub fn cover(app: &Rc<App>, book: &Book, large: bool) -> gtk::Widget {
-    let (width, height) = SIZES[usize::from(large)];
+    let (width, height) =
+        if large { LARGE } else { (SHELF_WIDTH, core::cover_height(book.pages)) };
     let holder = vbox(0);
     holder.set_size_request(width, height);
     holder.set_halign(gtk::Align::Start);
@@ -151,15 +155,59 @@ pub fn card(app: &Rc<App>, book: &Book) -> gtk::Button {
     button.set_child(Some(&column));
     button.set_valign(gtk::Align::End);
     button.set_halign(gtk::Align::Start);
-    button.set_tooltip_text(Some(&book.title));
-    button.update_property(&[gtk::accessible::Property::Label(&format!(
-        "{} — {}",
-        book.title, book.authors
-    ))]);
+    button.set_tooltip_text(Some(&format!(
+        "{}\nClique: ficha · botão direito ou tecla Menu: detalhes rápidos",
+        book.title
+    )));
+    button.update_property(&[
+        gtk::accessible::Property::Label(&format!("{} — {}", book.title, book.authors)),
+        gtk::accessible::Property::Description("Abre a ficha. Shift+F10 mostra os detalhes rápidos."),
+    ]);
     button.set_widget_name(&format!("book-{}", book.id));
-    let (app, id) = (Rc::clone(app), book.id);
-    button.connect_clicked(move |_| app.go(core::Screen::Book(id)));
+    let id = book.id;
+    let handle = Rc::clone(app);
+    button.connect_clicked(move |_| handle.go(core::Screen::Book(id)));
+    quick_details_on(app, &button, id);
     button
+}
+
+/// Botão direito, toque longo, tecla Menu ou Shift+F10 abrem os detalhes rápidos do livro.
+fn quick_details_on(app: &Rc<App>, widget: &gtk::Button, id: i64) {
+    let right = gtk::GestureClick::new();
+    right.set_button(gdk::BUTTON_SECONDARY);
+    let weak = Rc::downgrade(app);
+    let target = widget.downgrade();
+    right.connect_pressed(move |gesture, _, _, _| {
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        if let (Some(app), Some(from)) = (weak.upgrade(), target.upgrade()) {
+            app.quick(id, Some(from.upcast()));
+        }
+    });
+    widget.add_controller(right);
+    let press = gtk::GestureLongPress::new();
+    press.set_touch_only(true);
+    let weak = Rc::downgrade(app);
+    let target = widget.downgrade();
+    press.connect_pressed(move |_, _, _| {
+        if let (Some(app), Some(from)) = (weak.upgrade(), target.upgrade()) {
+            app.quick(id, Some(from.upcast()));
+        }
+    });
+    widget.add_controller(press);
+    let keys = gtk::ShortcutController::new();
+    let weak = Rc::downgrade(app);
+    let target = widget.downgrade();
+    let action = gtk::CallbackAction::new(move |_, _| {
+        if let (Some(app), Some(from)) = (weak.upgrade(), target.upgrade()) {
+            app.quick(id, Some(from.upcast()));
+        }
+        glib::Propagation::Stop
+    });
+    keys.add_shortcut(gtk::Shortcut::new(
+        gtk::ShortcutTrigger::parse_string("Menu|<Shift>F10"),
+        Some(action),
+    ));
+    widget.add_controller(keys);
 }
 
 /// Prateleira: título, setas, livros apoiados na tábua e a legenda de cada um.
@@ -181,7 +229,7 @@ pub fn shelf(app: &Rc<App>, snapshot: &Snapshot, shelf: &Shelf) -> gtk::Box {
         let Some(book) = core::find(snapshot, *id) else { continue };
         books.append(&card(app, book));
         let caption = label(&core::caption(book), &["muted", "small", "strong"]);
-        caption.set_size_request(132, -1);
+        caption.set_size_request(SHELF_WIDTH, -1);
         caption.set_max_width_chars(1);
         caption.set_ellipsize(pango::EllipsizeMode::End);
         caption.set_wrap(false);
@@ -204,6 +252,7 @@ pub fn shelf(app: &Rc<App>, snapshot: &Snapshot, shelf: &Shelf) -> gtk::Box {
             adjustment.set_value(adjustment.value() + sign * adjustment.page_size() * 0.8);
         });
         arrow.set_tooltip_text(Some(name));
+        arrow.update_property(&[gtk::accessible::Property::Label(name)]);
         head.append(&arrow);
     }
     outer.append(&head);
@@ -234,4 +283,58 @@ pub fn stat(name: &str, value: &str, class: &str) -> gtk::Box {
     column.append(&label(name, &["muted", "small"]));
     column.append(&label(value, &["stat-value"]));
     column
+}
+
+/// Recurso do protótipo que a MAI ainda não tem: cartão tracejado, com o selo.
+pub fn soon(title: &str, what: &str) -> gtk::Box {
+    let card = classed(vbox(6), &["soon"]);
+    card.set_hexpand(true);
+    // Selo em cima: em coluna estreita o título não fica espremido ao lado dele.
+    let badge = tag("Ainda não disponível", &["badge"]);
+    badge.set_halign(gtk::Align::Start);
+    card.append(&badge);
+    let name = label(title, &["h3"]);
+    name.set_wrap_mode(pango::WrapMode::Word);
+    card.append(&name);
+    if !what.is_empty() {
+        card.append(&label(what, &["muted", "small"]));
+    }
+    card
+}
+
+/// Grade de cartões "ainda não disponível" (o primeiro bloco leva o nome usado pelo teste).
+pub fn soon_grid(items: &[(&str, &str)], columns: u32) -> gtk::Grid {
+    let grid = gtk::Grid::builder().column_spacing(14).row_spacing(14).column_homogeneous(true).build();
+    grid.set_widget_name("unavailable");
+    for (i, (title, what)) in items.iter().enumerate() {
+        let i = i as u32;
+        grid.attach(&soon(title, what), (i % columns) as i32, (i / columns) as i32, 1, 1);
+    }
+    grid
+}
+
+/// Duas ou mais colunas de mesma largura.
+pub fn columns(spacing: i32, children: &[&gtk::Widget]) -> gtk::Box {
+    let row = hbox(spacing);
+    row.set_homogeneous(true);
+    for child in children {
+        row.append(*child);
+    }
+    row
+}
+
+/// Botões de escolha única dentro de uma pílula (ex.: Claro | Escuro).
+pub fn segmented(options: &[(&str, bool)], pick: impl Fn(usize) + Clone + 'static) -> gtk::Box {
+    let group = classed(hbox(2), &["segmented"]);
+    group.set_valign(gtk::Align::Center);
+    for (i, (name, active)) in options.iter().enumerate() {
+        let pick = pick.clone();
+        let option = button(name, &["segment"], move || pick(i));
+        if *active {
+            option.add_css_class("active");
+        }
+        option.update_property(&[gtk::accessible::Property::Label(name)]);
+        group.append(&option);
+    }
+    group
 }

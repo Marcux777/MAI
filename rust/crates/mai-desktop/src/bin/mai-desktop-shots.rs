@@ -21,6 +21,20 @@ fn main() -> Result<(), String> {
     result
 }
 
+fn find(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+    if root.widget_name() == name {
+        return Some(root.clone());
+    }
+    let mut child = root.first_child();
+    while let Some(widget) = child {
+        if let Some(found) = find(&widget, name) {
+            return Some(found);
+        }
+        child = widget.next_sibling();
+    }
+    None
+}
+
 fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
     let dirs = AppDirs {
@@ -30,6 +44,10 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     };
     std::fs::DirBuilder::new().mode(0o700).create(&dirs.home).map_err(|e| e.to_string())?;
     gtk::init().map_err(|e| e.to_string())?;
+    // Atalhos dos detalhes rápidos (cartão de livro e Esc) precisam ser lidos pelo GTK.
+    for keys in ["Menu|<Shift>F10", "Escape"] {
+        gtk::ShortcutTrigger::parse_string(keys).ok_or(format!("atalho inválido: {keys}"))?;
+    }
     let window = gtk::Window::new();
     // Pedido de tamanho (não só o padrão): a tela virtual do Broadway é menor que a página.
     window.set_size_request(1280, 1700);
@@ -39,6 +57,12 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
         Environment { dirs: dirs.clone(), lookup: Box::new(|_| None), google_key: None, online: false },
     );
     window.present();
+    // Tamanho por captura: o Início é mais alto (o aviso de sortear fica no fim) e há uma série
+    // a 900 px para conferir a janela estreita.
+    let resize = |width: i32, height: i32| {
+        window.set_size_request(width, height);
+        window.set_default_size(width, height);
+    };
     let shot = |name: &str| -> Result<(), String> {
         if !app.pump_until_settled(Duration::from_millis(900)) {
             return Err(format!("{name}: a tela não assentou"));
@@ -54,20 +78,44 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     let library = mai_app::fixtures::synthetic_library(&dirs).map_err(|e| e.message())?;
     let featured = library.snapshot().map_err(|e| e.message())?.books[0].id;
     app.use_library(library);
+    let screens = [
+        ("01-inicio", Screen::Home),
+        ("02-biblioteca", Screen::Library),
+        ("03-ficha", Screen::Book(featured)),
+        ("04-descobrir", Screen::Discover),
+        ("05-desafios", Screen::Challenges),
+        ("06-estatisticas", Screen::Statistics),
+        ("07-dados", Screen::Data),
+    ];
     for (dark, theme) in [(true, "escuro"), (false, "claro")] {
         app.set_dark(dark);
-        for (name, screen) in [
-            ("01-inicio", Screen::Home),
-            ("02-biblioteca", Screen::Library),
-            ("03-ficha", Screen::Book(featured)),
-            ("04-descobrir", Screen::Discover),
-            ("05-desafios", Screen::Challenges),
-            ("06-estatisticas", Screen::Statistics),
-            ("07-dados", Screen::Data),
-        ] {
+        for (name, screen) in screens {
+            resize(1280, if screen == Screen::Home { 2500 } else { 1700 });
             app.go(screen);
             shot(&format!("{name}-{theme}"))?;
         }
+        resize(1280, 1000);
+        app.go(Screen::Home);
+        app.quick(featured, None);
+        shot(&format!("08-detalhes-rapidos-{theme}"))?;
+    }
+    // Foco por teclado visível: um cartão de livro e um botão, nos dois temas.
+    for (dark, theme) in [(true, "escuro"), (false, "claro")] {
+        app.set_dark(dark);
+        resize(1280, 1000);
+        app.go(Screen::Library);
+        app.pump_until_settled(Duration::from_millis(300));
+        window.set_focus_visible(true);
+        if let Some(card) = find(window.upcast_ref(), &format!("book-{featured}")) {
+            card.grab_focus();
+        }
+        shot(&format!("09-foco-teclado-{theme}"))?;
+    }
+    app.set_dark(true);
+    for (name, screen) in screens {
+        resize(900, if screen == Screen::Home { 2500 } else { 1700 });
+        app.go(screen);
+        shot(&format!("{name}-900px-escuro"))?;
     }
     Ok(())
 }

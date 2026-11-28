@@ -25,13 +25,21 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         return super::scrolled(&column);
     };
 
-    let hero = classed(hbox(32), &["hero"]);
-    hero.append(&widgets::cover(app, book, true));
+    // Topo da ficha: capa sobre a tábua, dados, ações e as abas, com a faixa amarela embaixo.
+    let top = classed(vbox(0), &["book-hero"]);
+    let hero = hbox(32);
+    let standing = vbox(0);
+    standing.set_valign(gtk::Align::Start);
+    let cover = widgets::cover(app, book, true);
+    cover.set_margin_start(10);
+    standing.append(&cover);
+    standing.append(&classed(hbox(0), &["plank", "thin"]));
+    hero.append(&standing);
     let words = vbox(10);
     words.set_valign(gtk::Align::Center);
     words.set_hexpand(true);
     let read = detail.read_status == "read";
-    words.append(&label(if read { "LIDO" } else { "PARA LER" }, &["eyebrow"]));
+    words.append(&label(&core::shelf_status(book).to_uppercase(), &["eyebrow"]));
     let title = label(&detail.title, &["hero-title"]);
     title.set_widget_name("book-title");
     words.append(&title);
@@ -68,7 +76,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     actions.append(&status);
     words.append(&actions);
     hero.append(&words);
-    column.append(&hero);
+    top.append(&hero);
 
     let pages = gtk::Stack::new();
     pages.add_titled(&overview(&detail), Some("geral"), "Visão geral");
@@ -94,7 +102,8 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     let switcher = gtk::StackSwitcher::new();
     switcher.set_stack(Some(&pages));
     switcher.set_halign(gtk::Align::Start);
-    column.append(&switcher);
+    top.append(&switcher);
+    column.append(&top);
     column.append(&pages);
 
     let same: Vec<i64> = snapshot
@@ -106,7 +115,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         .collect();
     if !same.is_empty() {
         let more = Shelf {
-            title: "Mais do mesmo autor".into(),
+            title: "Mais do autor".into(),
             subtitle: "no seu acervo".into(),
             books: same,
         };
@@ -120,7 +129,8 @@ fn stars(app: &Rc<App>, id: i64, rating: Option<f64>) -> gtk::Box {
     for star in 1..=5u8 {
         let full = f64::from(star);
         let (app, next) = (Rc::clone(app), core::next_rating(rating, star));
-        let control = button("★", &["star"], move || {
+        let filled = rating.is_some_and(|value| value >= full - 0.5);
+        let control = button(if filled { "★" } else { "☆" }, &["star"], move || {
             app.write(move |library| library.set_rating(id, next));
         });
         match rating {
