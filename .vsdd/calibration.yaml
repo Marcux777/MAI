@@ -21,6 +21,7 @@ project_env: {}
 # cargo-test-failpoints (mai-runtime 114): 169 + 114 + 208 = 491.
 # ADENDO-R9 (27/11/2026; L5-AC3, L5-AC8, T4-R, os três em mai-runtime sem gate de feature): medido em P2-r9,
 # +3 em cargo-test (mai-runtime 51) e +3 em cargo-test-failpoints (mai-runtime 117): 172 + 117 + 208 = 497.
+# ADENDO-R10 (27/11/2026): .env.example passa ao commit de verificador (IMPLICIT do motor); contagem igual.
 min_assertions: 497
 # A: uma asserção Rust (teste unitário de mai-core, fora dos congelados) e uma Python
 # (tests/test_opds.py, fora dos congelados) quebradas; ambas compilam. Esperado: cargo-test=FAIL
