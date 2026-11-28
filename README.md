@@ -86,6 +86,7 @@ Não há interface gráfica nesta versão: o uso é pelos programas de linha de 
 
 ```bash
 cargo build --release --locked --workspace --bins --manifest-path rust/Cargo.toml
+mkdir -m 700 "$HOME/mai-teste"
 export MAI_DB_PATH="$HOME/mai-teste/mai.db"      # caminho ABSOLUTO; a pasta não pode ter escrita por outros
 rust/target/release/mai-init-db --create         # só este comando cria o banco
 rust/target/release/mai-import <pasta-de-livros>

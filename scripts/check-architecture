@@ -12,7 +12,7 @@
 #     std::net, std::env, std::process, SystemTime::now ou Instant::now.
 # D4  `unsafe` só nos arquivos auditados: contenção de caminhos/lock/failpoints de mai-runtime e as
 #     chamadas de sistema do REQ16 (N16.3 listen-fd, N16.4 proteção do processo, N16.5 pre_exec dos
-#     auxiliares, N16.6 dublê de teste), cada uma com o motivo abaixo.
+#     auxiliares, N16.6 dublê de teste), cada uma com o motivo abaixo. Nenhum link simbólico em rust/crates.
 # D5  Projeto sem Python (decisão do usuário, 2026-11-28): nenhum .py/.pyi e nenhum shebang de Python.
 set -uo pipefail
 root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
@@ -128,6 +128,10 @@ while IFS= read -r source; do
   while IFS= read -r hit; do [[ -z $hit ]] || add "D3 I/O em mai-core: $source:$hit"; done <<<"$hits"
 done < <(find rust/crates/mai-core/src -type f -name '*.rs' | sort)
 
+# D3/D4: as checagens leem só arquivos comuns; um link esconderia uma fonte delas.
+links=$(find rust/crates -type d -name target -prune -o -type l -print) || die "links"
+while IFS= read -r link; do [[ -z $link ]] || add "D4 link simbólico em rust/crates: $link"; done <<<"$links"
+
 # D4
 sources=$(find rust/crates -type d -name target -prune -o -type f -name '*.rs' -print | sort) || die "fontes"
 [[ -n $sources ]] || die "nenhuma fonte Rust"
@@ -142,13 +146,14 @@ top=$(git -C "$root" rev-parse --show-toplevel 2>/dev/null) || top=""
 if [[ $top == "$root" ]]; then
   files() { git -C "$root" ls-files -z --cached --others --exclude-standard; }
 else
-  files() { find . \( -path ./.git -o -path ./rust/target -o -path ./.vsdd \) -prune -o -type f -printf '%P\0'; }
+  files() { find . \( -path ./.git -o -path ./rust/target -o -path ./.vsdd \) -prune -o \( -type f -o -type l \) -printf '%P\0'; }
 fi
 count=0
 while IFS= read -r -d '' file; do
-  [[ -f $file && ! -L $file ]] || continue
+  [[ -f $file || -L $file ]] || continue
   count=$((count + 1))
   case $file in *.py | *.pyi) add "D5 arquivo Python: $file" ;; esac
+  [[ -f $file && ! -L $file ]] || continue
   first=""
   IFS= read -r -n 128 first 2>/dev/null <"$file"
   [[ $first == '#!'*python* ]] && add "D5 shebang de Python: $file"
