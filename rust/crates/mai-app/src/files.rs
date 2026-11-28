@@ -17,6 +17,7 @@ pub enum FileRefusal {
     NotCatalogued,
     OutsideFolders,
     Unsafe,
+    NotABook,
 }
 
 impl FileRefusal {
@@ -25,6 +26,7 @@ impl FileRefusal {
             Self::NotCatalogued => "Arquivo não está no acervo.",
             Self::OutsideFolders => "Fora das pastas autorizadas. Ajuste as pastas em Dados.",
             Self::Unsafe => "O arquivo sumiu, é um link ou não é um arquivo comum.",
+            Self::NotABook => "Só arquivos de livro (EPUB, PDF, MOBI, AZW) são abertos.",
         }
     }
 }
@@ -92,6 +94,10 @@ impl Library {
             .map_err(|_| FileRefusal::NotCatalogued)?
             .map(PathBuf::from)
             .ok_or(FileRefusal::NotCatalogued)?;
+        // Um banco adulterado não faz a interface abrir script, atalho ou outro tipo de arquivo.
+        if !mai_runtime::watcher::is_supported_ebook_path(&path) {
+            return Err(FileRefusal::NotABook);
+        }
         self.open_in_folders(&path)?;
         Ok(path)
     }

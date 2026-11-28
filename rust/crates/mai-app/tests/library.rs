@@ -379,6 +379,11 @@ fn files_and_covers_outside_the_authorized_folders_are_refused() {
     };
     point(&outside);
     assert_eq!(library.openable_file(file_id), Err(FileRefusal::OutsideFolders));
+    // Dentro das pastas, mas não é livro: um catálogo adulterado não abre um script.
+    let script = h.dirs.default_uploads().join("rodar.sh");
+    fs::write(&script, "#!/bin/sh\n").unwrap();
+    point(&script);
+    assert_eq!(library.openable_file(file_id), Err(FileRefusal::NotABook));
     let link = h.dirs.default_uploads().join("atalho.pdf");
     symlink(&outside, &link).unwrap();
     point(&link);

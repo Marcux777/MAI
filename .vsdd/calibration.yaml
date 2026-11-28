@@ -15,7 +15,9 @@ project_env: {}
 # Execuções de teste que passam (scripts/vsdd/verify-floors.json): cargo-test 172 + cargo-test-failpoints 117
 # (mai-runtime com a feature; os testes sem gate rodam nas duas etapas) = 289. Antes da remoção do Python
 # (28/11/2026, canal MAI msg 2614) o total era 497, com 208 testes pytest.
-min_assertions: 289
+# 28/11/2026 (interface GTK4, SPEC-UI-1): +20 em cargo-test (mai-app 14, mai-desktop-core 6) e a etapa ui-smoke
+# (1 teste de widget): 192 + 117 + 1 = 310.
+min_assertions: 310
 # A: uma asserção de mai-core (unitária) e uma de teste interno de mai-runtime quebradas, ambas fora dos
 # congelados; compilam. Esperado: cargo-test=FAIL e cargo-test-failpoints=FAIL, listados em separado.
 fixture_a:
