@@ -1,5 +1,8 @@
 # Mapa de equivalência — Rust × implementação anterior
 
+> Histórico: a implementação anterior (Python) e os testes `tests/contract` foram removidos em 28/11/2026. As
+> referências a eles apontam para o commit `c8f7741`.
+
 Este arquivo nasce na fatia A0 só com as **divergências intencionais** da proteção dos acervos
 (matriz `docs/specs/rust-migration-closure.md`, AC-10; `docs/specs/rust-backend-migration.md` §A0,
 "Efeito para o usuário", itens a–l). O mapa completo de funcionalidades, contratos e regressões

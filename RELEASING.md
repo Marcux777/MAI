@@ -12,7 +12,7 @@ A MAI usa **Semantic Versioning** (`X.Y.Z`) e mantém mudanças em `CHANGELOG.md
 ## Passos para publicar um release
 
 1. Abra um PR com:
-   - Bump de versão em `pyproject.toml` e `src/mai/__init__.py`
+   - Bump de versão em `rust/Cargo.toml` (`[workspace.package]`) e `rust/Cargo.lock`
    - Atualização do `CHANGELOG.md` (mova itens de `[Unreleased]` para uma nova seção)
 2. Garanta que o CI está verde.
 3. Faça merge na `main`.
@@ -24,5 +24,6 @@ A MAI usa **Semantic Versioning** (`X.Y.Z`) e mantém mudanças em `CHANGELOG.md
 ## Observações
 
 - O workflow valida:
-  - Tag bate com `pyproject.toml` e `src/mai/__init__.py`
+  - Tag bate com a versão do workspace em `rust/Cargo.toml`
   - `CHANGELOG.md` tem uma seção para a versão
+  - `check-architecture` e `verify-project` passam

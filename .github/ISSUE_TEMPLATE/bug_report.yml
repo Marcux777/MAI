@@ -80,11 +80,10 @@ body:
     id: env
     attributes:
       label: Ambiente
-      description: SO, Python, Docker, etc.
+      description: SO, versão do Rust, etc.
       placeholder: |
         - OS:
-        - Python:
-        - Docker/Compose:
+        - Rust:
         - MAI commit/tag:
     validations:
       required: false

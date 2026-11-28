@@ -10,83 +10,47 @@ permissions:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: pip
+      - name: Use bash as /bin/sh
+        run: sudo ln -sf bash /bin/sh
 
-      - name: Install
+      - name: Fetch locked dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          rustup toolchain install --profile minimal
+          cargo fetch --locked --manifest-path rust/Cargo.toml
 
       - name: Validate version and changelog
         shell: bash
         run: |
           tag="${GITHUB_REF_NAME}"
           version="${tag#v}"
-          python - <<'PY' "${tag}" "${version}"
-          import ast
-          import sys
-          import tomllib
-          from pathlib import Path
+          workspace=$(cargo metadata --format-version 1 --no-deps --offline --manifest-path rust/Cargo.toml |
+            jq -r '.packages[] | select(.name == "mai-cli") | .version')
+          if [[ "$workspace" != "$version" ]]; then
+            echo "Version mismatch: tag $tag != rust/Cargo.toml $workspace" >&2
+            exit 1
+          fi
+          awk -v header="## [$version]" '
+            index($0, header) == 1 { on = 1; print; next }
+            on && index($0, "## [") == 1 { on = 0 }
+            on { print }' CHANGELOG.md > release_notes.md
+          if [[ ! -s release_notes.md ]]; then
+            echo "CHANGELOG.md missing section header starting with: ## [$version]" >&2
+            exit 1
+          fi
 
-          tag = sys.argv[1]
-          version = sys.argv[2]
-
-          pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
-          project_version = pyproject["project"]["version"]
-          if project_version != version:
-              raise SystemExit(f"Version mismatch: tag {tag} != pyproject.toml {project_version}")
-
-          init_text = Path("src/mai/__init__.py").read_text(encoding="utf-8")
-          init_version = None
-          module = ast.parse(init_text)
-          for node in module.body:
-              if isinstance(node, ast.Assign):
-                  for target in node.targets:
-                      if isinstance(target, ast.Name) and target.id == "__version__":
-                          if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                              init_version = node.value.value
-                          elif isinstance(node.value, ast.Str):
-                              init_version = node.value.s
-              if isinstance(node, ast.AnnAssign):
-                  target = node.target
-                  if isinstance(target, ast.Name) and target.id == "__version__":
-                      if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                          init_version = node.value.value
-                      elif isinstance(node.value, ast.Str):
-                          init_version = node.value.s
-          if not init_version:
-              raise SystemExit("Could not find __version__ in src/mai/__init__.py")
-          if init_version != version:
-              raise SystemExit(f"Version mismatch: tag {tag} != src/mai/__init__.py {init_version}")
-
-          changelog_lines = Path("CHANGELOG.md").read_text(encoding="utf-8").splitlines()
-          header_prefix = f"## [{version}]"
-          start = next((i for i, line in enumerate(changelog_lines) if line.startswith(header_prefix)), None)
-          if start is None:
-              raise SystemExit(f"CHANGELOG.md missing section header starting with: {header_prefix}")
-          end = next(
-              (i for i in range(start + 1, len(changelog_lines)) if changelog_lines[i].startswith("## [")),
-              len(changelog_lines),
-          )
-          section = "\n".join(changelog_lines[start:end]).strip() + "\n"
-          Path("release_notes.md").write_text(section, encoding="utf-8")
-          print("release_notes.md generated")
-          PY
-
-      - name: Pytest
+      - name: Verify project
         env:
-          MAI_DISABLE_WATCHER: "1"
-        run: pytest -q
+          VSDD_MISSION_ID: release-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          export VSDD_EVIDENCE_DIR="$PWD/.vsdd/evidence/$VSDD_MISSION_ID"
+          ./scripts/check-architecture
+          ./scripts/verify-project
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

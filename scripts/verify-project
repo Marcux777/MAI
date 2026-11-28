@@ -7,11 +7,10 @@ set -uo pipefail
 root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 cd "$root" || exit 3
 
-PYTHON_VERSION=3.11
 config="$root/scripts/vsdd"
 floors="$config/verify-floors.json"
 exclusions="$config/test-exclusions.json"
-summarizer="$config/verify_evidence.py"
+summarizer="$config/verify-evidence.sh"
 
 mission=${VSDD_MISSION_ID:-}
 if [[ ! "$mission" =~ ^[A-Za-z0-9._-]+$ || "$mission" == . || "$mission" == .. ]]; then
@@ -27,17 +26,16 @@ if [[ -e "$evidence" || -L "$evidence" ]]; then
   printf 'BLOCKED: colisão de mission-id, %s já existe\n' "$evidence" >&2
   exit 3
 fi
-system_python=$(command -v python3 || true)
-if [[ -z "$system_python" ]]; then
-  printf 'BLOCKED: python3 do sistema ausente (necessário para gravar a evidência)\n' >&2
+if ! command -v jq >/dev/null 2>&1; then
+  printf 'BLOCKED: jq ausente (necessário para gravar a evidência)\n' >&2
   exit 3
 fi
 
 # Pré-requisitos de arquivo: faltando um, sai 3 antes de qualquer etapa (fixture C).
-for required in pyproject.toml uv.lock rust/Cargo.toml rust/Cargo.lock "$floors" "$exclusions" "$summarizer"; do
+for required in rust/Cargo.toml rust/Cargo.lock "$floors" "$exclusions" "$summarizer"; do
   if [[ ! -f "$required" ]]; then
     if [[ -f "$summarizer" ]]; then
-      "$system_python" -I "$summarizer" blocked "$evidence" "pré-requisito ausente: ${required#"$root"/}"
+      bash "$summarizer" blocked "$evidence" "pré-requisito ausente: ${required#"$root"/}"
     else
       printf 'BLOCKED: pré-requisito ausente: %s\n' "${required#"$root"/}" >&2
     fi
@@ -45,13 +43,9 @@ for required in pyproject.toml uv.lock rust/Cargo.toml rust/Cargo.lock "$floors"
   fi
 done
 
-# Os testes da Fatia 4 (tests/contract/slice4_support.py, tests/qt/mb_support.py) procuram os binários em
-# caminhos fixos de rust/target (gitignored); o verify os põe lá depois de compilar. Um rust/target que já
-# venha na árvore (forçado no commit) poderia trazer binário plantado: BLOCKED.
+# Um rust/target que já venha na árvore (forçado no commit) poderia trazer binário plantado: BLOCKED.
 if [[ -e rust/target || -L rust/target ]]; then
-  if [[ -f "$summarizer" ]]; then
-    "$system_python" -I "$summarizer" blocked "$evidence" "rust/target já existe na árvore (deve vir só da compilação)"
-  fi
+  bash "$summarizer" blocked "$evidence" "rust/target já existe na árvore (deve vir só da compilação)"
   exit 3
 fi
 
@@ -75,64 +69,51 @@ block_stage() {  # block_stage <nome> <motivo>
 }
 passed() { [[ -f "$scratch/$1.exit" && "$(cat "$scratch/$1.exit")" == 0 ]]; }
 
-# Δ4 (DECISAO.md r5): só as etapas cargo-test e cargo-test-failpoints rodam com TMPDIR em disco, dentro
+# Δ4 (DECISAO.md r5): as etapas cargo-test e cargo-test-failpoints rodam com TMPDIR em disco, dentro
 # do checkout (a A0 recusa backup em tmpfs, e os testes Rust fazem backup sob TMPDIR); se esse TMPDIR for
-# tmpfs, as duas etapas ficam BLOCKED. O pytest mantém o TMPDIR herdado, curto: o socket Unix com caminho
-# de tests/contract (test_slice4_listen_fd.py) não cabe nos 107 bytes do sun_path dentro do checkout.
+# tmpfs, as duas etapas ficam BLOCKED.
 cargo_tmp="$scratch/t"
 mkdir -p "$cargo_tmp" || exit 3
 cargo_tmp_fs=$(stat -f -c %T "$cargo_tmp" 2>/dev/null) || cargo_tmp_fs=unknown
 cargo_tmp_on_disk() { [[ "$cargo_tmp_fs" != tmpfs ]]; }
 
-# 1. Ambiente Python travado (uv.lock), só do cache, sem baixar interpretador.
-venv="$scratch/venv"
-if command -v uv >/dev/null 2>&1; then
-  run_stage python-env env UV_PROJECT_ENVIRONMENT="$venv" UV_OFFLINE=1 UV_PYTHON_DOWNLOADS=never \
-    uv sync --frozen --offline --no-install-project --extra dev --python "$PYTHON_VERSION"
-else
-  block_stage python-env "uv ausente no PATH ($PATH): ambiente Python travado indisponível"
-fi
-
-# 2. Dependências Rust no cache (fora do cache -> BLOCKED, nunca erro de compilação).
+# 1. Dependências Rust no cache (fora do cache -> BLOCKED, nunca erro de compilação).
 if command -v cargo >/dev/null 2>&1; then
   run_stage rust-deps cargo fetch --offline --locked --manifest-path rust/Cargo.toml
 else
   block_stage rust-deps "cargo ausente no PATH ($PATH)"
 fi
 
-# 3. Binário com failpoints para os testes de crash (tests/contract/test_hardening.py).
-fp_bin="$root/rust/target/failpoints/debug/mai-api"   # caminho fixo de FAILPOINTS_BIN nos testes da Fatia 4
+# 2. Compilação dos testes Rust; o JSON mapeia cada executável ao seu crate.
 if passed rust-deps; then
-  run_stage rust-build-failpoints bash -c '
-    cargo build --offline --locked --manifest-path rust/Cargo.toml -p mai-cli --features test-failpoints &&
-    mkdir -p "$(dirname "$1")" && cp "$CARGO_TARGET_DIR/debug/mai-api" "$1"' _ "$fp_bin"
-  # 4. Compilação dos testes Rust; o JSON mapeia cada executável ao seu crate.
   run_stage rust-build-tests bash -c '
     cargo test --workspace --offline --locked --no-fail-fast --no-run --manifest-path rust/Cargo.toml \
       --message-format=json-render-diagnostics >"$1"' _ "$scratch/cargo-artifacts.json"
 else
-  block_stage rust-build-failpoints "depende de rust-deps"
   block_stage rust-build-tests "depende de rust-deps"
 fi
 
-# 5. cargo test do workspace inteiro, sem parar na primeira falha; exclusões vêm do arquivo declarado.
+# 3. cargo test do workspace inteiro, sem parar na primeira falha; exclusões vêm do arquivo declarado.
 if passed rust-build-tests && ! cargo_tmp_on_disk; then
   block_stage cargo-test "TMPDIR das etapas cargo em tmpfs ($cargo_tmp_fs)"
 elif passed rust-build-tests; then
-  mapfile -t skips < <("$system_python" -I -c 'import json,sys
-for item in json.load(open(sys.argv[1], encoding="utf-8"))["rust_skip"]:
-    print("--skip"); print(item["name"])' "$exclusions")
-  run_stage cargo-test env TMPDIR="$cargo_tmp" bash -c '
-    printf "TMPDIR stat -f -c %%T=%s len=%s\n" "$(stat -f -c %T "$TMPDIR")" "${#TMPDIR}" &&
-    cargo test --workspace --offline --locked --no-fail-fast \
-      --manifest-path rust/Cargo.toml -- --exact "$@"' _ "${skips[@]}"
+  if skip_args=$(jq -r '(.rust_skip // [])[] | "--skip", .name' "$exclusions"); then
+    skips=()
+    [[ -z "$skip_args" ]] || mapfile -t skips <<<"$skip_args"
+    run_stage cargo-test env TMPDIR="$cargo_tmp" bash -c '
+      printf "TMPDIR stat -f -c %%T=%s len=%s\n" "$(stat -f -c %T "$TMPDIR")" "${#TMPDIR}" &&
+      cargo test --workspace --offline --locked --no-fail-fast \
+        --manifest-path rust/Cargo.toml -- --exact "$@"' _ "${skips[@]}"
+  else
+    printf '=== etapa cargo-test: exclusões ilegíveis ===\n'
+  fi
 else
   block_stage cargo-test "depende de rust-build-tests"
 fi
 
-# 5b. cargo test do mai-runtime com a feature test-failpoints: os testes congelados de crash/corrida
+# 4. cargo test do mai-runtime com a feature test-failpoints: os testes congelados de crash/corrida
 # (organizer_failpoint_tests, s_b_race_tests::deterministic, partes de security_tests) só compilam com
-# ela. Etapa própria com piso próprio; o JSON de artefatos mapeia executável -> crate como na etapa 5.
+# ela. Etapa própria com piso próprio; o JSON de artefatos mapeia executável -> crate como na etapa 3.
 if passed rust-deps && ! cargo_tmp_on_disk; then
   block_stage cargo-test-failpoints "TMPDIR das etapas cargo em tmpfs ($cargo_tmp_fs)"
 elif passed rust-deps; then
@@ -146,35 +127,11 @@ else
   block_stage cargo-test-failpoints "depende de rust-deps"
 fi
 
-# 6. Binários normais usados pelos testes de contrato Python (MAI_API_BIN e irmãos).
+# 5. Binários normais compilam (o cargo test os compila em modo de teste, que não é o mesmo build).
 if passed rust-deps; then
-  # mai-api e o dublê mai-fake-api (N16.6) também nos caminhos fixos de API_BIN/FAKE_BIN dos testes da Fatia 4.
-  run_stage rust-build-bins bash -c '
-    cargo build --offline --locked --workspace --bins --manifest-path rust/Cargo.toml &&
-    mkdir -p rust/target/debug && cp "$CARGO_TARGET_DIR/debug/mai-api" "$CARGO_TARGET_DIR/debug/mai-fake-api" rust/target/debug/' 
+  run_stage rust-build-bins cargo build --offline --locked --workspace --bins --manifest-path rust/Cargo.toml
 else
   block_stage rust-build-bins "depende de rust-deps"
 fi
 
-# 7. pytest completo (legado Python + contratos contra o backend Rust), headless. Erro de coleta de um módulo
-# não interrompe os outros: ele entra no junit como erro e conta como falha (salvo se declarado).
-# Δ4, extensão da r6 (DECISAO.md r7): só o pytest recebe XDG_RUNTIME_DIR, pasta privada criada aqui (0700,
-# dono = este UID; senão BLOCKED), como no ambiente E0 da matriz. A cópia de inspeção da A0 usa essa pasta
-# quando o teste aponta TMPDIR para pasta inexistente; a falta dela é a divergência (m), provada por T6.
-xdg_dir="$scratch/x"
-mkdir -m 700 "$xdg_dir" || exit 3
-xdg_private() { [[ "$(stat -c '%a %u' "$xdg_dir")" == "700 $(id -u)" ]]; }
-if passed python-env && passed rust-build-bins && passed rust-build-failpoints && ! xdg_private; then
-  block_stage pytest "XDG_RUNTIME_DIR do pytest não é privado ($(stat -c '%a %u' "$xdg_dir"))"
-elif passed python-env && passed rust-build-bins && passed rust-build-failpoints; then
-  run_stage pytest env XDG_RUNTIME_DIR="$xdg_dir" bash -c '
-    printf "XDG_RUNTIME_DIR stat -c %%a/%%U/%%u=%s\n" "$(stat -c %a/%U/%u "$XDG_RUNTIME_DIR")" &&
-    exec "$@"' _ env PYTHONPATH="$root/src" MAI_DISABLE_WATCHER=1 QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 \
-    MAI_API_BIN="$CARGO_TARGET_DIR/debug/mai-api" MAI_API_FAILPOINTS_BIN="$fp_bin" \
-    "$venv/bin/python" -m pytest -q -rA -p no:cacheprovider --continue-on-collection-errors \
-    --junitxml="$scratch/pytest.xml"
-else
-  block_stage pytest "depende de python-env, rust-build-bins e rust-build-failpoints"
-fi
-
-"$system_python" -I "$summarizer" run "$scratch" "$evidence" "$floors" "$exclusions"
+bash "$summarizer" run "$scratch" "$evidence" "$floors" "$exclusions"

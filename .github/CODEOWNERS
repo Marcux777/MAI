@@ -4,12 +4,6 @@
 # Padrão: qualquer mudança exige revisão do owner.
 * @marcusvinicius
 
-# Backend (FastAPI/ingest/organizer/db)
-/src/mai/ @marcusvinicius
-
-# UI desktop (PySide6)
-/src/mai_qt/ @marcusvinicius
-
 # Schema / DB
 /db/ @marcusvinicius
 
@@ -26,6 +20,5 @@
 /scripts/verify-project @Marcux777
 /scripts/check-architecture @Marcux777
 /scripts/vsdd/ @Marcux777
-/uv.lock @Marcux777
 /rust/Cargo.lock @Marcux777
 /rust/ @Marcux777

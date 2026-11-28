@@ -40,11 +40,11 @@
 
 - name: "area: api"
   color: "006b75"
-  description: "FastAPI endpoints, auth, contratos e serviços."
+  description: "Endpoints HTTP, auth, contratos e serviços."
 
 - name: "area: ui"
   color: "006b75"
-  description: "UI (Qt/PySide6) e experiência do usuário."
+  description: "Interface e experiência do usuário."
 
 - name: "area: opds"
   color: "006b75"
@@ -52,7 +52,7 @@
 
 - name: "area: infra"
   color: "006b75"
-  description: "Docker, CI, scripts e tooling."
+  description: "CI, scripts e tooling."
 
 - name: "prio: p0"
   color: "b60205"

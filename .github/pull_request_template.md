@@ -6,7 +6,7 @@
 
 ## Como testar
 <!-- Comandos e passos para validar localmente -->
-- [ ] `pytest -q`
+- [ ] `./scripts/verify-project` (ver `AGENTS.md`)
 
 ## Impacto / Risco
 <!-- Migrações? Mudança de comportamento? Compatibilidade? -->

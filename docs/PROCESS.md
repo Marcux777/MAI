@@ -39,7 +39,6 @@ O processo de release (SemVer + `CHANGELOG.md` + tag `vX.Y.Z`) está em `RELEASI
 
 ## Comandos úteis
 
-- Subir API via Docker: `make up`
-- Rodar testes: `pytest -q`
-- (Opcional) Ruff: `ruff check .` e `ruff format .`
-
+- Regras de arquitetura: `./scripts/check-architecture`
+- Verificação completa: `./scripts/verify-project` (variáveis em `AGENTS.md`)
+- Testes: `cargo test --workspace --locked --manifest-path rust/Cargo.toml`

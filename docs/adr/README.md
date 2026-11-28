@@ -4,7 +4,7 @@ Use ADRs para registrar decisões técnicas importantes de forma curta e rastre�
 
 ## Quando criar um ADR
 
-- Escolha de tecnologia com trade-offs (ex.: “por que FTS5”, “por que PySide6”)
+- Escolha de tecnologia com trade-offs (ex.: “por que FTS5”, “por que GTK4”)
 - Decisões de schema/migração que afetam compatibilidade
 - Estratégias de cache, scoring, backoff, organização de arquivos
 

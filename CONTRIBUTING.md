@@ -99,12 +99,12 @@ O arquivo `.github/labels.yml` define as labels. Para aplicar no GitHub:
 
 ## Checks (CI)
 
-O workflow em `.github/workflows/ci.yml` roda `pytest -q` em `push`/`pull_request`.
+O workflow em `.github/workflows/ci.yml` roda `check-architecture` e `verify-project` em `push` na `main` e em `pull_request`.
 
 Localmente:
 
-- `pytest -q`
-- (opcional) `ruff check .` e `ruff format .`
+- `./scripts/check-architecture`
+- `./scripts/verify-project` (variáveis em `AGENTS.md`) ou `cargo test --workspace --locked --manifest-path rust/Cargo.toml`
 
 ## CODEOWNERS
 

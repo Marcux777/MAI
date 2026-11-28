@@ -1,20 +1,13 @@
 schema_version: vsdd-toolchain/1
-ro_files:
-  - "~/.local/bin/uv"
+ro_files: []
 ro_dirs:
   - "~/.cargo/bin"
-  - "~/.local/share/uv/python"
   - "~/.rustup"
 cache_overlays:
   - "~/.cargo/registry"
-  - "~/.cache/uv"
 path:
   - "~/.cargo/bin"
 env:
   CARGO_HOME: "~/.cargo"
   RUSTUP_HOME: "~/.rustup"
   CARGO_NET_OFFLINE: "true"
-  UV_CACHE_DIR: "~/.cache/uv"
-  UV_PYTHON_INSTALL_DIR: "~/.local/share/uv/python"
-  UV_PYTHON_DOWNLOADS: "never"
-  UV_OFFLINE: "1"

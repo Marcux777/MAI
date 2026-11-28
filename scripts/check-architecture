@@ -1,186 +1,164 @@
-#!/usr/bin/env -S python3 -I
-"""Regras Dune locais da MAI (estruturais, só leitura). Saída: 0=PASS | 1=FAIL | 3=BLOCKED.
+#!/usr/bin/env bash
+# Regras Dune locais da MAI (estruturais, só leitura). Saída: 0=PASS | 1=FAIL | 3=BLOCKED.
+#
+# Fonte das regras: docs/specs/rust-backend-migration.md §2.1 (Functional Core, Ports & Adapters +
+# Composition Root). Regras específicas da MAI ficam aqui, não no núcleo.
+#
+# D1  Membros do workspace Rust == crates em rust/crates (nenhum crate fora do workspace nem fantasma).
+# D2  Dependências internas mai-* (normais, dev e build) só nas direções permitidas; mai-core não
+#     depende de adaptadores, ninguém depende de mai-cli (composition root) e ninguém depende de
+#     mai-testkit (dublê de teste, N16.6: fora dos builds de produção; ele não depende de mai-*).
+# D3  mai-core sem I/O: sem crates de I/O no Cargo.toml e, fora de #[cfg(test)], sem std::fs,
+#     std::net, std::env, std::process, SystemTime::now ou Instant::now.
+# D4  `unsafe` só nos arquivos auditados: contenção de caminhos/lock/failpoints de mai-runtime e as
+#     chamadas de sistema do REQ16 (N16.3 listen-fd, N16.4 proteção do processo, N16.5 pre_exec dos
+#     auxiliares, N16.6 dublê de teste), cada uma com o motivo abaixo.
+# D5  Projeto sem Python (decisão do usuário, 2026-11-28): nenhum .py/.pyi e nenhum shebang de Python.
+set -uo pipefail
+root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
+cd "$root" || exit 3
 
-Fonte das regras: docs/specs/rust-backend-migration.md §2.1 (Functional Core, Ports & Adapters +
-Composition Root) e a separação UI Qt / backend. Regras específicas da MAI ficam aqui, não no núcleo.
-
-D1  Membros do workspace Rust == crates em rust/crates (nenhum crate fora do workspace nem fantasma).
-D2  Dependências internas mai-* (normais, dev e build) só nas direções permitidas; mai-core não
-    depende de adaptadores, ninguém depende de mai-cli (composition root) e ninguém depende de
-    mai-testkit (dublê de teste, N16.6: fora dos builds de produção; ele não depende de mai-*).
-D3  mai-core sem I/O: sem crates de I/O no Cargo.toml e, fora de #[cfg(test)], sem std::fs,
-    std::net, std::env, std::process, SystemTime::now ou Instant::now.
-D4  `unsafe` só nos arquivos auditados: contenção de caminhos/lock/failpoints de mai-runtime e as
-    chamadas de sistema do REQ16 (N16.3 listen-fd, N16.4 proteção do processo, N16.5 pre_exec dos
-    auxiliares, N16.6 dublê de teste), cada uma com o motivo abaixo.
-D5  Pacote Python `mai` (backend) não importa a UI (`mai_qt`) nem PySide6; `mai.core` não importa
-    outros subpacotes de `mai`.
-"""
-
-from __future__ import annotations
-
-import ast
-import re
-import sys
-from pathlib import Path
-
-if sys.version_info < (3, 11):
-    print("BLOCKED: check-architecture exige python3 >= 3.11 (tomllib)", file=sys.stderr)
-    sys.exit(3)
-import tomllib
-
-ROOT = Path(__file__).resolve().parents[1]
-CRATES = ROOT / "rust" / "crates"
-
-ALLOWED_INTERNAL = {
-    "mai-core": set(),
-    "mai-db": {"mai-core"},
-    "mai-extract": {"mai-core"},
-    "mai-providers": {"mai-core"},
-    "mai-runtime": {"mai-core", "mai-db", "mai-extract", "mai-providers"},
-    "mai-api": {"mai-core", "mai-db", "mai-extract", "mai-providers", "mai-runtime"},
-    "mai-cli": {"mai-api", "mai-core", "mai-db", "mai-extract", "mai-providers", "mai-runtime"},
-    # N16.6 (docs/specs/rust-backend-migration.md, REQ16): dublê `mai-fake-api`, publish = false.
-    # Não depende de nenhum mai-*; como não aparece em nenhum conjunto acima, ninguém pode depender dele.
-    "mai-testkit": set(),
+final=""
+trap 'if [[ -z $final ]]; then echo "FAIL: erro ao ler a árvore" >&2; exit 1; fi' EXIT
+finish() { final=1; exit "$1"; }
+die() {
+  ((${#violations[@]} == 0)) || printf '%s\n' "${violations[@]}"
+  echo "FAIL: erro ao ler a árvore: $*" >&2; finish 1
 }
-CORE_FORBIDDEN_CRATES = {
-    "rusqlite", "reqwest", "tokio", "tokio-util", "axum", "hyper", "tower", "tower-http", "notify",
-    "libc", "lopdf", "zip", "wiremock", "tempfile", "dotenvy", "multer", "uuid", "rand", "chrono",
+blocked() { echo "BLOCKED: $*" >&2; finish 3; }
+
+for required in rust/Cargo.toml rust/crates/mai-core/src; do
+  [[ -e $required ]] || blocked "check-architecture sem o que inspecionar: $required"
+done
+for tool in cargo jq awk grep find; do
+  command -v "$tool" >/dev/null 2>&1 || blocked "$tool ausente no PATH"
+done
+
+declare -A ALLOWED=(
+  [mai-core]=""
+  [mai-db]="mai-core"
+  [mai-extract]="mai-core"
+  [mai-providers]="mai-core"
+  [mai-runtime]="mai-core mai-db mai-extract mai-providers"
+  [mai-api]="mai-core mai-db mai-extract mai-providers mai-runtime"
+  [mai-cli]="mai-api mai-core mai-db mai-extract mai-providers mai-runtime"
+  # N16.6 (docs/specs/rust-backend-migration.md, REQ16): dublê `mai-fake-api`, publish = false.
+  # Não depende de nenhum mai-*; como não aparece em nenhum conjunto acima, ninguém pode depender dele.
+  [mai-testkit]=""
+)
+CORE_FORBIDDEN_CRATES="rusqlite reqwest tokio tokio-util axum hyper tower tower-http notify libc lopdf zip wiremock tempfile dotenvy multer uuid rand chrono"
+CORE_FORBIDDEN_CODE='std::(fs|net|env|process)([^[:alnum:]_]|$)|SystemTime::now|Instant::now'
+UNSAFE_RE='(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|(fn|impl|trait|extern)([^[:alnum:]_]|$))'
+UNSAFE_ALLOWED=(
+  rust/crates/mai-runtime/src/fs_anchored.rs
+  rust/crates/mai-runtime/src/failpoints.rs
+  rust/crates/mai-runtime/tests/s_b_race_tests.rs
+  # REQ16, fix16 (VSDD seq. 1660 APPROVE; Segurança seq. 1672 APROVADO, conforme a matriz da spec).
+  # Todo bloco tem comentário `// SAFETY:` no código.
+  # N16.3: getsockopt/fstat/fcntl(FD_CLOEXEC) no fd herdado e TcpListener::from_raw_fd do socket
+  # conferido (dono único, adotado antes do runtime).
+  rust/crates/mai-cli/src/listen_fd.rs
+  # N16.5 (rev. 14/15): pre_exec dos auxiliares só com chamadas async-signal-safe (prctl PDEATHSIG,
+  # getppid, close_range CLOEXEC, fcntl F_SETFD do fd fixado); no módulo de teste, fcntl F_SETFD 0
+  # para tornar herdáveis os fds da condição testada.
+  rust/crates/mai-extract/src/ocr.rs
+  # N16.4: prctl(PR_SET_DUMPABLE 0 / PR_SET_PDEATHSIG SIGKILL / PR_GET_DUMPABLE), setrlimit e
+  # getrlimit(RLIMIT_CORE), getppid; só inteiros ou structs inicializadas que vivem durante a chamada.
+  rust/crates/mai-runtime/src/protection.rs
+  # N16.6: TcpListener::from_raw_fd do fd passado pelo pai (pass_fds) ao dublê de teste.
+  rust/crates/mai-testkit/src/bin/mai-fake-api.rs
+  # A0 (DECISAO.md r5, Δ5; lista pela saída do D4 em P; contagem corrigida no ADENDO-R9): 25 blocos `unsafe`,
+  # 24 `// SAFETY:` (em `catalog.rs:858`, um comentário cobre os dois `fsync` da linha 859).
+  # catalog_lock.rs: sqlite3_file_control (SQLITE_FCNTL_HAS_MOVED da conexão viva).
+  rust/crates/mai-db/src/catalog_lock.rs
+  # catalog.rs: openat2, from_raw_fd, fstat, fstatat, fstatfs, assume_init, getuid, flock, pread,
+  # fsync e unlinkat (abertura ancorada do banco, trava, identidade, cópia e backup verificado).
+  rust/crates/mai-runtime/src/catalog.rs
+  # a0_bins.rs (teste): kill(SIGINT) no filho que o próprio teste criou.
+  rust/crates/mai-cli/tests/a0_bins.rs
+  # a0_catalog.rs (teste): utimensat para fixar o mtime de um arquivo sintético; no módulo swap_vfs (L5-AC8,
+  # ADENDO-R9): sqlite3_vfs_find(NULL), cópia do struct sqlite3_vfs apontado, sqlite3_vfs_register(ours, 1),
+  # sqlite3_vfs_unregister, CStr::from_ptr sobre o nome passado ao xOpen e a chamada do xOpen do VFS padrão.
+  rust/crates/mai-runtime/tests/a0_catalog.rs
+)
+
+violations=()
+add() { violations+=("$*"); }
+has_word() { [[ " $2 " == *" $1 "* ]]; }
+# Remove comentários de bloco e depois de linha.
+strip_comments() {
+  awk '{ s = s $0 "\n" }
+    END {
+      while ((i = index(s, "/*")) > 0) {
+        rest = substr(s, i + 2); j = index(rest, "*/"); if (j == 0) break
+        out = out substr(s, 1, i - 1); s = substr(rest, j + 2)
+      }
+      out = out s
+      n = split(out, line, "\n")
+      for (k = 1; k < n; k++) { sub(/\/\/.*/, "", line[k]); print line[k] }
+    }' "$1"
 }
-CORE_FORBIDDEN_CODE = re.compile(r"std::(fs|net|env|process)\b|SystemTime::now|Instant::now")
-UNSAFE_ALLOWED = {
-    "rust/crates/mai-runtime/src/fs_anchored.rs",
-    "rust/crates/mai-runtime/src/failpoints.rs",
-    "rust/crates/mai-runtime/tests/s_b_race_tests.rs",
-    # REQ16, fix16 (VSDD seq. 1660 APPROVE; Segurança seq. 1672 APROVADO, conforme a matriz da spec).
-    # Todo bloco tem comentário `// SAFETY:` no código.
-    # N16.3: getsockopt/fstat/fcntl(FD_CLOEXEC) no fd herdado e TcpListener::from_raw_fd do socket
-    # conferido (dono único, adotado antes do runtime).
-    "rust/crates/mai-cli/src/listen_fd.rs",
-    # N16.5 (rev. 14/15): pre_exec dos auxiliares só com chamadas async-signal-safe (prctl PDEATHSIG,
-    # getppid, close_range CLOEXEC, fcntl F_SETFD do fd fixado); no módulo de teste, fcntl F_SETFD 0
-    # para tornar herdáveis os fds da condição testada.
-    "rust/crates/mai-extract/src/ocr.rs",
-    # N16.4: prctl(PR_SET_DUMPABLE 0 / PR_SET_PDEATHSIG SIGKILL / PR_GET_DUMPABLE), setrlimit e
-    # getrlimit(RLIMIT_CORE), getppid; só inteiros ou structs inicializadas que vivem durante a chamada.
-    "rust/crates/mai-runtime/src/protection.rs",
-    # N16.6: TcpListener::from_raw_fd do fd passado pelo pai (pass_fds) ao dublê de teste.
-    "rust/crates/mai-testkit/src/bin/mai-fake-api.rs",
-    # A0 (DECISAO.md r5, Δ5; lista pela saída do D4 em P; contagem corrigida no ADENDO-R9): 25 blocos `unsafe`,
-    # 24 `// SAFETY:` (em `catalog.rs:858`, um comentário cobre os dois `fsync` da linha 859).
-    # catalog_lock.rs: sqlite3_file_control (SQLITE_FCNTL_HAS_MOVED da conexão viva).
-    "rust/crates/mai-db/src/catalog_lock.rs",
-    # catalog.rs: openat2, from_raw_fd, fstat, fstatat, fstatfs, assume_init, getuid, flock, pread,
-    # fsync e unlinkat (abertura ancorada do banco, trava, identidade, cópia e backup verificado).
-    "rust/crates/mai-runtime/src/catalog.rs",
-    # a0_bins.rs (teste): kill(SIGINT) no filho que o próprio teste criou.
-    "rust/crates/mai-cli/tests/a0_bins.rs",
-    # a0_catalog.rs (teste): utimensat para fixar o mtime de um arquivo sintético; no módulo swap_vfs (L5-AC8,
-    # ADENDO-R9): sqlite3_vfs_find(NULL), cópia do struct sqlite3_vfs apontado, sqlite3_vfs_register(ours, 1),
-    # sqlite3_vfs_unregister, CStr::from_ptr sobre o nome passado ao xOpen e a chamada do xOpen do VFS padrão.
-    "rust/crates/mai-runtime/tests/a0_catalog.rs",
-}
-UNSAFE_RE = re.compile(r"\bunsafe\s*(\{|fn\b|impl\b|trait\b|extern\b)")
 
+# D1
+members=$(awk '/^[[:space:]]*members[[:space:]]*=/ {on = 1} on {print} on && /\]/ {exit}' rust/Cargo.toml |
+  sed 's/#.*//' | grep -oE '"[^"]+"' | tr -d '"' | sed 's#.*/##' | sort -u) || die "membros do workspace"
+present=$(find rust/crates -mindepth 2 -maxdepth 2 -name Cargo.toml -printf '%h\n' | sed 's#.*/##' | sort -u) || die "crates"
+[[ -n $members && -n $present ]] || die "workspace vazio"
+while read -r name; do [[ -z $name ]] || add "D1 crate fora do workspace: rust/crates/$name"; done < <(comm -23 <(echo "$present") <(echo "$members"))
+while read -r name; do [[ -z $name ]] || add "D1 membro do workspace sem crate: $name"; done < <(comm -13 <(echo "$present") <(echo "$members"))
+for name in $present; do [[ -n ${ALLOWED[$name]+x} ]] || add "D2 crate novo sem direção declarada em check-architecture: $name"; done
 
-def _toml(path: Path) -> dict:
-    with path.open("rb") as stream:
-        return tomllib.load(stream)
+# D2 e D3 (dependências): pelo cargo metadata, que lê todas as seções, inclusive as de target e renomeadas.
+meta=$(cargo metadata --format-version 1 --no-deps --offline --manifest-path rust/Cargo.toml) || die "cargo metadata"
+deps=$(jq -r '.packages[] | (.manifest_path | split("/") | .[-2]) as $c | .dependencies[]
+  | (.kind // "normal") as $k | [.name, (.rename // empty)][] | "\($c) \($k) \(.)"' <<<"$meta") || die "dependências"
+[[ -n $deps ]] || die "cargo metadata sem dependências"
+while read -r crate kind dep; do
+  if [[ $dep == mai-* ]] && ! has_word "$dep" "${ALLOWED[$crate]-}"; then add "D2 dependência proibida: $crate -> $dep"; fi
+  if [[ $crate == mai-core && $kind == normal ]] && has_word "$dep" "$CORE_FORBIDDEN_CRATES"; then
+    add "D3 mai-core depende de crate de I/O: $dep"
+  fi
+done <<<"$deps"
 
+# D3 (código): só o que vem antes do primeiro #[cfg(test)].
+while IFS= read -r source; do
+  code=$(strip_comments "$source" | awk 'done_ { next } (i = index($0, "#[cfg(test)]")) { print substr($0, 1, i - 1); done_ = 1; next } { print }') || die "$source"
+  hits=$(grep -nE "$CORE_FORBIDDEN_CODE" <<<"$code"); rc=$?
+  ((rc <= 1)) || die "$source"
+  while IFS= read -r hit; do [[ -z $hit ]] || add "D3 I/O em mai-core: $source:$hit"; done <<<"$hits"
+done < <(find rust/crates/mai-core/src -type f -name '*.rs' | sort)
 
-def _strip_comments(text: str) -> str:
-    return re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", text, flags=re.S))
+# D4
+sources=$(find rust/crates -type d -name target -prune -o -type f -name '*.rs' -print | sort) || die "fontes"
+[[ -n $sources ]] || die "nenhuma fonte Rust"
+while IFS= read -r source; do
+  has_word "$source" "${UNSAFE_ALLOWED[*]}" && continue
+  text=$(strip_comments "$source" | tr '\n' ' ') || die "$source"
+  if grep -qE "$UNSAFE_RE" <<<"$text"; then add "D4 unsafe fora da lista auditada: $source"; fi
+done <<<"$sources"
 
+# D5: no checkout Git, os arquivos versionados e os novos não ignorados; numa árvore materializada, todos.
+top=$(git -C "$root" rev-parse --show-toplevel 2>/dev/null) || top=""
+if [[ $top == "$root" ]]; then
+  files() { git -C "$root" ls-files -z --cached --others --exclude-standard; }
+else
+  files() { find . \( -path ./.git -o -path ./rust/target -o -path ./.vsdd \) -prune -o -type f -printf '%P\0'; }
+fi
+count=0
+while IFS= read -r -d '' file; do
+  [[ -f $file && ! -L $file ]] || continue
+  count=$((count + 1))
+  case $file in *.py | *.pyi) add "D5 arquivo Python: $file" ;; esac
+  first=""
+  IFS= read -r -n 128 first 2>/dev/null <"$file"
+  [[ $first == '#!'*python* ]] && add "D5 shebang de Python: $file"
+done < <(files)
+((count > 0)) || die "nenhum arquivo listado"
 
-def rust_rules(violations: list[str]) -> None:
-    workspace = _toml(ROOT / "rust" / "Cargo.toml")["workspace"]
-    members = {Path(member).name for member in workspace.get("members", [])}
-    present = {path.parent.name for path in CRATES.glob("*/Cargo.toml")}
-    for name in sorted(present - members):
-        violations.append(f"D1 crate fora do workspace: rust/crates/{name}")
-    for name in sorted(members - present):
-        violations.append(f"D1 membro do workspace sem crate: {name}")
-    for name in sorted(present - ALLOWED_INTERNAL.keys()):
-        violations.append(f"D2 crate novo sem direção declarada em check-architecture: {name}")
-
-    for manifest in sorted(CRATES.glob("*/Cargo.toml")):
-        crate = manifest.parent.name
-        document = _toml(manifest)
-        deps: dict[str, dict] = {}
-        for section in ("dependencies", "dev-dependencies", "build-dependencies"):
-            deps.update(document.get(section, {}))
-        for target in document.get("target", {}).values():
-            for section in ("dependencies", "dev-dependencies", "build-dependencies"):
-                deps.update(target.get(section, {}))
-        internal = {name for name in deps if name.startswith("mai-")}
-        for name in sorted(internal - ALLOWED_INTERNAL.get(crate, set())):
-            violations.append(f"D2 dependência proibida: {crate} -> {name}")
-        if crate == "mai-core":
-            for name in sorted(set(document.get("dependencies", {})) & CORE_FORBIDDEN_CRATES):
-                violations.append(f"D3 mai-core depende de crate de I/O: {name}")
-
-    for source in sorted((CRATES / "mai-core" / "src").rglob("*.rs")):
-        text = _strip_comments(source.read_text(encoding="utf-8")).split("#[cfg(test)]", 1)[0]
-        for number, line in enumerate(text.splitlines(), 1):
-            if CORE_FORBIDDEN_CODE.search(line):
-                violations.append(f"D3 I/O em mai-core: {source.relative_to(ROOT)}:{number}: {line.strip()}")
-
-    for source in sorted(CRATES.rglob("*.rs")):
-        relative = source.relative_to(ROOT).as_posix()
-        if "/target/" in f"/{relative}" or relative in UNSAFE_ALLOWED:
-            continue
-        text = _strip_comments(source.read_text(encoding="utf-8"))
-        if UNSAFE_RE.search(text):
-            violations.append(f"D4 unsafe fora da lista auditada: {relative}")
-
-
-def _imports(path: Path) -> set[str]:
-    names = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
-        if isinstance(node, ast.Import):
-            names.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            names.add(node.module)
-    return names
-
-
-def python_rules(violations: list[str]) -> None:
-    backend = ROOT / "src" / "mai"
-    for source in sorted(backend.rglob("*.py")):
-        relative = source.relative_to(ROOT).as_posix()
-        imports = _imports(source)
-        for name in sorted(imports):
-            top = name.split(".")[0]
-            if top in {"mai_qt", "PySide6"}:
-                violations.append(f"D5 backend importa UI: {relative} -> {name}")
-            if relative.startswith("src/mai/core/") and top == "mai":
-                parts = name.split(".")
-                if len(parts) > 1 and parts[1] != "core":
-                    violations.append(f"D5 mai.core importa outro subpacote: {relative} -> {name}")
-
-
-def main() -> int:
-    required = [ROOT / "rust" / "Cargo.toml", CRATES / "mai-core" / "src", ROOT / "src" / "mai"]
-    missing = [str(path.relative_to(ROOT)) for path in required if not path.exists()]
-    if missing:
-        print(f"BLOCKED: check-architecture sem o que inspecionar: {missing}", file=sys.stderr)
-        return 3
-    violations: list[str] = []
-    try:
-        rust_rules(violations)
-        python_rules(violations)
-    except (OSError, ValueError, SyntaxError, tomllib.TOMLDecodeError) as exc:
-        print(f"FAIL: erro ao ler a árvore: {exc}", file=sys.stderr)
-        return 1
-    for violation in violations:
-        print(violation)
-    if violations:
-        print(f"FAIL: {len(violations)} violação(ões) Dune")
-        return 1
-    print("PASS: regras Dune D1-D5 da MAI")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+if ((${#violations[@]})); then
+  printf '%s\n' "${violations[@]}"
+  echo "FAIL: ${#violations[@]} violação(ões) Dune"
+  finish 1
+fi
+echo "PASS: regras Dune D1-D5 da MAI"
+finish 0

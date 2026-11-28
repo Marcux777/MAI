@@ -1,6 +1,6 @@
 # MAI — Gerenciador Local de Livros
 
-MAI é um catálogo local-first focado em identificação confiável, busca rápida e enriquecimento automático de metadados para coleções pessoais de ebooks. O objetivo é manter 100% dos dados em SQLite, indexados com FTS5, expondo tanto uma API REST quanto uma UI local/OPDS para consumo em e-readers.
+MAI é um catálogo local-first focado em identificação confiável, busca rápida e enriquecimento automático de metadados para coleções pessoais de ebooks. O objetivo é manter 100% dos dados em SQLite, indexados com FTS5, expondo tanto uma API REST quanto OPDS para consumo em e-readers.
 
 ## Objetivos principais
 - Ingestão autônoma de arquivos (EPUB/PDF/MOBI) com impressão digital SHA-256.
@@ -12,13 +12,13 @@ MAI é um catálogo local-first focado em identificação confiável, busca ráp
 ## Arquitetura Local-First
 | Camada            | Função                                                                                                                                          |
 |-------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
-| Watcher + Import  | `watchdog` monitora diretórios, dispara extração de metadados (EbookLib, PyMuPDF) e calcula `sha256`.                                            |
+| Watcher + Import  | Monitora diretórios, extrai metadados de EPUB/PDF/MOBI e calcula `sha256` (crates `mai-runtime` e `mai-extract`).                                |
 | Identificador     | Normaliza título/autor, valida ISBN, gera score de matching e decide quando consultar provedores.                                               |
 | Plugins (Providers)| Open Library, Google Books, BookBrainz. Interface unificada (`search`, `get_by_isbn`).                                                            |
 | Enriquecimento    | Consolida dados retornados, aplica regras de priorização e persiste `payload_json` no cache (`provider_hit`).                                    |
 | Banco + Busca     | SQLite normalizado + tabela virtual `search` (FTS5) para consulta prefixada/stemming.                                                            |
 | Organizador       | Move arquivos para árvore canônica `Autor/Serie/NN - Título (Ano) [ISBN][Formato].ext`.                                                         |
-| API & UI          | FastAPI + SQLAlchemy (REST), UI desktop/web com painel de revisão, editor de metadados e monitor de tarefas.                                    |
+| API               | Axum (HTTP/WebSocket). A interface gráfica em Rust (GTK4) ainda não existe.                                                                     |
 | OPDS (opcional)   | Feed OPDS 1.2 para sincronizar com leitores compatíveis.                                                                                        |
 
 ## Fluxo de ingestão
@@ -31,7 +31,7 @@ MAI é um catálogo local-first focado em identificação confiável, busca ráp
 5. **Scoring**: aplica pesos (ISBN exacto=1.0, título≥0.92 Jaro-Winkler=0.35, autor=0.35, ano/publisher/idioma ±0.05, penalidades por conflito).
 6. **Persistência**: cria/atualiza `work`, `edition`, `author`, `identifier`, `file`, `provider_hit`, popula `search` (FTS5) e salva thumbnails.
 7. **Organização**: renomeia/move arquivos e agenda otimizações (`ANALYZE`, `fts5 optimize`).
-8. **Revisão manual** (score 0.65–0.84) através da UI para merges e correções.
+8. **Revisão manual** (score 0.65–0.84) pela API para merges e correções.
 
 ## Banco de Dados
 - Script completo em `db/schema.sql`.
@@ -67,12 +67,9 @@ Cada plugin retorna um DTO padronizado (`title`, `authors`, `year`, `publisher`,
 2. **Fase B**: painel de revisão/manual merge, cache inteligente, OPDS, thumbnails locais, filas de tarefas assíncronas.
 3. **Fase C**: import de CSVs (sem dependência de Goodreads), suporte a séries/tags inteligentes, internacionalização, analytics.
 
-## Stack recomendada (Python)
-- FastAPI + Uvicorn
-- SQLAlchemy + Alembic + SQLite/FTS5
-- Watchdog (ingestão), EbookLib (EPUB), PyMuPDF (PDF), Pillow (imagens)
-- httpx (providers) + rapidfuzz (matching) + python-levenshtein opcional
-- Rich / Textual (CLI) ou Electron/Tauri/Qt para UI desktop
+## Stack
+- Rust (workspace em `rust/`): Axum, rusqlite (SQLite/FTS5 embutido), reqwest, notify, lopdf.
+- Interface gráfica: planejada em GTK4; ainda não implementada.
 
 ## Boas práticas e limites
 - Copie `.env.example` para `.env` e configure `MAI_ADMIN_USERNAME` e `MAI_ADMIN_PASSWORD` antes de expor a API; os valores padrão do código servem apenas para desenvolvimento local.
@@ -83,47 +80,27 @@ Cada plugin retorna um DTO padronizado (`title`, `authors`, `year`, `publisher`,
 - Log estruturado + métricas (taxa de acerto, tempo médio de ingestão, falhas por provedor).
 - Testes unitários (ISBN, normalização, scoring), testes integrados com fixtures de payload e um catálogo de exemplo end-to-end.
 
-## Uso local rápido (app desktop)
+## Uso local rápido
+
+Não há interface gráfica nesta versão: o uso é pelos programas de linha de comando e pela API.
 
 ```bash
-make local   # cria .venv, instala, cria o banco (var/data/mai.db) e abre o app Qt
+cargo build --release --locked --workspace --bins --manifest-path rust/Cargo.toml
+export MAI_DB_PATH="$HOME/mai-teste/mai.db"      # caminho ABSOLUTO; a pasta não pode ter escrita por outros
+rust/target/release/mai-init-db --create         # só este comando cria o banco
+rust/target/release/mai-import <pasta-de-livros>
+rust/target/release/mai-api                      # API em http://127.0.0.1:8000
 ```
 
-O `mai-qt` sobe a API local sozinho (porta 8000) se ela não estiver rodando e a encerra ao fechar; o rodapé mostra o
-estado da API (logs da API iniciada pelo app em `var/data/api.log`). Desative com `MAI_QT_AUTOSTART_API=0`. Importe sua pasta de livros pela aba **Importar** ou arrastando arquivos.
-Dados de exemplo: `python scripts/generate_beta_pack.py` e importe `beta_pack/`.
-
-### Executável desktop nativo (Linux)
-
-Para gerar o executável standalone (`--onedir` via PyInstaller) e instalá-lo localmente:
-
-```bash
-make package        # gera dist/mai-qt/mai-qt usando .venv-build (uv + Python 3.12)
-make install-local  # instala em ~/.local/opt/mai/, cria symlink ~/.local/bin/mai-qt e mai.desktop
-```
-
-Depois de instalado, execute `mai-qt` no terminal ou abra **MAI** pelo menu de aplicativos. Quando iniciado fora da pasta do repositório (sem `var/data/mai.db` local e sem `MAI_DB_PATH`), o executável grava o banco e os uploads em `~/.mai/data/mai.db` e `~/.mai/uploads/`.
-
-## Executar com Docker (1 comando)
-
-- **Testes em container**: `make test` (roda `pytest -q` na imagem alvo `test`).
-- **Sua biblioteca**: `MAI_LIBRARY_DIR=$HOME/Livros make up` monta a pasta (somente leitura) no **mesmo caminho** dentro do
-  container; importe com `curl -XPOST localhost:8000/import/scan -H 'content-type: application/json' -d "{\"paths\":[\"$HOME/Livros\"]}"`.
-  Sem `MAI_LIBRARY_DIR`, a pasta `sample_data` do repo é montada em `/library`.
-- A API escuta só em `127.0.0.1:8000` por padrão (`MAI_BIND=0.0.0.0` para expor na LAN/OPDS; `MAI_PORT` muda a porta). **Antes de expor na LAN, defina `MAI_ADMIN_USERNAME`/`MAI_ADMIN_PASSWORD` em `.env`** (o padrão `mai/mai` é só para uso local). A API não tem autenticação nas rotas de importação/organizador.
-- Container roda como não-root (UID/GID 1000; ajuste com `MAI_UID`/`MAI_GID`) e tem healthcheck em `/health`. `make shell` abre um shell.
-
-- **API (FastAPI)**: `make up` (ou `docker compose up --build`)  
-  Acesse `http://localhost:8000/docs`.
-- **App desktop Qt (Linux + X11)**: `make qt` (ou `xhost +local: && docker compose --profile qt up --build`)  
-  O banco persiste em `./var/data` e uploads em `./var/uploads` (volumes montados). Para Wayland/Windows/macOS, rode o Qt nativo por enquanto.
-  No modo Docker/X11, você pode **arrastar e soltar arquivos** na janela (o compose monta `${HOME}` em modo read-only para o container do Qt).
+Banco criado por versão anterior: rode `mai-init-db --check` antes; mudar a estrutura exige autorização e pasta de
+backup (`MAI_AUTHORIZE_DB_UPGRADE`, `MAI_BACKUP_DIR`; ver `tests/equivalence/MAPA.md`). Não abra o mesmo banco com
+uma versão antiga do app: ela não respeita a trava nova.
 
 ## OCR (PDF escaneado)
 
 Para PDFs escaneados (sem texto selecionável), o MAI pode usar OCR para tentar extrair ISBN nas primeiras páginas:
 - Ative com `MAI_PDF_OCR_ENABLED=true` (veja `.env.example`).
-- Requer `tesseract` instalado (no Docker já vem pronto; no host, instale via seu gerenciador de pacotes).
+- Requer `tesseract` e `pdftoppm` (Poppler) instalados no sistema.
 
 ## Contribuindo
 
@@ -137,11 +114,6 @@ Veja `CONTRIBUTING.md` para fluxo de branches/PRs, revisão, CODEOWNERS e config
 - Social sync: `docs/SOCIAL_SYNC.md`
 
 ---
-Para detalhes de implementação veja `db/schema.sql` (DDL completo) e `scripts/ingest_pipeline.py` (esqueleto do scanner + provedores Open Library/Google Books).
+Para detalhes de implementação veja `db/schema.sql` (DDL completo) e o workspace `rust/`.
 
-- Gere um conjunto sintético de arquivos (PDF+EPUB) executando `python scripts/generate_beta_pack.py`; os arquivos ficam em `beta_pack/`.
-- Importe o lote com `mai-import beta_pack` ou `POST /import/scan` para validar o pipeline completo antes de usar seu acervo real.
-- Pré-visualize a organização resultante com `mai-organize preview --root <destino>` ou `POST /organize/preview`, aplique via `mai-organize apply <manifesto>` / `POST /organize/apply/{id}` e reverta com `mai-organize rollback <manifesto>` / `POST /organize/rollback/{id}` sempre que precisar desfazer.
-- Para revisar manifestos via API sem rodar o backend manualmente, use `scripts/organize_report.py <manifest_id>` (requer API local ativa) e visualize as operações em formato de tabela.
-- **App desktop Qt**: execute `pip install -e .` e depois `mai-qt` para abrir a interface nativa PySide6 (biblioteca, revisão, organizer, import, tarefas, métricas, settings) comunicando diretamente com os serviços Python, sem precisar de servidor HTTP.
-- **Tema Qt (Editorial)**: a interface usa o tema próprio `editorial` (`src/mai_qt/theme.py`: tokens de cor/tipografia, QPalette e QSS único). `MAI_QT_THEME=none` desativa o tema; `MAI_QT_THEME=dark_teal.xml` (ou outro `.xml`) volta ao qt-material, de forma opcional/legada. `MAI_QT_REMOTE_COVERS=0` impede o download de capas (offline/privacidade). Atalhos: `Ctrl+F` busca, `Ctrl+B` barra lateral, `Ctrl+I` painel de detalhes, `Ctrl+1`/`Ctrl+2` grade/tabela.
+- Pré-visualize a organização com `mai-organize preview --root <destino>` ou `POST /organize/preview`, aplique com `mai-organize apply <manifesto>` / `POST /organize/apply/{id}` e reverta com `mai-organize rollback <manifesto>` / `POST /organize/rollback/{id}`.

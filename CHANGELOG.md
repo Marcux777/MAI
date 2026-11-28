@@ -7,6 +7,10 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Removed
+- Todo o código Python: backend antigo, interface Qt, testes Python, empacotamento, Docker e Makefile. O projeto fica
+  sem interface gráfica até a interface em Rust.
+
 ## [0.1.0] - 2025-12-13
 
 ### Added
