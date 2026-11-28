@@ -101,7 +101,7 @@ O arquivo `.github/labels.yml` define as labels. Para aplicar no GitHub:
 
 O workflow em `.github/workflows/ci.yml` roda `check-architecture` e `verify-project` em `push` na `main` e em `pull_request`.
 
-Localmente:
+Localmente (precisa de `pdftotext`, do pacote `poppler-utils`, e de `gtk4-broadwayd` para o teste de tela):
 
 - `./scripts/check-architecture`
 - `./scripts/verify-project` (variáveis em `AGENTS.md`) ou `cargo test --workspace --locked --manifest-path rust/Cargo.toml`

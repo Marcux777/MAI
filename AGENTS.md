@@ -9,7 +9,8 @@ A interface gráfica é GTK4 (`mai-desktop`; SPEC-UI-1, etapa 1).
 - **Verificação real:** `./scripts/verify-project` (`0` PASS, `1` FAIL, `3` BLOCKED). Exige
   `VSDD_MISSION_ID` e `VSDD_EVIDENCE_DIR=<repo>/.vsdd/evidence/<mission-id>`; grava o resultado por
   etapa em `$VSDD_EVIDENCE_DIR/stages/*.json`. Roda tudo offline: dependência fora do cache dá `3`,
-  falha de teste dá `1`, nunca falso PASS. Usa bash, `jq` e `cargo`; os testes do sumarizador são
+  falha de teste dá `1`, nunca falso PASS. Usa bash, `jq`, `cargo`, `pdftotext` (pacote `poppler-utils`, sem ele
+  as etapas cargo dão `3`) e `gtk4-broadwayd` (teste de tela); os testes do sumarizador são
   `scripts/vsdd/verify-evidence-check.sh`.
 - **Checagem arquitetural (Dune):** `./scripts/check-architecture` (regras D1–D5 no cabeçalho do script).
 - **Calibração:** `.vsdd/calibration.yaml` (fixtures A/B/C, `verifier_paths`). Quem calibra é o

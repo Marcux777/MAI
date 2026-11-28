@@ -21,6 +21,8 @@ struct Sample {
     favorite: bool,
 }
 
+// uma linha por livro na tabela abaixo
+#[allow(clippy::too_many_arguments)]
 const fn sample(
     title: &'static str,
     author: &'static str,

@@ -1,17 +1,7 @@
 {
   "schema": "mai-test-exclusions/1",
   "policy": "Nenhum teste é pulado em silêncio. Toda exclusão tem crate, name, stages e justificativa. Por etapa, o verify-project confere cada exclusão Rust por nome qualificado crate::caminho::teste e falha se aparecer ignore não declarado, se uma exclusão declarada não aparecer (homônimo em outro crate não conta) ou se a contagem de filtrados divergir.",
-  "rust_skip": [
-    {
-      "name": "beta_pack_matches_python_baseline_exactly",
-      "crate": "mai-extract",
-      "file": "rust/crates/mai-extract/tests/extract_tests.rs",
-      "stages": [
-        "cargo-test"
-      ],
-      "justification": "Compara sha256 de beta_pack/*.pdf|*.epub com tests/fixtures/beta_pack_extract_baseline.json. Esses arquivos são gitignored (beta_pack/**), só existem no checkout local do usuário, e o gerador (script Python removido em 28/11/2026) não era determinístico. Numa árvore materializada do commit o teste falharia por ausência de fixture, não por regressão. Reativar quando o pacote for versionado."
-    }
-  ],
+  "rust_skip": [],
   "rust_ignored": [
     {
       "name": "bench_delete_1gb_with_concurrent_ingest_and_organize",
@@ -43,16 +33,6 @@
       "justification": "ponto de entrada do processo auxiliar dos testes da A0"
     },
     {
-      "name": "real_pdftotext_extracts_isbn_under_protection",
-      "crate": "mai-runtime",
-      "file": "rust/crates/mai-runtime/tests/managed_protection.rs",
-      "stages": [
-        "cargo-test",
-        "cargo-test-failpoints"
-      ],
-      "justification": "#[ignore = \"needs poppler-utils (Docker stage rust-test, R16.13)\"] no código (fix16): exige o pdftotext real do Poppler e não há etapa automatizada que o rode; o verify não instala pacotes. A extração sob proteção segue coberta pelos testes sem binário externo do mesmo arquivo."
-    },
-    {
       "name": "real_ocr_extracts_isbn_from_scanned_fixture_under_protection",
       "crate": "mai-runtime",
       "file": "rust/crates/mai-runtime/tests/managed_protection.rs",
@@ -60,7 +40,7 @@
         "cargo-test",
         "cargo-test-failpoints"
       ],
-      "justification": "#[ignore = \"needs poppler-utils + tesseract-ocr (Docker stage rust-test, R16.13)\"] no código (fix16): exige pdftoppm e tesseract reais (fixture tests/fixtures/ocr/scan-isbn.pdf) e não há etapa automatizada que o rode; o verify não instala pacotes."
+      "justification": "#[ignore = \"needs poppler-utils + tesseract-ocr; run by hand (R16.13)\"] no código (fix16): exige pdftoppm e tesseract reais (fixture tests/fixtures/ocr/scan-isbn.pdf) e nenhuma etapa automatizada o roda; o verify não instala pacotes."
     },
     {
       "name": "window_opens_navigates_every_screen_rates_and_imports",

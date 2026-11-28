@@ -7,10 +7,11 @@ fn storage(e: rusqlite::Error) -> PortError {
     PortError::Storage(e.to_string())
 }
 
-/// `(edição, nota, caminho local da capa)` de todas as edições.
-pub fn shelf_extras_conn(
-    conn: &Connection,
-) -> Result<Vec<(i64, Option<f64>, Option<String>)>, PortError> {
+/// `(edição, nota, caminho local da capa)`.
+pub type ShelfExtra = (i64, Option<f64>, Option<String>);
+
+/// Nota e capa de todas as edições.
+pub fn shelf_extras_conn(conn: &Connection) -> Result<Vec<ShelfExtra>, PortError> {
     let mut stmt = conn
         .prepare("SELECT id, rating, NULLIF(cover_path, '') FROM edition")
         .map_err(storage)?;

@@ -19,11 +19,11 @@ jobs:
       - name: Use bash as /bin/sh
         run: sudo ln -sf bash /bin/sh
 
-      # Interface desktop (GTK4) e o servidor sem tela do teste de widget.
-      - name: Install GTK4
+      # Interface desktop (GTK4), o servidor sem tela do teste de widget e o pdftotext do teste real de PDF.
+      - name: Install GTK4 and Poppler
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev libgtk-4-bin
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libgtk-4-bin poppler-utils
 
       - name: Fetch locked dependencies
         run: |

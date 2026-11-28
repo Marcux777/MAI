@@ -3,8 +3,9 @@
 //! `tesseract`) still read the PINNED source, through their own `/proc/self/fd/<n>` with the
 //! descriptor inherited under the same number, and receive a closed environment (no `MAI_*`).
 //!
-//! Fake helpers are scripts first in `PATH` that dump what they received. The `#[ignore]` tests
-//! run the REAL Poppler/Tesseract binaries (Docker stage `rust-test`, R16.13).
+//! Fake helpers are scripts first in `PATH` that dump what they received. The `real_*` tests run
+//! the REAL binaries (R16.13): `pdftotext` in every cargo stage of `verify-project` (needs
+//! Poppler); the OCR one is `#[ignore]` and runs by hand (needs Poppler and Tesseract).
 //! Own test binary: it protects the whole process and changes `PATH`/`MAI_*` (serialized by `ENV`).
 use std::collections::BTreeSet;
 use std::fs;
@@ -165,7 +166,8 @@ fn protected_run<T>(fakebin: Option<&Path>, f: impl FnOnce() -> T) -> T {
     protection::protect_process().unwrap();
     assert!(!protection::is_dumpable(), "PR_GET_DUMPABLE must be 0");
     assert_eq!(protection::core_limit(), Some((0, 0)));
-    let old_path = std::env::var_os("PATH");
+    // declared after `_g`, so it restores the environment before the lock is released
+    let _restore = RestoreEnv(std::env::var_os("PATH"));
     if let Some(dir) = fakebin {
         let mut p = dir.as_os_str().to_owned();
         p.push(":/usr/bin:/bin");
@@ -174,14 +176,22 @@ fn protected_run<T>(fakebin: Option<&Path>, f: impl FnOnce() -> T) -> T {
     std::env::set_var("MAI_API_TOKEN", TOKEN_SENTINEL);
     std::env::set_var("MAI_ADMIN_PASSWORD", PASSWORD_SENTINEL);
     std::env::set_var("LANG", "C.UTF-8");
-    let r = f();
-    std::env::remove_var("MAI_API_TOKEN");
-    std::env::remove_var("MAI_ADMIN_PASSWORD");
-    match old_path {
-        Some(p) => std::env::set_var("PATH", p),
-        None => std::env::remove_var("PATH"),
+    f()
+}
+
+/// Removes the sentinels and puts `PATH` back when a protected run ends, also on panic: a failing
+/// test must not leave its fake helpers in front of the next one.
+struct RestoreEnv(Option<std::ffi::OsString>);
+
+impl Drop for RestoreEnv {
+    fn drop(&mut self) {
+        std::env::remove_var("MAI_API_TOKEN");
+        std::env::remove_var("MAI_ADMIN_PASSWORD");
+        match self.0.take() {
+            Some(p) => std::env::set_var("PATH", p),
+            None => std::env::remove_var("PATH"),
+        }
     }
-    r
 }
 
 fn assert_clean_env(file: &Path) {
@@ -436,7 +446,6 @@ fn source_pin_unavailable_from_the_extractor_is_reported_as_such() {
 
 /// R16.13, real Poppler: `pdftotext` extracts the ISBN with the protection on.
 #[test]
-#[ignore = "needs poppler-utils (Docker stage rust-test, R16.13)"]
 fn real_pdftotext_extracts_isbn_under_protection() {
     let c = case();
     let content = xobject_pdf(&format!("ISBN {ISBN}"));
@@ -449,7 +458,7 @@ fn real_pdftotext_extracts_isbn_under_protection() {
 /// R16.13, real OCR: `pdftoppm` + `tesseract` read the versioned scanned fixture (no text layer)
 /// and extract its ISBN with the protection on.
 #[test]
-#[ignore = "needs poppler-utils + tesseract-ocr (Docker stage rust-test, R16.13)"]
+#[ignore = "needs poppler-utils + tesseract-ocr; run by hand (R16.13)"]
 fn real_ocr_extracts_isbn_from_scanned_fixture_under_protection() {
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fixtures/ocr/scan-isbn.pdf");

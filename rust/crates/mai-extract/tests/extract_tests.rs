@@ -44,41 +44,6 @@ fn repo_root() -> PathBuf {
 }
 
 #[test]
-fn beta_pack_matches_python_baseline_exactly() {
-    let root = repo_root();
-    let baseline_path = root.join("tests/fixtures/beta_pack_extract_baseline.json");
-    let raw = fs::read_to_string(&baseline_path).unwrap();
-    let baseline: BaselineFile = serde_json::from_str(&raw).unwrap();
-    assert_eq!(baseline.count, 13);
-    assert_eq!(baseline.entries.len(), 13);
-
-    let extractor = LocalFileExtractor::new(ExtractConfig::default());
-
-    for entry in &baseline.entries {
-        let full_path = root.join(&entry.path);
-        let sha = compute_sha256(&full_path).unwrap();
-        assert_eq!(sha, entry.sha256, "sha256 mismatch for {}", entry.path);
-
-        let meta = extractor.extract(full_path.to_str().unwrap()).unwrap();
-        assert_eq!(meta.title, entry.metadata.title, "title mismatch for {}", entry.path);
-        assert_eq!(meta.authors, entry.metadata.authors, "authors mismatch for {}", entry.path);
-        assert_eq!(
-            meta.identifiers, entry.metadata.identifiers,
-            "identifiers mismatch for {}",
-            entry.path
-        );
-        assert_eq!(
-            meta.language, entry.metadata.language,
-            "language mismatch for {}",
-            entry.path
-        );
-        assert_eq!(meta.year, entry.metadata.year, "year mismatch for {}", entry.path);
-        assert_eq!(meta.pages, entry.metadata.pages, "pages mismatch for {}", entry.path);
-        assert!(!meta.drm, "unexpected drm=true for {}", entry.path);
-    }
-}
-
-#[test]
 fn epub_with_encryption_xml_sets_drm_true() {
     let dir = TempDir::new().unwrap();
     let epub_path = dir.path().join("drm.epub");

@@ -76,6 +76,10 @@ cargo_tmp="$scratch/t"
 mkdir -p "$cargo_tmp" || exit 3
 cargo_tmp_fs=$(stat -f -c %T "$cargo_tmp" 2>/dev/null) || cargo_tmp_fs=unknown
 cargo_tmp_on_disk() { [[ "$cargo_tmp_fs" != tmpfs ]]; }
+# O teste real de PDF (mai-runtime, managed_protection) roda nas duas etapas cargo e chama o pdftotext do
+# Poppler: sem ele no PATH as duas ficam BLOCKED.
+has_pdftotext() { command -v pdftotext >/dev/null 2>&1; }
+no_pdftotext="pdftotext ausente (pacote poppler-utils)"
 
 # 1. Dependências Rust no cache (fora do cache -> BLOCKED, nunca erro de compilação).
 if command -v cargo >/dev/null 2>&1; then
@@ -96,6 +100,8 @@ fi
 # 3. cargo test do workspace inteiro, sem parar na primeira falha; exclusões vêm do arquivo declarado.
 if passed rust-build-tests && ! cargo_tmp_on_disk; then
   block_stage cargo-test "TMPDIR das etapas cargo em tmpfs ($cargo_tmp_fs)"
+elif passed rust-build-tests && ! has_pdftotext; then
+  block_stage cargo-test "$no_pdftotext"
 elif passed rust-build-tests; then
   if skip_args=$(jq -r '(.rust_skip // [])[] | "--skip", .name' "$exclusions"); then
     skips=()
@@ -116,6 +122,8 @@ fi
 # ela. Etapa própria com piso próprio; o JSON de artefatos mapeia executável -> crate como na etapa 3.
 if passed rust-deps && ! cargo_tmp_on_disk; then
   block_stage cargo-test-failpoints "TMPDIR das etapas cargo em tmpfs ($cargo_tmp_fs)"
+elif passed rust-deps && ! has_pdftotext; then
+  block_stage cargo-test-failpoints "$no_pdftotext"
 elif passed rust-deps; then
   run_stage cargo-test-failpoints env TMPDIR="$cargo_tmp" bash -c '
     printf "TMPDIR stat -f -c %%T=%s len=%s\n" "$(stat -f -c %T "$TMPDIR")" "${#TMPDIR}" &&

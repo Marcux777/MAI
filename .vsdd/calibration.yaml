@@ -17,7 +17,9 @@ project_env: {}
 # (28/11/2026, canal MAI msg 2614) o total era 497, com 208 testes pytest.
 # 28/11/2026 (interface GTK4, SPEC-UI-1): +20 em cargo-test (mai-app 14, mai-desktop-core 6) e a etapa ui-smoke
 # (1 teste de widget): 192 + 117 + 1 = 310.
-min_assertions: 310
+# 28/11/2026 (limpeza dos testes): o teste real de pdftotext entra nas duas etapas cargo e os dois testes novos de
+# mai-desktop-core ganham piso: 195 + 118 + 1 = 314.
+min_assertions: 314
 # A: uma asserção de mai-core (unitária) e uma de teste interno de mai-runtime quebradas, ambas fora dos
 # congelados; compilam. Esperado: cargo-test=FAIL e cargo-test-failpoints=FAIL, listados em separado.
 fixture_a:

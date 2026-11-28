@@ -124,6 +124,8 @@ Para PDFs escaneados (sem texto selecionável), o MAI pode usar OCR para tentar 
 
 Veja `CONTRIBUTING.md` para fluxo de branches/PRs, revisão, CODEOWNERS e configuração de proteção da `main`.
 
+Os testes precisam de `pdftotext` (pacote `poppler-utils`); o teste de tela precisa de `gtk4-broadwayd`.
+
 ## Documentação
 
 - Arquitetura: `docs/ARCHITECTURE.md`

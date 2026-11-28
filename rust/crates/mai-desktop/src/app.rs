@@ -20,11 +20,14 @@ use mai_desktop_core::{Discover, Filter, Generation, Screen, Snapshot};
 use crate::widgets::{self, classed, hbox, label, vbox};
 use crate::{screens, theme};
 
+/// Leitura de uma variável de ambiente.
+pub type Lookup = Box<dyn Fn(&str) -> Option<String>>;
+
 /// O que a raiz de composição lê do ambiente, uma vez.
 pub struct Environment {
     pub dirs: AppDirs,
     /// Só para sugestões de caminhos na tela de escolha.
-    pub lookup: Box<dyn Fn(&str) -> Option<String>>,
+    pub lookup: Lookup,
     pub google_key: Option<String>,
     /// Identificação online nas importações (desligada em testes e capturas).
     pub online: bool,

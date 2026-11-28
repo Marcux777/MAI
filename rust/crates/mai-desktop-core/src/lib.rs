@@ -52,6 +52,8 @@ impl Screen {
 pub struct Generation(u64);
 
 impl Generation {
+    // não é um iterador: devolve a senha do novo pedido
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> u64 {
         self.0 += 1;
         self.0
@@ -72,7 +74,7 @@ pub enum Filter {
     Tag(String),
 }
 
-pub fn find<'a>(snapshot: &'a Snapshot, id: i64) -> Option<&'a Book> {
+pub fn find(snapshot: &Snapshot, id: i64) -> Option<&Book> {
     snapshot.books.iter().find(|b| b.id == id)
 }
 
@@ -317,7 +319,7 @@ pub fn thousands(value: i64) -> String {
     let digits = value.unsigned_abs().to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push('.');
         }
         out.push(c);
