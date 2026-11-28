@@ -18,7 +18,7 @@ MAI é um catálogo local-first focado em identificação confiável, busca ráp
 | Enriquecimento    | Consolida dados retornados, aplica regras de priorização e persiste `payload_json` no cache (`provider_hit`).                                    |
 | Banco + Busca     | SQLite normalizado + tabela virtual `search` (FTS5) para consulta prefixada/stemming.                                                            |
 | Organizador       | Move arquivos para árvore canônica `Autor/Serie/NN - Título (Ano) [ISBN][Formato].ext`.                                                         |
-| API               | Axum (HTTP/WebSocket). A interface gráfica em Rust (GTK4) ainda não existe.                                                                     |
+| Interface e API   | Aplicativo desktop em GTK4 (`mai-desktop`) e API Axum (HTTP/WebSocket).                                                                          |
 | OPDS (opcional)   | Feed OPDS 1.2 para sincronizar com leitores compatíveis.                                                                                        |
 
 ## Fluxo de ingestão
@@ -69,7 +69,7 @@ Cada plugin retorna um DTO padronizado (`title`, `authors`, `year`, `publisher`,
 
 ## Stack
 - Rust (workspace em `rust/`): Axum, rusqlite (SQLite/FTS5 embutido), reqwest, notify, lopdf.
-- Interface gráfica: planejada em GTK4; ainda não implementada.
+- Interface gráfica: GTK4 (`gtk4-rs`, sem libadwaita).
 
 ## Boas práticas e limites
 - Copie `.env.example` para `.env` e configure `MAI_ADMIN_USERNAME` e `MAI_ADMIN_PASSWORD` antes de expor a API; os valores padrão do código servem apenas para desenvolvimento local.
@@ -82,7 +82,28 @@ Cada plugin retorna um DTO padronizado (`title`, `authors`, `year`, `publisher`,
 
 ## Uso local rápido
 
-Não há interface gráfica nesta versão: o uso é pelos programas de linha de comando e pela API.
+### Interface gráfica
+
+Requer GTK 4.14 ou mais novo (Fedora: `gtk4-devel`; Ubuntu: `libgtk-4-dev`).
+
+```bash
+cargo run --release --locked --manifest-path rust/Cargo.toml -p mai-desktop --bin mai-desktop
+```
+
+Na primeira vez, a tela "Seu acervo" pede para criar um acervo novo (`~/.local/share/MAI/data/mai.db`) ou escolher
+um banco existente e conferir as pastas. Nada é aberto sozinho. A interface **não** migra a estrutura de um banco:
+se ele precisar de atualização, ela avisa e não altera nada. Arquivos adicionados são copiados para a pasta de
+importação; os originais não são movidos. Com a interface aberta, os programas de linha de comando não abrem o mesmo
+acervo.
+
+Ainda não disponíveis (aparecem assim nas telas): progresso e sessões de leitura, fila, metas, desafios, humor,
+resenhas, leitor interno, backup, CSV e organizador pela interface.
+
+### Linha de comando e API
+
+Banco criado por versão anterior: rode `mai-init-db --check` antes; mudar a estrutura exige autorização e pasta de
+backup (`MAI_AUTHORIZE_DB_UPGRADE`, `MAI_BACKUP_DIR`; ver `tests/equivalence/MAPA.md`). Não abra o mesmo banco com
+uma versão antiga do app: ela não respeita a trava nova.
 
 ```bash
 cargo build --release --locked --workspace --bins --manifest-path rust/Cargo.toml
@@ -92,10 +113,6 @@ rust/target/release/mai-init-db --create         # só este comando cria o banco
 rust/target/release/mai-import <pasta-de-livros>
 rust/target/release/mai-api                      # API em http://127.0.0.1:8000
 ```
-
-Banco criado por versão anterior: rode `mai-init-db --check` antes; mudar a estrutura exige autorização e pasta de
-backup (`MAI_AUTHORIZE_DB_UPGRADE`, `MAI_BACKUP_DIR`; ver `tests/equivalence/MAPA.md`). Não abra o mesmo banco com
-uma versão antiga do app: ela não respeita a trava nova.
 
 ## OCR (PDF escaneado)
 

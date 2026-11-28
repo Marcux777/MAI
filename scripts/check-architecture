@@ -7,7 +7,8 @@
 # D1  Membros do workspace Rust == crates em rust/crates (nenhum crate fora do workspace nem fantasma).
 # D2  Dependências internas mai-* (normais, dev e build) só nas direções permitidas; mai-core não
 #     depende de adaptadores, ninguém depende de mai-cli (composition root) e ninguém depende de
-#     mai-testkit (dublê de teste, N16.6: fora dos builds de produção; ele não depende de mai-*).
+#     mai-testkit (dublê de teste, N16.6: fora dos builds de produção; ele não depende de mai-*). mai-desktop*
+#     não depende de mai-db nem de rusqlite: o banco só por mai-app.
 # D3  mai-core sem I/O: sem crates de I/O no Cargo.toml e, fora de #[cfg(test)], sem std::fs,
 #     std::net, std::env, std::process, SystemTime::now ou Instant::now.
 # D4  `unsafe` só nos arquivos auditados: contenção de caminhos/lock/failpoints de mai-runtime e as
@@ -45,6 +46,10 @@ declare -A ALLOWED=(
   # N16.6 (docs/specs/rust-backend-migration.md, REQ16): dublê `mai-fake-api`, publish = false.
   # Não depende de nenhum mai-*; como não aparece em nenhum conjunto acima, ninguém pode depender dele.
   [mai-testkit]=""
+  # Interface desktop (SPEC-UI-1, 2026-11-28): serviços sem HTTP, estado de tela sem GTK nem banco, binário GTK4.
+  [mai-app]="mai-core mai-db mai-extract mai-providers mai-runtime"
+  [mai-desktop-core]="mai-app mai-core"
+  [mai-desktop]="mai-app mai-core mai-desktop-core mai-runtime"
 )
 CORE_FORBIDDEN_CRATES="rusqlite reqwest tokio tokio-util axum hyper tower tower-http notify libc lopdf zip wiremock tempfile dotenvy multer uuid rand chrono"
 CORE_FORBIDDEN_CODE='std::(fs|net|env|process)([^[:alnum:]_]|$)|SystemTime::now|Instant::now'
@@ -115,6 +120,9 @@ deps=$(jq -r '.packages[] | (.manifest_path | split("/") | .[-2]) as $c | .depen
 [[ -n $deps ]] || die "cargo metadata sem dependências"
 while read -r crate kind dep; do
   if [[ $dep == mai-* ]] && ! has_word "$dep" "${ALLOWED[$crate]-}"; then add "D2 dependência proibida: $crate -> $dep"; fi
+  if [[ $crate == mai-desktop* ]] && has_word "$dep" "rusqlite"; then
+    add "D2 a interface não acessa o banco: $crate -> $dep"
+  fi
   if [[ $crate == mai-core && $kind == normal ]] && has_word "$dep" "$CORE_FORBIDDEN_CRATES"; then
     add "D3 mai-core depende de crate de I/O: $dep"
   fi

@@ -1,0 +1,23 @@
+//! Serviços de aplicação da interface desktop, sem HTTP e sem GTK.
+//!
+//! O único caminho até o banco é `mai_runtime::catalog::open`, sem autorização de migração: um acervo
+//! que precise mudar de estrutura não é aberto e nada nele muda.
+#[cfg(not(target_os = "linux"))]
+compile_error!("mai-app is Linux-only: it relies on mai-runtime (MP-1)");
+
+mod config;
+mod error;
+mod files;
+mod import;
+mod library;
+mod query;
+
+#[cfg(feature = "fixtures")]
+pub mod fixtures;
+
+pub use config::{validate_folder, AppDirs, DesktopConfig, LibraryConfig};
+pub use error::AppError;
+pub use files::{image_dimensions, FileRefusal, MAX_COVER_BYTES, MAX_COVER_SIDE};
+pub use import::{local_extractor, online_providers, ImportResult, ImportStatus};
+pub use library::{candidates, suggest_folders, Candidate, Library};
+pub use query::{Book, Collection, Snapshot, Task};

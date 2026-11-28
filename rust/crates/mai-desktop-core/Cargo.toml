@@ -1,0 +1,9 @@
+[package]
+name = "mai-desktop-core"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+mai-app = { path = "../mai-app" }
+mai-core = { path = "../mai-core" }

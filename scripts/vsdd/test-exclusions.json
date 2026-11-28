@@ -61,6 +61,15 @@
         "cargo-test-failpoints"
       ],
       "justification": "#[ignore = \"needs poppler-utils + tesseract-ocr (Docker stage rust-test, R16.13)\"] no código (fix16): exige pdftoppm e tesseract reais (fixture tests/fixtures/ocr/scan-isbn.pdf) e não há etapa automatizada que o rode; o verify não instala pacotes."
+    },
+    {
+      "name": "window_opens_navigates_every_screen_rates_and_imports",
+      "crate": "mai-desktop",
+      "file": "rust/crates/mai-desktop/tests/ui_smoke.rs",
+      "stages": [
+        "cargo-test"
+      ],
+      "justification": "#[ignore = \"needs broadway\"]: teste de widget que precisa do servidor gráfico sem tela; roda na etapa ui-smoke do verify-project, com piso próprio."
     }
   ]
 }

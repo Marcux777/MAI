@@ -1,0 +1,219 @@
+//! Leituras e as duas gravações simples (nota e lido) usadas pelas telas.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
+
+use mai_core::domain::{BookFilter, BookPatch, EditionDetail, LibraryStats};
+use mai_core::ports::{BookRepository, TaskStore};
+use mai_db::fts::FtsIndexer;
+use mai_db::tasks::SqliteTaskStore;
+use mai_db::SqliteBookRepository;
+
+use crate::{AppError, Library};
+
+const PAGE: usize = 5_000;
+/// Mesmo padrão da API (`MAI_READING_PAGES_PER_HOUR`); a interface não usa o tempo estimado.
+const PAGES_PER_HOUR: f64 = 40.0;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Book {
+    pub id: i64,
+    pub title: String,
+    pub authors: String,
+    pub year: Option<i32>,
+    pub pages: Option<i32>,
+    pub language: Option<String>,
+    pub tags: Vec<String>,
+    pub read: bool,
+    pub rating: Option<f64>,
+    pub cover_path: Option<String>,
+    pub has_file: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Collection {
+    pub id: i64,
+    pub name: String,
+    pub books: Vec<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Task {
+    pub id: i64,
+    pub kind: String,
+    pub status: String,
+    pub created_at: Option<String>,
+}
+
+/// Retrato do acervo para as telas. `books` vem do mais recente para o mais antigo.
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub books: Vec<Book>,
+    pub collections: Vec<Collection>,
+    pub stats: LibraryStats,
+    pub tasks: Vec<Task>,
+    pub db_path: PathBuf,
+    pub db_bytes: u64,
+}
+
+fn split_tags(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Termos literais com prefixo: o texto do usuário nunca vira sintaxe do FTS.
+pub(crate) fn literal_query(text: &str) -> Option<String> {
+    let terms: Vec<String> = text
+        .split_whitespace()
+        .map(|t| t.replace(['"', '\0'], ""))
+        .filter(|t| t.chars().any(char::is_alphanumeric))
+        .map(|t| format!("\"{t}\"*"))
+        .collect();
+    (!terms.is_empty()).then(|| terms.join(" "))
+}
+
+fn isbn_digits(text: &str) -> Option<String> {
+    if !text.chars().all(|c| c.is_ascii_digit() || matches!(c, '-' | ' ' | 'x' | 'X')) {
+        return None;
+    }
+    let digits: String = text.chars().filter(|c| !matches!(c, '-' | ' ')).collect();
+    matches!(digits.len(), 10 | 13).then_some(digits)
+}
+
+impl Library {
+    pub fn snapshot(&self) -> Result<Snapshot, AppError> {
+        let repo = SqliteBookRepository::new(self.pool());
+        let mut rows = Vec::new();
+        loop {
+            let (total, page) = repo.list_books(&BookFilter {
+                limit: PAGE,
+                offset: rows.len(),
+                ..Default::default()
+            })?;
+            let got = page.len();
+            rows.extend(page);
+            if got == 0 || rows.len() as i64 >= total {
+                break;
+            }
+        }
+        let (extras, pairs) = self.pool().read(|conn| {
+            Ok((
+                mai_db::shelf::shelf_extras_conn(conn)?,
+                mai_db::shelf::collection_pairs_conn(conn)?,
+            ))
+        })?;
+        let extras: HashMap<i64, (Option<f64>, Option<String>)> = extras
+            .into_iter()
+            .map(|(id, rating, cover)| (id, (rating, cover)))
+            .collect();
+        let books = rows
+            .into_iter()
+            .map(|row| {
+                let (rating, cover_path) = extras.get(&row.edition_id).cloned().unwrap_or_default();
+                Book {
+                    id: row.edition_id,
+                    title: row.title,
+                    authors: row.authors,
+                    year: row.year,
+                    pages: row.pages,
+                    language: row.language,
+                    tags: split_tags(&row.tags),
+                    read: row.read_status == "read",
+                    rating,
+                    cover_path,
+                    has_file: row.file_path.is_some(),
+                }
+            })
+            .collect();
+        let mut members: HashMap<i64, Vec<i64>> = HashMap::new();
+        for (collection, edition) in pairs {
+            members.entry(collection).or_default().push(edition);
+        }
+        let collections = repo
+            .list_collections()?
+            .items
+            .into_iter()
+            .map(|c| Collection {
+                books: members.remove(&c.id).unwrap_or_default(),
+                id: c.id,
+                name: c.name,
+            })
+            .collect();
+        let tasks = SqliteTaskStore::new(self.pool())
+            .list_tasks(20)?
+            .into_iter()
+            .map(|t| Task {
+                id: t.id,
+                kind: t.kind,
+                status: t.status,
+                created_at: t.created_at,
+            })
+            .collect();
+        let db_path = self.config.db_path.clone();
+        // Em WAL, parte dos dados ainda está no arquivo lateral.
+        let mut wal = db_path.clone().into_os_string();
+        wal.push("-wal");
+        let db_bytes = [db_path.as_os_str(), wal.as_os_str()]
+            .iter()
+            .filter_map(|p| std::fs::symlink_metadata(p).ok())
+            .map(|m| m.len())
+            .sum();
+        Ok(Snapshot {
+            books,
+            collections,
+            stats: repo.get_library_stats(PAGES_PER_HOUR)?,
+            tasks,
+            db_path,
+            db_bytes,
+        })
+    }
+
+    pub fn detail(&self, edition_id: i64) -> Result<EditionDetail, AppError> {
+        SqliteBookRepository::new(self.pool())
+            .get_detail(edition_id)?
+            .ok_or(AppError::NotFound)
+    }
+
+    /// Busca por título, autor, série, editora, etiqueta (FTS) ou ISBN.
+    pub fn search(&self, text: &str) -> Result<BTreeSet<i64>, AppError> {
+        let mut found = BTreeSet::new();
+        let query = literal_query(text);
+        let isbn = isbn_digits(text.trim());
+        self.pool().read(|conn| {
+            if let Some(query) = &query {
+                found.extend(FtsIndexer::search_edition_ids_conn(conn, query, i32::MAX as usize)?);
+            }
+            if let Some(isbn) = &isbn {
+                found.extend(mai_db::shelf::edition_ids_by_isbn_conn(conn, isbn)?);
+            }
+            Ok(())
+        })?;
+        Ok(found)
+    }
+
+    /// Nota de 0,5 a 5 em passos de meia estrela, ou `None` para retirar.
+    pub fn set_rating(&self, edition_id: i64, rating: Option<f64>) -> Result<(), AppError> {
+        if let Some(value) = rating {
+            if !(0.5..=5.0).contains(&value) || (value * 2.0).fract() != 0.0 {
+                return Err(AppError::InvalidRating);
+            }
+        }
+        self.patch(edition_id, BookPatch { rating: Some(rating), ..Default::default() })
+    }
+
+    pub fn set_read(&self, edition_id: i64, read: bool) -> Result<(), AppError> {
+        let status = if read { "read" } else { "unread" };
+        self.patch(
+            edition_id,
+            BookPatch { read_status: Some(status.to_string()), ..Default::default() },
+        )
+    }
+
+    fn patch(&self, edition_id: i64, patch: BookPatch) -> Result<(), AppError> {
+        SqliteBookRepository::new(self.pool()).update_edition(edition_id, &patch)?;
+        Ok(())
+    }
+}

@@ -9,6 +9,9 @@ members = [
     "crates/mai-api",
     "crates/mai-cli",
     "crates/mai-testkit",
+    "crates/mai-app",
+    "crates/mai-desktop-core",
+    "crates/mai-desktop",
 ]
 
 [workspace.package]
@@ -38,6 +41,9 @@ sha2 = "0.10"
 subtle = "2.6"
 tempfile = "3.13"
 thiserror = "2.0"
+# Interface desktop (etapa 1): configuração local e GTK4 (sem libadwaita; API até a 4.14, a do Ubuntu da CI).
+toml = "1.2"
+gtk4 = { version = "0.11", features = ["v4_14"] }
 tokio = { version = "1.43", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["fs", "set-header", "limit", "timeout"] }

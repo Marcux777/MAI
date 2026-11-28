@@ -134,4 +134,23 @@ else
   block_stage rust-build-bins "depende de rust-deps"
 fi
 
+# 6. Teste de widget da interface num servidor gráfico sem tela (gtk4-broadwayd), com HOME e XDG temporários.
+# Sem o servidor a etapa é BLOCKED; teste que falha é FAIL. O teste é `#[ignore]` nas etapas cargo e roda aqui.
+if ! passed rust-build-tests; then
+  block_stage ui-smoke "depende de rust-build-tests"
+elif ! command -v gtk4-broadwayd >/dev/null 2>&1; then
+  block_stage ui-smoke "gtk4-broadwayd ausente (pacote gtk4 ou libgtk-4-bin)"
+else
+  run_stage ui-smoke bash "$config/with-broadway.sh" /tmp bash -c '
+    cargo test -p mai-desktop --test ui_smoke --offline --locked --no-fail-fast --no-run \
+      --manifest-path rust/Cargo.toml --message-format=json-render-diagnostics >"$1" &&
+    cargo test -p mai-desktop --test ui_smoke --offline --locked --no-fail-fast \
+      --manifest-path rust/Cargo.toml -- --ignored' _ "$scratch/ui-smoke-artifacts.json"
+  if [[ "$(cat "$scratch/ui-smoke.exit")" == 3 ]] && grep -q '^BLOCKED:' "$scratch/ui-smoke.log"; then
+    reason=$(grep -m1 '^BLOCKED:' "$scratch/ui-smoke.log")
+    rm -f -- "$scratch/ui-smoke.exit"
+    block_stage ui-smoke "$reason"
+  fi
+fi
+
 bash "$summarizer" run "$scratch" "$evidence" "$floors" "$exclusions"

@@ -2,7 +2,7 @@
 
 MAI — gerenciador local-first de livros, escrito em Rust (workspace `rust/`). O Python (backend antigo, interface
 Qt e testes) foi removido em 28/11/2026 a pedido do usuário; o último estado com ele é o commit `c8f7741`.
-A interface gráfica em Rust (GTK4) ainda não existe.
+A interface gráfica é GTK4 (`mai-desktop`; SPEC-UI-1, etapa 1).
 
 ## Contrato VSDD + Poteto
 - **Perfil VSDD:** `software`; contrato `vsdd-project.yaml` (schema `vsdd-project/1`, projeto `mai`).
@@ -29,6 +29,8 @@ A interface gráfica em Rust (GTK4) ainda não existe.
   - `mai-db` (SQLite/FTS5), `mai-extract` (EPUB/PDF/MOBI), `mai-providers` (OpenLibrary, Google Books, BookBrainz): adaptadores de saída.
   - `mai-runtime` (fila de tarefas, watcher, organizador, contenção de caminhos), `mai-api` (Axum HTTP/WS/OPDS).
   - `mai-cli`: composition root; binários `mai-api`, `mai-init-db`, `mai-import`, `mai-organize`, `mai-social`.
+  - `mai-app` (serviços da interface, sem HTTP nem GTK), `mai-desktop-core` (estado de tela, sem GTK nem banco),
+    `mai-desktop` (GTK4). A interface não acessa o banco diretamente.
   - Direção de dependências imposta por `scripts/check-architecture` (D2): adaptadores dependem de `mai-core`; ninguém depende de `mai-cli`.
 - `db/schema.sql`: SQLite schema (includes FTS5 search tables; `search` usa `contentless_delete=1`).
 - `scripts/`: helper scripts for local dev/demo data; `scripts/verify-project`, `scripts/check-architecture` e `scripts/vsdd/` são o verificador VSDD.
@@ -41,6 +43,9 @@ A interface gráfica em Rust (GTK4) ainda não existe.
 - Testar: `cargo test --workspace --offline --locked --no-fail-fast --manifest-path rust/Cargo.toml`.
 - Testes com failpoints: `cargo test -p mai-runtime --features test-failpoints --offline --locked --manifest-path rust/Cargo.toml`.
 - Banco: `MAI_DB_PATH=<caminho absoluto> mai-init-db --create` (`--check` inspeciona um banco existente).
+- Interface: `cargo run --manifest-path rust/Cargo.toml -p mai-desktop --bin mai-desktop`. Capturas (acervo sintético):
+  `scripts/vsdd/with-broadway.sh /tmp cargo run --manifest-path rust/Cargo.toml -p mai-desktop --features shots --bin mai-desktop-shots -- <pasta absoluta>`.
+  Teste de widget: etapa `ui-smoke` do verify-project (precisa de `gtk4-broadwayd`).
 - API: `mai-api` (configure com `MAI_*`, ver `rust/crates/mai-api/src/config.rs`).
 - Importar: `mai-import <pasta>`; `mai-import --watch <pasta>`.
 - Organizar: `mai-organize preview --root <destino>` → `mai-organize apply <id>`; desfazer com `mai-organize rollback <id>`.

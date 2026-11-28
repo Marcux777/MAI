@@ -12,7 +12,7 @@ O MAI é um gerenciador **local-first**: o estado do produto vive em SQLite (com
 - **Organizador**: gera manifesto (preview) com caminhos “canônicos”, aplica (move/rename) e permite rollback.
 - **Review**: fila de revisão manual para casos não auto-aceitos.
 - **API**: Axum expõe endpoints para catálogo, import, organização, revisão e OPDS.
-- **Interface gráfica**: planejada em GTK4; ainda não existe.
+- **Interface gráfica**: GTK4 (`mai-desktop`), no mesmo processo dos serviços, sem servidor HTTP.
 - **OPDS (opcional)**: feed e download de arquivos para e-readers.
 
 ## Fluxo principal (end-to-end)
@@ -34,6 +34,7 @@ O MAI é um gerenciador **local-first**: o estado do produto vive em SQLite (com
 - `rust/crates/mai-db`, `mai-extract`, `mai-providers`: SQLite/FTS5, extração de arquivos e provedores.
 - `rust/crates/mai-runtime`: proteção do banco, fila de tarefas, watcher e organizador.
 - `rust/crates/mai-api`: HTTP/WebSocket/OPDS (Axum).
+- `rust/crates/mai-app`, `mai-desktop-core`, `mai-desktop`: serviços da interface, estado de tela e GTK4.
 - `rust/crates/mai-cli`: binários `mai-api`, `mai-init-db`, `mai-import`, `mai-organize`, `mai-social`.
 
 ## Banco de dados e FTS5

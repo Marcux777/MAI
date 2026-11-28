@@ -6,6 +6,7 @@ pub mod organize;
 pub mod pool;
 pub mod repo;
 pub mod schema;
+pub mod shelf;
 pub mod social;
 pub mod stats;
 pub mod tasks;

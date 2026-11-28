@@ -1,0 +1,30 @@
+[package]
+name = "mai-desktop"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Ferramenta de desenvolvimento: capturas das telas com um acervo sintético.
+shots = ["mai-app/fixtures"]
+
+[dependencies]
+gtk4.workspace = true
+mai-app = { path = "../mai-app" }
+mai-core = { path = "../mai-core" }
+mai-desktop-core = { path = "../mai-desktop-core" }
+mai-runtime = { path = "../mai-runtime" }
+
+[dev-dependencies]
+mai-app = { path = "../mai-app", features = ["fixtures"] }
+tempfile.workspace = true
+
+[[bin]]
+name = "mai-desktop"
+path = "src/main.rs"
+
+[[bin]]
+name = "mai-desktop-shots"
+path = "src/bin/mai-desktop-shots.rs"
+required-features = ["shots"]

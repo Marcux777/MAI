@@ -17,16 +17,17 @@ final=""
 trap 'if [[ -z $final ]]; then echo "VERIFY FAIL exit=1 (erro interno do sumarizador)" >&2; exit 1; fi' EXIT
 finish() { final=1; exit "$1"; }
 
-ORDER=(rust-deps rust-build-tests cargo-test cargo-test-failpoints rust-build-bins)
-CARGO_STAGES=(cargo-test cargo-test-failpoints)
+ORDER=(rust-deps rust-build-tests cargo-test cargo-test-failpoints rust-build-bins ui-smoke)
+CARGO_STAGES=(cargo-test cargo-test-failpoints ui-smoke)
 # Etapa de cargo test -> JSON de artefatos (executável -> crate) que ela usa.
-declare -A ARTIFACTS=([cargo-test]=cargo-artifacts.json [cargo-test-failpoints]=cargo-test-failpoints-artifacts.json)
+declare -A ARTIFACTS=([cargo-test]=cargo-artifacts.json [cargo-test-failpoints]=cargo-test-failpoints-artifacts.json
+  [ui-smoke]=ui-smoke-artifacts.json)
 # Etapas cuja falha de execução significa ambiente indisponível (dependência fora do cache).
 declare -A ENVIRONMENT=([rust-deps]=1)
 
 result_json() {  # result_json <evidence> <asserções>
   jq -n --argjson n "$2" '{schema: "vsdd-verify-result/1", assertions_executed: $n,
-    flows: ["rust:cargo-test", "rust:cargo-test-failpoints"]}' >"$1/result.json"
+    flows: ["rust:cargo-test", "rust:cargo-test-failpoints", "rust:ui-smoke"]}' >"$1/result.json"
 }
 
 blocked() {  # blocked <evidence> <motivo>

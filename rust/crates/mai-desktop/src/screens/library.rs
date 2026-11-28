@@ -1,0 +1,155 @@
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gtk4 as gtk;
+use gtk::prelude::*;
+use mai_desktop_core::{self as core, Book, Filter, Shelf, Snapshot};
+
+use crate::app::App;
+use crate::widgets::{self, button, classed, hbox, label, page_title, vbox};
+
+const TAG_CHIPS: usize = 12;
+
+fn chip(app: &Rc<App>, text: String, filter: Filter, current: &Filter) -> gtk::Button {
+    let (app, wanted) = (Rc::clone(app), filter.clone());
+    let chip = button(&text, &["chip"], move || {
+        app.state.borrow_mut().filter = wanted.clone();
+        app.render();
+    });
+    if filter == *current {
+        chip.add_css_class("active");
+    }
+    chip
+}
+
+/// Estante completa: grade virtualizada (só desenha o que aparece).
+fn grid(app: &Rc<App>, books: Vec<&Book>) -> gtk::Widget {
+    let ids: Vec<String> = books.iter().map(|b| b.id.to_string()).collect();
+    let by_id: Rc<HashMap<String, Book>> =
+        Rc::new(books.into_iter().map(|b| (b.id.to_string(), b.clone())).collect());
+    let strings: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let model = gtk::NoSelection::new(Some(gtk::StringList::new(&strings)));
+    let factory = gtk::SignalListItemFactory::new();
+    let weak = Rc::downgrade(app);
+    factory.connect_bind(move |_, item| {
+        let (Some(app), Some(item)) = (weak.upgrade(), item.downcast_ref::<gtk::ListItem>()) else {
+            return;
+        };
+        let Some(key) = item.item().and_downcast::<gtk::StringObject>() else { return };
+        let Some(book) = by_id.get(key.string().as_str()) else { return };
+        let cell = vbox(6);
+        cell.set_halign(gtk::Align::Center);
+        cell.append(&widgets::card(&app, book));
+        let caption = label(&core::caption(book), &["muted", "small", "strong"]);
+        caption.set_max_width_chars(1);
+        cell.append(&caption);
+        item.set_child(Some(&cell));
+    });
+    let view = gtk::GridView::new(Some(model), Some(factory));
+    view.set_max_columns(12);
+    view.set_min_columns(2);
+    view.set_widget_name("full-shelf");
+    let scroller = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
+        .child(&view)
+        .build();
+    scroller.set_margin_start(26);
+    scroller.set_margin_end(26);
+    scroller.upcast()
+}
+
+pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
+    let (filter, full, found, search) = {
+        let state = app.state.borrow();
+        (state.filter.clone(), state.full_shelf, state.found.clone(), state.search.clone())
+    };
+    let header = vbox(14);
+    let top = hbox(10);
+    let with_file = snapshot.books.iter().filter(|b| b.has_file).count();
+    top.append(&page_title(
+        "Sua biblioteca",
+        &format!(
+            "{} · {with_file} com arquivo",
+            core::plural(snapshot.books.len(), "livro", "livros")
+        ),
+    ));
+    for (text, wanted) in [("Prateleiras", false), ("Estante completa", true)] {
+        let app = Rc::clone(app);
+        let toggle = button(text, &["chip"], move || {
+            app.state.borrow_mut().full_shelf = wanted;
+            app.render();
+        });
+        if full == wanted {
+            toggle.add_css_class("active");
+        }
+        toggle.set_widget_name(if wanted { "view-grid" } else { "view-shelves" });
+        top.append(&toggle);
+    }
+    let add = {
+        let app = Rc::clone(app);
+        button("+ Adicionar livro", &["yellow"], move || app.pick_files())
+    };
+    top.append(&add);
+    header.append(&top);
+
+    let chips = widgets::flow(8);
+    let count = |f: &Filter| core::filtered(snapshot, f, None).len();
+    for (name, wanted) in [("Tudo", Filter::All), ("Para ler", Filter::ToRead), ("Lidos", Filter::Read)] {
+        let text = format!("{name} {}", count(&wanted));
+        chips.append(&chip(app, text, wanted, &filter));
+    }
+    for collection in &snapshot.collections {
+        let text = format!("{} {}", collection.name, collection.books.len());
+        chips.append(&chip(app, text, Filter::Collection(collection.id), &filter));
+    }
+    for (tag, total) in core::tags(snapshot).into_iter().take(TAG_CHIPS) {
+        chips.append(&chip(app, format!("#{tag} {total}"), Filter::Tag(tag), &filter));
+    }
+    header.append(&chips);
+    header.append(&label(
+        "Ainda não disponível: Lendo, Pausados, Abandonados, Relidos e a fila de leitura.",
+        &["muted", "small"],
+    ));
+    header.set_margin_top(24);
+    header.set_margin_start(36);
+    header.set_margin_end(36);
+    header.set_margin_bottom(16);
+
+    let books = core::filtered(snapshot, &filter, found.as_ref());
+    let page = vbox(0);
+    page.append(&header);
+    if snapshot.books.is_empty() {
+        let column = vbox(0);
+        column.append(&super::home::welcome(app));
+        page.append(&super::scrolled(&column));
+    } else if books.is_empty() {
+        let column = vbox(0);
+        let nothing = classed(label("Nenhum livro com esse filtro ou busca.", &["muted"]), &["panel"]);
+        nothing.set_widget_name("no-results");
+        column.append(&nothing);
+        page.append(&super::scrolled(&column));
+    } else if full {
+        page.append(&grid(app, books));
+    } else if filter == Filter::All && found.is_none() {
+        let column = vbox(26);
+        for shelf in core::library_shelves(snapshot) {
+            column.append(&widgets::shelf(app, snapshot, &shelf));
+        }
+        page.append(&super::scrolled(&column));
+    } else if books.len() > core::SHELF_LIMIT {
+        page.append(&grid(app, books));
+    } else {
+        let title = if found.is_some() { format!("Busca: {search}") } else { "Resultado".into() };
+        let result = Shelf {
+            title,
+            subtitle: core::plural(books.len(), "livro", "livros"),
+            books: books.iter().map(|b| b.id).collect(),
+        };
+        let column = vbox(0);
+        column.append(&widgets::shelf(app, snapshot, &result));
+        page.append(&super::scrolled(&column));
+    }
+    page.set_vexpand(true);
+    page.upcast()
+}

@@ -1,0 +1,212 @@
+//! Escolha explícita do acervo (R1): nada vem marcado e as pastas são conferidas antes de abrir.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gtk4 as gtk;
+use gtk::prelude::*;
+use gtk::{gio, glib};
+use mai_app::{candidates, suggest_folders, LibraryConfig};
+use mai_desktop_core as core;
+
+use crate::app::App;
+use crate::widgets::{button, classed, hbox, label, page_title, panel, vbox};
+
+pub(crate) fn build(app: &Rc<App>) -> gtk::Widget {
+    let column = vbox(20);
+    column.append(&page_title(
+        "Seu acervo",
+        "Sua biblioteca é um arquivo no seu computador. Escolha qual usar; nenhum vem marcado.",
+    ));
+    let form = app.state.borrow().chooser.form.clone();
+    match form {
+        Some(config) => column.append(&folders(app, config)),
+        None => column.append(&choices(app)),
+    }
+    super::scrolled(&column)
+}
+
+fn ask_folders(app: &Rc<App>, db_path: PathBuf) {
+    let config = {
+        let state = app.state.borrow();
+        match &state.config.library {
+            // As pastas já confirmadas deste acervo são mantidas.
+            Some(known) if known.db_path == db_path => known.clone(),
+            _ => suggest_folders(&app.environment.dirs, &db_path, &app.environment.lookup),
+        }
+    };
+    app.state.borrow_mut().chooser.form = Some(config);
+    app.render();
+}
+
+fn choices(app: &Rc<App>) -> gtk::Box {
+    let column = vbox(20);
+    let configured = app.state.borrow().config.library.clone();
+    // Só `lstat` de poucos caminhos conhecidos: nada é aberto.
+    let found = candidates(&app.environment.dirs, &app.environment.lookup, configured.as_ref());
+    let existing = panel("Acervos encontrados");
+    if found.is_empty() {
+        existing.append(&label("Nenhum acervo conhecido neste computador.", &["muted"]));
+    }
+    for candidate in found {
+        let row = hbox(16);
+        row.set_widget_name("candidate");
+        let info = vbox(2);
+        info.set_hexpand(true);
+        info.append(&label(&candidate.path.display().to_string(), &["strong"]));
+        let when = candidate
+            .modified
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|d| glib::DateTime::from_unix_local(d.as_secs() as i64).ok())
+            .and_then(|d| d.format("%d/%m/%Y %H:%M").ok())
+            .map(|d| d.to_string())
+            .unwrap_or_default();
+        info.append(&label(
+            &format!("{} · {} · alterado em {when}", candidate.origin, core::file_size(candidate.size)),
+            &["muted", "small"],
+        ));
+        row.append(&info);
+        let (app, path) = (Rc::clone(app), candidate.path.clone());
+        row.append(&button("Usar este", &[], move || ask_folders(&app, path.clone())));
+        existing.append(&row);
+    }
+    let other = {
+        let app = Rc::clone(app);
+        button("Escolher outro arquivo…", &[], move || pick_database(&app))
+    };
+    other.set_halign(gtk::Align::Start);
+    existing.append(&other);
+    column.append(&existing);
+
+    let new = panel("Começar um acervo novo");
+    let default = app.environment.dirs.default_db();
+    new.append(&label(
+        &format!("Um banco vazio, criado só se o arquivo ainda não existir. Padrão: {}", default.display()),
+        &["muted"],
+    ));
+    let actions = hbox(10);
+    let create = {
+        let (app, path) = (Rc::clone(app), default.clone());
+        button("Criar acervo novo", &["primary"], move || app.create(path.clone()))
+    };
+    create.set_widget_name("create-default");
+    create.set_sensitive(std::fs::symlink_metadata(&default).is_err());
+    actions.append(&create);
+    let elsewhere = {
+        let app = Rc::clone(app);
+        button("Criar em outro lugar…", &[], move || pick_new_database(&app))
+    };
+    actions.append(&elsewhere);
+    new.append(&actions);
+    column.append(&new);
+    column
+}
+
+fn pick_database(app: &Rc<App>) {
+    let dialog = gtk::FileDialog::builder().title("Escolher o banco do acervo").build();
+    let weak = Rc::downgrade(app);
+    dialog.open(Some(&app.window), gio::Cancellable::NONE, move |chosen| {
+        if let (Some(app), Ok(file)) = (weak.upgrade(), chosen) {
+            if let Some(path) = file.path() {
+                ask_folders(&app, path);
+            }
+        }
+    });
+}
+
+fn pick_new_database(app: &Rc<App>) {
+    let dialog = gtk::FileDialog::builder()
+        .title("Onde criar o acervo novo")
+        .initial_name("mai.db")
+        .build();
+    let weak = Rc::downgrade(app);
+    dialog.save(Some(&app.window), gio::Cancellable::NONE, move |chosen| {
+        if let (Some(app), Ok(file)) = (weak.upgrade(), chosen) {
+            if let Some(path) = file.path() {
+                // O serviço recusa um caminho que já existe.
+                app.create(path);
+            }
+        }
+    });
+}
+
+fn field(grid: &gtk::Box, title: &str, help: &str, value: &str) -> gtk::Entry {
+    let block = vbox(4);
+    block.append(&label(title, &["strong"]));
+    block.append(&label(help, &["muted", "small"]));
+    let entry = gtk::Entry::new();
+    entry.set_text(value);
+    block.append(&entry);
+    grid.append(&block);
+    entry
+}
+
+fn join(paths: &[PathBuf]) -> String {
+    paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("; ")
+}
+
+fn split(text: &str) -> Vec<PathBuf> {
+    text.split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+fn folders(app: &Rc<App>, config: LibraryConfig) -> gtk::Box {
+    let column = panel("Confira as pastas antes de abrir");
+    column.set_widget_name("folders-form");
+    column.append(&label(&config.db_path.display().to_string(), &["strong"]));
+    column.append(&classed(
+        label(
+            "O app antigo da MAI não respeita a trava nova: feche-o antes de abrir. \
+             Notas, leitura e importações passam a ser gravadas neste acervo.",
+            &[],
+        ),
+        &["notice"],
+    ));
+    let uploads = field(
+        &column,
+        "Pasta de importação",
+        "Os livros adicionados são copiados para cá.",
+        &config.uploads_dir.display().to_string(),
+    );
+    let sources = field(
+        &column,
+        "Outras pastas com livros (opcional)",
+        "Separe com ponto e vírgula. A interface só abre arquivos dentro das pastas desta tela.",
+        &join(&config.source_dirs),
+    );
+    let libraries = field(
+        &column,
+        "Pastas organizadas (opcional)",
+        "Destinos usados pelo organizador.",
+        &join(&config.library_dirs),
+    );
+    let actions = hbox(10);
+    let open = {
+        let (app, db_path) = (Rc::clone(app), config.db_path.clone());
+        button("Abrir acervo", &["primary"], move || {
+            let config = LibraryConfig {
+                db_path: db_path.clone(),
+                uploads_dir: PathBuf::from(uploads.text().trim()),
+                source_dirs: split(&sources.text()),
+                library_dirs: split(&libraries.text()),
+            };
+            // Em caso de erro, o formulário continua com o que foi digitado.
+            app.state.borrow_mut().chooser.form = Some(config.clone());
+            app.open(config);
+        })
+    };
+    actions.append(&open);
+    let back = {
+        let app = Rc::clone(app);
+        button("Voltar", &[], move || {
+            app.state.borrow_mut().chooser.form = None;
+            app.render();
+        })
+    };
+    actions.append(&back);
+    column.append(&actions);
+    column
+}

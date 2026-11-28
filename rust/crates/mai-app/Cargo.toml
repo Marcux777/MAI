@@ -1,0 +1,25 @@
+[package]
+name = "mai-app"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Acervo sintético para capturas e testes de tela; nunca no binário do usuário.
+fixtures = []
+
+[dependencies]
+libc.workspace = true
+mai-core = { path = "../mai-core" }
+mai-db = { path = "../mai-db" }
+mai-extract = { path = "../mai-extract" }
+mai-providers = { path = "../mai-providers" }
+mai-runtime = { path = "../mai-runtime" }
+serde.workspace = true
+toml.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+rusqlite.workspace = true
+tempfile.workspace = true

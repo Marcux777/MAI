@@ -1,0 +1,237 @@
+//! Peças reutilizadas pelas telas. Todo texto do acervo entra como texto puro (sem markup).
+
+use std::rc::Rc;
+
+use gtk4 as gtk;
+use gtk::prelude::*;
+use gtk::{gdk, glib, pango};
+use mai_desktop_core::{self as core, Book, Shelf, Snapshot};
+
+use crate::app::App;
+
+pub fn vbox(spacing: i32) -> gtk::Box {
+    gtk::Box::new(gtk::Orientation::Vertical, spacing)
+}
+
+pub fn hbox(spacing: i32) -> gtk::Box {
+    gtk::Box::new(gtk::Orientation::Horizontal, spacing)
+}
+
+pub fn classed<W: IsA<gtk::Widget>>(widget: W, classes: &[&str]) -> W {
+    for class in classes {
+        widget.add_css_class(class);
+    }
+    widget
+}
+
+pub fn label(text: &str, classes: &[&str]) -> gtk::Label {
+    let label = gtk::Label::builder()
+        .label(text)
+        .use_markup(false)
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .build();
+    classed(label, classes)
+}
+
+/// Rótulo curto que nunca quebra.
+pub fn tag(text: &str, classes: &[&str]) -> gtk::Label {
+    let tag = gtk::Label::new(Some(text));
+    tag.set_use_markup(false);
+    classed(tag, classes)
+}
+
+pub fn button(text: &str, classes: &[&str], clicked: impl Fn() + 'static) -> gtk::Button {
+    let button = gtk::Button::with_label(text);
+    button.set_valign(gtk::Align::Center);
+    button.connect_clicked(move |_| clicked());
+    classed(button, classes)
+}
+
+/// Linha que quebra quando falta largura.
+pub fn flow(spacing: u32) -> gtk::FlowBox {
+    gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .column_spacing(spacing)
+        .row_spacing(spacing)
+        .max_children_per_line(40)
+        .min_children_per_line(1)
+        .halign(gtk::Align::Fill)
+        .build()
+}
+
+pub fn page_title(title: &str, subtitle: &str) -> gtk::Box {
+    let column = vbox(4);
+    column.set_hexpand(true);
+    column.append(&label(title, &["h1"]));
+    if !subtitle.is_empty() {
+        column.append(&label(subtitle, &["muted"]));
+    }
+    column
+}
+
+pub fn panel(title: &str) -> gtk::Box {
+    let column = classed(vbox(12), &["panel"]);
+    if !title.is_empty() {
+        column.append(&label(title, &["h2"]));
+    }
+    column
+}
+
+/// O que o protótipo mostra e a MAI ainda não guarda: dito como tal, sem número inventado.
+pub fn unavailable(items: &[&str]) -> gtk::Box {
+    let column = classed(vbox(6), &["unavailable"]);
+    column.set_widget_name("unavailable");
+    let head = classed(label("Ainda não disponível", &[]), &["badge"]);
+    head.set_halign(gtk::Align::Start);
+    column.append(&head);
+    column.append(&label(&items.join(" · "), &["muted"]));
+    column
+}
+
+const SIZES: [(i32, i32); 2] = [(132, 198), (190, 285)];
+
+fn fallback_cover(book: &Book, width: i32, height: i32) -> gtk::Box {
+    let cover = classed(vbox(2), &["cover", &format!("c{}", core::cover_color(&book.title))]);
+    cover.set_size_request(width, height);
+    cover.set_overflow(gtk::Overflow::Hidden);
+    let text = classed(vbox(3), &["cover-text"]);
+    text.set_valign(gtk::Align::End);
+    text.set_vexpand(true);
+    for (value, class, lines) in [(&book.title, "cover-title", 5), (&book.authors, "cover-author", 2)] {
+        let line = label(value, &[class]);
+        line.set_ellipsize(pango::EllipsizeMode::End);
+        line.set_lines(lines);
+        line.set_max_width_chars(1);
+        line.set_hexpand(true);
+        text.append(&line);
+    }
+    cover.append(&text);
+    cover
+}
+
+/// Capa local, se aceitável, carregada fora da thread da interface; senão a de reserva.
+pub fn cover(app: &Rc<App>, book: &Book, large: bool) -> gtk::Widget {
+    let (width, height) = SIZES[usize::from(large)];
+    let holder = vbox(0);
+    holder.set_size_request(width, height);
+    holder.set_halign(gtk::Align::Start);
+    holder.set_valign(gtk::Align::End);
+    holder.set_hexpand(false);
+    // O título dentro da capa se estica; a capa não pode empurrar a prateleira.
+    holder.set_vexpand(false);
+    holder.append(&fallback_cover(book, width, height));
+    if let (Some(path), Some(library)) = (book.cover_path.clone(), app.library()) {
+        let holder = holder.clone();
+        glib::spawn_future_local(async move {
+            let loaded = gtk::gio::spawn_blocking(move || library.cover_bytes(&path)).await;
+            let Ok(Some(bytes)) = loaded else { return };
+            let Ok(texture) = gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)) else {
+                return;
+            };
+            let picture = gtk::Picture::for_paintable(&texture);
+            picture.set_content_fit(gtk::ContentFit::Cover);
+            picture.set_size_request(width, height);
+            picture.set_can_shrink(true);
+            picture.set_overflow(gtk::Overflow::Hidden);
+            if let Some(old) = holder.first_child() {
+                holder.remove(&old);
+            }
+            holder.append(&classed(picture, &["cover"]));
+        });
+    }
+    holder.upcast()
+}
+
+pub fn card(app: &Rc<App>, book: &Book) -> gtk::Button {
+    let column = vbox(0);
+    column.append(&cover(app, book, false));
+    let button = classed(gtk::Button::new(), &["card"]);
+    button.set_child(Some(&column));
+    button.set_valign(gtk::Align::End);
+    button.set_halign(gtk::Align::Start);
+    button.set_tooltip_text(Some(&book.title));
+    button.update_property(&[gtk::accessible::Property::Label(&format!(
+        "{} — {}",
+        book.title, book.authors
+    ))]);
+    button.set_widget_name(&format!("book-{}", book.id));
+    let (app, id) = (Rc::clone(app), book.id);
+    button.connect_clicked(move |_| app.go(core::Screen::Book(id)));
+    button
+}
+
+/// Prateleira: título, setas, livros apoiados na tábua e a legenda de cada um.
+pub fn shelf(app: &Rc<App>, snapshot: &Snapshot, shelf: &Shelf) -> gtk::Box {
+    let outer = vbox(8);
+    let head = hbox(8);
+    let titles = vbox(2);
+    titles.set_hexpand(true);
+    titles.append(&label(&shelf.title, &["h2"]));
+    titles.append(&label(&shelf.subtitle, &["muted", "small"]));
+    head.append(&titles);
+
+    let books = hbox(18);
+    books.set_margin_start(14);
+    books.set_margin_end(14);
+    let captions = hbox(18);
+    captions.set_margin_start(14);
+    for id in &shelf.books {
+        let Some(book) = core::find(snapshot, *id) else { continue };
+        books.append(&card(app, book));
+        let caption = label(&core::caption(book), &["muted", "small", "strong"]);
+        caption.set_size_request(132, -1);
+        caption.set_max_width_chars(1);
+        caption.set_ellipsize(pango::EllipsizeMode::End);
+        caption.set_wrap(false);
+        captions.append(&caption);
+    }
+    let stack = vbox(0);
+    stack.append(&books);
+    let plank = classed(hbox(0), &["plank"]);
+    stack.append(&plank);
+    captions.set_margin_top(10);
+    stack.append(&captions);
+    let scroller = gtk::ScrolledWindow::builder()
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .hscrollbar_policy(gtk::PolicyType::External)
+        .child(&stack)
+        .build();
+    for (text, name, sign) in [("‹", "Rolar para a esquerda", -1.0), ("›", "Rolar para a direita", 1.0)] {
+        let adjustment = scroller.hadjustment();
+        let arrow = button(text, &["arrow"], move || {
+            adjustment.set_value(adjustment.value() + sign * adjustment.page_size() * 0.8);
+        });
+        arrow.set_tooltip_text(Some(name));
+        head.append(&arrow);
+    }
+    outer.append(&head);
+    outer.append(&scroller);
+    outer
+}
+
+pub fn bar(name: &str, value: i64, max: i64, unit: (&str, &str)) -> gtk::Box {
+    let column = vbox(4);
+    let line = hbox(8);
+    let title = label(name, &[]);
+    title.set_hexpand(true);
+    line.append(&title);
+    line.append(&label(&core::plural(value.max(0) as usize, unit.0, unit.1), &["muted", "small"]));
+    column.append(&line);
+    let progress = gtk::ProgressBar::new();
+    progress.set_fraction((value as f64 / max.max(1) as f64).clamp(0.0, 1.0));
+    column.append(&progress);
+    column
+}
+
+pub fn stat(name: &str, value: &str, class: &str) -> gtk::Box {
+    let column = classed(vbox(6), &["stat"]);
+    if !class.is_empty() {
+        column.add_css_class(class);
+    }
+    column.set_hexpand(true);
+    column.append(&label(name, &["muted", "small"]));
+    column.append(&label(value, &["stat-value"]));
+    column
+}

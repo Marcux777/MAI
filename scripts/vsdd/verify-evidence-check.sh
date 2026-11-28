@@ -27,14 +27,17 @@ LOG
 }
 setup() {  # scratch bom: PASS com 10 asserções
   d=$work/c$total; s=$d/scratch; ev=$d/evidence; mkdir -p "$s"
-  for n in rust-deps rust-build-tests cargo-test cargo-test-failpoints rust-build-bins; do
+  for n in rust-deps rust-build-tests cargo-test cargo-test-failpoints rust-build-bins ui-smoke; do
     echo 0 >"$s/$n.exit"; echo "log de $n" >"$s/$n.log"; done
   for n in cargo-test cargo-test-failpoints; do good_log >"$s/$n.log"; done
   { art a-111 alpha; echo 'não é json'; art b-222 beta; } >"$s/cargo-artifacts.json"
   cp "$s/cargo-artifacts.json" "$s/cargo-test-failpoints-artifacts.json"
+  art u-333 gui >"$s/ui-smoke-artifacts.json"
+  printf '     Running tests/ui_smoke.rs (/t/debug/deps/u-333)\ntest tela ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1s\n' >"$s/ui-smoke.log"
   cat >"$d/floors.json" <<'JSON'
 {"stages":{"cargo-test":{"min_passed":5,"crates":{"alpha":2,"beta":3}},
-           "cargo-test-failpoints":{"min_passed":5,"crates":{"alpha":2}}}}
+           "cargo-test-failpoints":{"min_passed":5,"crates":{"alpha":2}},
+           "ui-smoke":{"min_passed":1,"crates":{"gui":1}}}}
 JSON
   cat >"$d/excl.json" <<'JSON'
 {"rust_ignored":[{"name":"m::slow","crate":"alpha","stages":["cargo-test","cargo-test-failpoints"]}],
@@ -51,7 +54,7 @@ check() {  # check <nome> <exit> <trecho da saída> <asserções|->
   else echo "FAIL $name: exit=$rc (esperado $want) asserções=$got (esperado $count)"; printf '%s\n' "$out" | sed 's/^/     /'; fails=$((fails + 1)); fi
 }
 
-setup; check "caso bom passa" 0 "VERIFY PASS exit=0" 10
+setup; check "caso bom passa" 0 "VERIFY PASS exit=0" 11
 setup; sed -i 's/^test m::two ... ok/test m::two ... FAILED/' "$s/cargo-test.log"; check "teste que falha" 1 "FAILED [cargo-test] alpha::m::two" 0
 setup; sed -i 's/ok. 3 passed; 0 failed/FAILED. 2 passed; 1 failed/' "$s/cargo-test.log"; check "contagem de falha no resultado" 1 "STAGE cargo-test FAIL" 0
 setup; echo 101 >"$s/cargo-test.exit"; check "O1: cargo sai diferente de 0 com linhas boas" 1 "STAGE cargo-test FAIL" 0
@@ -78,7 +81,13 @@ setup; echo "motivo y" >"$s/cargo-test.blocked"; echo 1 >"$s/rust-build-bins.exi
 setup; echo 1 >"$s/rust-build-tests.exit"; check "falha de compilação" 1 "STAGE rust-build-tests FAIL" 0
 setup
 printf '   Doc-tests alpha_doc\ntest result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0s\n' >>"$s/cargo-test.log"
-edit_json "$d/floors.json" '.stages["cargo-test"].crates["alpha-doc"] = 4'; check "Doc-tests atribuído ao crate" 0 "VERIFY PASS" 14
+edit_json "$d/floors.json" '.stages["cargo-test"].crates["alpha-doc"] = 4'; check "Doc-tests atribuído ao crate" 0 "VERIFY PASS" 15
+setup; rm "$s/ui-smoke.exit"; echo "BLOCKED: gtk4-broadwayd ausente" >"$s/ui-smoke.blocked"; check "teste de tela sem servidor é BLOCKED" 3 "STAGE ui-smoke BLOCKED" 0
+setup; rm "$s/ui-smoke.exit"; check "teste de tela não executado" 1 "STAGE ui-smoke FAIL" 0
+setup; echo 101 >"$s/ui-smoke.exit"; sed -i 's/ok. 1 passed; 0 failed/FAILED. 0 passed; 1 failed/; s/^test tela ... ok/test tela ... FAILED/' "$s/ui-smoke.log"; check "teste de tela que falha" 1 "FAILED [ui-smoke] gui::tela" 0
+setup; sed -i 's/1 passed/0 passed/; /^test tela/d' "$s/ui-smoke.log"; check "teste de tela abaixo do piso" 1 "ui-smoke: 0 < piso 1" 0
+setup; sed -i 's/0 ignored/1 ignored/; s/^test tela ... ok/test tela ... ignored/' "$s/ui-smoke.log"; check "teste de tela ignorado sem declaração" 1 "não declarado" 0
+setup; edit_json "$d/floors.json" 'del(.stages["ui-smoke"])'; check "teste de tela sem piso" 1 "ui-smoke: piso ausente" 0
 setup
 total=$((total + 1)); out=$("$tool" blocked "$ev" "sem pré-requisito" 2>&1); rc=$?
 if [[ $rc == 3 && $(jq -r .assertions_executed "$ev/result.json") == 0 && $out == *"VERIFY BLOCKED exit=3"* ]]; then echo "ok   modo blocked"; else echo "FAIL modo blocked: $rc $out"; fails=$((fails + 1)); fi

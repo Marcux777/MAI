@@ -1,0 +1,360 @@
+//! Estado e regras de tela do desktop, sem GTK e sem banco.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+pub use mai_app::{Book, Collection, Snapshot};
+
+/// Telas da barra superior, na ordem do protótipo. A ficha de um livro é aberta a partir delas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Home,
+    Library,
+    Discover,
+    Challenges,
+    Statistics,
+    Data,
+    Book(i64),
+}
+
+impl Screen {
+    pub const TABS: [Screen; 6] = [
+        Screen::Home,
+        Screen::Library,
+        Screen::Discover,
+        Screen::Challenges,
+        Screen::Statistics,
+        Screen::Data,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Screen::Home => "Início",
+            Screen::Library => "Biblioteca",
+            Screen::Discover => "Descobrir",
+            Screen::Challenges => "Desafios",
+            Screen::Statistics => "Estatísticas",
+            Screen::Data => "Dados",
+            Screen::Book(_) => "Ficha do livro",
+        }
+    }
+
+    /// Aba destacada: a ficha pertence à Biblioteca.
+    pub fn tab(self) -> Screen {
+        match self {
+            Screen::Book(_) => Screen::Library,
+            other => other,
+        }
+    }
+}
+
+/// Respostas de trabalhos em segundo plano só valem para o pedido mais novo.
+#[derive(Debug, Default)]
+pub struct Generation(u64);
+
+impl Generation {
+    pub fn next(&mut self) -> u64 {
+        self.0 += 1;
+        self.0
+    }
+
+    pub fn is_current(&self, ticket: u64) -> bool {
+        self.0 == ticket
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Filter {
+    #[default]
+    All,
+    ToRead,
+    Read,
+    Collection(i64),
+    Tag(String),
+}
+
+pub fn find<'a>(snapshot: &'a Snapshot, id: i64) -> Option<&'a Book> {
+    snapshot.books.iter().find(|b| b.id == id)
+}
+
+/// Livros do filtro, na ordem do retrato; `found` restringe ao resultado de uma busca.
+pub fn filtered<'a>(
+    snapshot: &'a Snapshot,
+    filter: &Filter,
+    found: Option<&BTreeSet<i64>>,
+) -> Vec<&'a Book> {
+    let members: Option<BTreeSet<i64>> = match filter {
+        Filter::Collection(id) => Some(
+            snapshot
+                .collections
+                .iter()
+                .find(|c| c.id == *id)
+                .map(|c| c.books.iter().copied().collect())
+                .unwrap_or_default(),
+        ),
+        _ => None,
+    };
+    snapshot
+        .books
+        .iter()
+        .filter(|b| found.is_none_or(|ids| ids.contains(&b.id)))
+        .filter(|b| match filter {
+            Filter::All => true,
+            Filter::ToRead => !b.read,
+            Filter::Read => b.read,
+            Filter::Collection(_) => members.as_ref().is_some_and(|m| m.contains(&b.id)),
+            Filter::Tag(tag) => b.tags.iter().any(|t| t == tag),
+        })
+        .collect()
+}
+
+/// Etiquetas com a contagem, das mais usadas para as menos.
+pub fn tags(snapshot: &Snapshot) -> Vec<(String, usize)> {
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for book in &snapshot.books {
+        for tag in &book.tags {
+            *count.entry(tag).or_default() += 1;
+        }
+    }
+    let mut out: Vec<(String, usize)> = count.into_iter().map(|(t, n)| (t.to_string(), n)).collect();
+    out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    out
+}
+
+pub fn languages(snapshot: &Snapshot) -> Vec<String> {
+    let all: BTreeSet<&str> = snapshot
+        .books
+        .iter()
+        .filter_map(|b| b.language.as_deref())
+        .filter(|l| !l.is_empty())
+        .collect();
+    all.into_iter().map(str::to_string).collect()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shelf {
+    pub title: String,
+    pub subtitle: String,
+    pub books: Vec<i64>,
+}
+
+/// Máximo de livros numa prateleira; a estante completa mostra todos.
+pub const SHELF_LIMIT: usize = 24;
+
+fn shelf(title: &str, subtitle: String, books: Vec<&Book>) -> Option<Shelf> {
+    (!books.is_empty()).then(|| Shelf {
+        title: title.to_string(),
+        subtitle,
+        books: books.iter().take(SHELF_LIMIT).map(|b| b.id).collect(),
+    })
+}
+
+pub fn plural(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+fn status_shelves(snapshot: &Snapshot) -> Vec<Shelf> {
+    let to_read = filtered(snapshot, &Filter::ToRead, None);
+    let read = filtered(snapshot, &Filter::Read, None);
+    let mut out = Vec::new();
+    out.extend(shelf(
+        "Para ler",
+        plural(to_read.len(), "livro não lido", "livros não lidos"),
+        to_read,
+    ));
+    out.extend(shelf("Lidos", plural(read.len(), "livro", "livros"), read));
+    out
+}
+
+fn collection_shelves(snapshot: &Snapshot) -> Vec<Shelf> {
+    snapshot
+        .collections
+        .iter()
+        .filter_map(|c| {
+            let books = filtered(snapshot, &Filter::Collection(c.id), None);
+            shelf(&c.name, format!("coleção · {}", plural(books.len(), "livro", "livros")), books)
+        })
+        .collect()
+}
+
+/// Início: adicionados recentemente, para ler, lidos e coleções.
+pub fn home_shelves(snapshot: &Snapshot) -> Vec<Shelf> {
+    let mut out = Vec::new();
+    out.extend(shelf(
+        "Adicionados recentemente",
+        "do mais novo para o mais antigo".into(),
+        snapshot.books.iter().collect(),
+    ));
+    out.extend(status_shelves(snapshot));
+    out.extend(collection_shelves(snapshot));
+    out
+}
+
+/// Biblioteca em prateleiras: com filtro ou busca, uma só prateleira com o resultado.
+pub fn library_shelves(snapshot: &Snapshot) -> Vec<Shelf> {
+    let mut out = status_shelves(snapshot);
+    out.extend(collection_shelves(snapshot));
+    out
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Size {
+    #[default]
+    Any,
+    Short,
+    Medium,
+    Long,
+}
+
+impl Size {
+    pub const ALL: [Size; 4] = [Size::Any, Size::Short, Size::Medium, Size::Long];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Size::Any => "Qualquer",
+            Size::Short => "Até 200 p.",
+            Size::Medium => "200 a 400 p.",
+            Size::Long => "Mais de 400 p.",
+        }
+    }
+
+    /// Sem contagem de páginas, o livro só entra em "Qualquer".
+    pub fn accepts(self, pages: Option<i32>) -> bool {
+        match (self, pages.filter(|p| *p > 0)) {
+            (Size::Any, _) => true,
+            (_, None) => false,
+            (Size::Short, Some(p)) => p <= 200,
+            (Size::Medium, Some(p)) => p > 200 && p <= 400,
+            (Size::Long, Some(p)) => p > 400,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Discover {
+    pub size: Size,
+    pub tag: Option<String>,
+    pub language: Option<String>,
+}
+
+/// Sugestões do Descobrir: só não lidos do acervo.
+pub fn discover<'a>(snapshot: &'a Snapshot, want: &Discover) -> Vec<&'a Book> {
+    snapshot
+        .books
+        .iter()
+        .filter(|b| !b.read && want.size.accepts(b.pages))
+        .filter(|b| want.tag.as_ref().is_none_or(|t| b.tags.contains(t)))
+        .filter(|b| want.language.is_none() || b.language == want.language)
+        .collect()
+}
+
+/// Sorteio com semente explícita (testável).
+pub fn pick(ids: &[i64], seed: u64) -> Option<i64> {
+    if ids.is_empty() {
+        return None;
+    }
+    let mixed = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(17);
+    ids.get((mixed % ids.len() as u64) as usize).copied()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Statistics {
+    pub books: usize,
+    pub read: usize,
+    pub files: i64,
+    /// Soma das páginas dos livros lidos que informam a contagem.
+    pub pages_read: i64,
+    pub average_rating: Option<f64>,
+    pub tags: Vec<(String, usize)>,
+    pub authors: Vec<(String, i64)>,
+}
+
+pub fn statistics(snapshot: &Snapshot) -> Statistics {
+    let ratings: Vec<f64> = snapshot.books.iter().filter_map(|b| b.rating).collect();
+    let mut top_tags = tags(snapshot);
+    top_tags.truncate(6);
+    Statistics {
+        books: snapshot.books.len(),
+        read: snapshot.books.iter().filter(|b| b.read).count(),
+        files: snapshot.stats.file_count,
+        pages_read: snapshot
+            .books
+            .iter()
+            .filter(|b| b.read)
+            .filter_map(|b| b.pages)
+            .filter(|p| *p > 0)
+            .map(i64::from)
+            .sum(),
+        average_rating: (!ratings.is_empty()).then(|| ratings.iter().sum::<f64>() / ratings.len() as f64),
+        tags: top_tags,
+        authors: snapshot
+            .stats
+            .top_authors
+            .iter()
+            .take(6)
+            .map(|a| (a.label.clone(), a.count))
+            .collect(),
+    }
+}
+
+/// Clique na estrela `star` (1–5): marca inteira; de novo, meia; mais uma vez, retira a nota.
+pub fn next_rating(current: Option<f64>, star: u8) -> Option<f64> {
+    let full = f64::from(star);
+    match current {
+        Some(value) if value == full => Some(full - 0.5),
+        Some(value) if value == full - 0.5 => None,
+        _ => Some(full),
+    }
+}
+
+/// `4.5` → "4,5"; inteiro sem casa decimal.
+pub fn decimal(value: f64) -> String {
+    let text = format!("{value:.1}");
+    text.strip_suffix(".0").map(str::to_string).unwrap_or_else(|| text.replace('.', ","))
+}
+
+/// `9840` → "9.840".
+pub fn thousands(value: i64) -> String {
+    let digits = value.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    if value < 0 {
+        format!("-{out}")
+    } else {
+        out
+    }
+}
+
+pub fn file_size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    match bytes {
+        b if b < KB => format!("{b} B"),
+        b if b < KB * KB => format!("{} KB", b / KB),
+        b if b < KB * KB * KB => format!("{} MB", decimal(b as f64 / (KB * KB) as f64)),
+        b => format!("{} GB", decimal(b as f64 / (KB * KB * KB) as f64)),
+    }
+}
+
+/// Texto sob a capa numa prateleira.
+pub fn caption(book: &Book) -> String {
+    if let Some(rating) = book.rating {
+        return format!("★ {}", decimal(rating));
+    }
+    match book.pages.filter(|p| *p > 0) {
+        Some(pages) => format!("{pages} p."),
+        None if book.read => "lido".into(),
+        None => "para ler".into(),
+    }
+}
+
+/// Cor da capa de reserva (0–11), estável por título.
+pub fn cover_color(title: &str) -> usize {
+    let hash = title
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    (hash % 12) as usize
+}

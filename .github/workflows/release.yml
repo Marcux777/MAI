@@ -19,6 +19,12 @@ jobs:
       - name: Use bash as /bin/sh
         run: sudo ln -sf bash /bin/sh
 
+      # Interface desktop (GTK4) e o servidor sem tela do teste de widget.
+      - name: Install GTK4
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libgtk-4-bin
+
       - name: Fetch locked dependencies
         run: |
           rustup toolchain install --profile minimal

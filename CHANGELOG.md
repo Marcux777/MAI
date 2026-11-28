@@ -7,6 +7,10 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Interface gráfica em GTK4 (etapa 1): escolha do acervo, Início, Biblioteca, Ficha do livro, Descobrir, Desafios,
+  Estatísticas e Dados, em claro e escuro; busca, nota, lido/não lido, importação por cópia e abrir arquivo.
+
 ### Removed
 - Todo o código Python: backend antigo, interface Qt, testes Python, empacotamento, Docker e Makefile. O projeto fica
   sem interface gráfica até a interface em Rust.

@@ -1,0 +1,721 @@
+//! Janela, estado, navegação e trabalhos em segundo plano.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, VecDeque};
+use std::future::Future;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gtk4 as gtk;
+use gtk::prelude::*;
+use gtk::{gdk, gio, glib};
+use mai_app::{
+    AppDirs, DesktopConfig, ImportResult, ImportStatus, Library, LibraryConfig,
+};
+use mai_core::domain::EditionDetail;
+use mai_desktop_core::{Discover, Filter, Generation, Screen, Snapshot};
+
+use crate::widgets::{self, classed, hbox, label, vbox};
+use crate::{screens, theme};
+
+/// O que a raiz de composição lê do ambiente, uma vez.
+pub struct Environment {
+    pub dirs: AppDirs,
+    /// Só para sugestões de caminhos na tela de escolha.
+    pub lookup: Box<dyn Fn(&str) -> Option<String>>,
+    pub google_key: Option<String>,
+    /// Identificação online nas importações (desligada em testes e capturas).
+    pub online: bool,
+}
+
+/// Tela de escolha do acervo.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Chooser {
+    /// Acervo cujas pastas o usuário está conferindo.
+    pub form: Option<LibraryConfig>,
+}
+
+#[derive(Default)]
+pub(crate) struct Imports {
+    pub queue: VecDeque<PathBuf>,
+    pub running: bool,
+    pub done: usize,
+    pub results: Vec<ImportResult>,
+}
+
+pub(crate) struct State {
+    pub config: DesktopConfig,
+    /// Configuração ilegível: nada é gravado nesta sessão.
+    pub config_broken: bool,
+    pub library: Option<Arc<Library>>,
+    pub snapshot: Option<Rc<Snapshot>>,
+    pub screen: Screen,
+    pub chooser: Chooser,
+    pub busy: bool,
+    pub error: Option<String>,
+    pub filter: Filter,
+    pub full_shelf: bool,
+    pub search: String,
+    pub found: Option<BTreeSet<i64>>,
+    pub discover: Discover,
+    pub detail: Option<Rc<EditionDetail>>,
+    pub book_tab: String,
+    pub imports: Imports,
+}
+
+pub struct App {
+    pub(crate) environment: Environment,
+    pub(crate) window: gtk::Window,
+    pub(crate) state: RefCell<State>,
+    css: gtk::CssProvider,
+    topbar: gtk::Box,
+    content: gtk::Box,
+    status: gtk::Box,
+    tabs: Vec<(Screen, gtk::Button)>,
+    theme_button: gtk::Button,
+    search: gtk::SearchEntry,
+    load: RefCell<Generation>,
+    search_turn: RefCell<Generation>,
+    detail_turn: RefCell<Generation>,
+    /// Trabalhos em segundo plano ainda sem resposta.
+    jobs: Cell<usize>,
+}
+
+impl App {
+    pub fn new(window: gtk::Window, environment: Environment) -> Rc<Self> {
+        let (config, config_broken, error) =
+            match DesktopConfig::load(&environment.dirs.config_file()) {
+                Ok(config) => (config, false, None),
+                Err(e) => (DesktopConfig::default(), true, Some(e.message())),
+            };
+        let css = theme::install();
+        theme::apply(&css, config.dark.unwrap_or(true));
+
+        let topbar = classed(hbox(6), &["topbar"]);
+        let brand = hbox(10);
+        let logo = classed(gtk::Label::new(Some("◆")), &["logo"]);
+        logo.set_valign(gtk::Align::Center);
+        brand.append(&logo);
+        brand.append(&classed(gtk::Label::new(Some("MAI")), &["brand"]));
+        brand.set_margin_end(14);
+        topbar.append(&brand);
+        let tabs: Vec<(Screen, gtk::Button)> = Screen::TABS
+            .iter()
+            .map(|screen| {
+                let button = classed(gtk::Button::with_label(screen.label()), &["nav"]);
+                button.set_widget_name(&format!("tab-{}", screen.label()));
+                topbar.append(&button);
+                (*screen, button)
+            })
+            .collect();
+        let search = gtk::SearchEntry::new();
+        search.set_placeholder_text(Some("Título, autor ou ISBN"));
+        search.set_hexpand(true);
+        search.set_halign(gtk::Align::End);
+        search.set_width_chars(24);
+        search.set_valign(gtk::Align::Center);
+        search.set_widget_name("search");
+        topbar.append(&search);
+        let theme_button = gtk::Button::new();
+        theme_button.set_valign(gtk::Align::Center);
+        theme_button.set_tooltip_text(Some("Alternar claro e escuro"));
+        topbar.append(&theme_button);
+
+        let root = vbox(0);
+        let content = vbox(0);
+        content.set_vexpand(true);
+        let status = vbox(0);
+        root.append(&topbar);
+        root.append(&content);
+        root.append(&status);
+        window.add_css_class("mai");
+        window.set_title(Some("MAI"));
+        window.set_child(Some(&root));
+
+        let app = Rc::new(App {
+            environment,
+            window,
+            state: RefCell::new(State {
+                config,
+                config_broken,
+                library: None,
+                snapshot: None,
+                screen: Screen::Home,
+                chooser: Chooser::default(),
+                busy: false,
+                error,
+                filter: Filter::All,
+                full_shelf: false,
+                search: String::new(),
+                found: None,
+                discover: Discover::default(),
+                detail: None,
+                book_tab: "geral".into(),
+                imports: Imports::default(),
+            }),
+            css,
+            topbar,
+            content,
+            status,
+            tabs,
+            theme_button,
+            search,
+            load: RefCell::default(),
+            search_turn: RefCell::default(),
+            detail_turn: RefCell::default(),
+            jobs: Cell::new(0),
+        });
+        app.connect();
+        app.render();
+        app
+    }
+
+    /// Todo trabalho assíncrono passa por aqui, para a tela saber se já assentou.
+    fn background(self: &Rc<Self>, work: impl Future<Output = ()> + 'static) {
+        self.jobs.set(self.jobs.get() + 1);
+        let app = Rc::clone(self);
+        glib::spawn_future_local(async move {
+            work.await;
+            app.jobs.set(app.jobs.get() - 1);
+        });
+    }
+
+    fn connect(self: &Rc<Self>) {
+        for (screen, button) in &self.tabs {
+            let (weak, screen) = (Rc::downgrade(self), *screen);
+            button.connect_clicked(move |_| {
+                if let Some(app) = weak.upgrade() {
+                    app.go(screen);
+                }
+            });
+        }
+        let weak = Rc::downgrade(self);
+        self.theme_button.connect_clicked(move |_| {
+            if let Some(app) = weak.upgrade() {
+                let dark = !app.dark();
+                app.set_dark(dark);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        // `search-changed` já espera a pausa na digitação.
+        self.search.connect_search_changed(move |entry| {
+            if let Some(app) = weak.upgrade() {
+                app.run_search(entry.text().to_string());
+            }
+        });
+        let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+        let weak = Rc::downgrade(self);
+        drop.connect_drop(move |_, value, _, _| {
+            let (Some(app), Ok(list)) = (weak.upgrade(), value.get::<gdk::FileList>()) else {
+                return false;
+            };
+            let paths: Vec<PathBuf> = list.files().iter().filter_map(|f| f.path()).collect();
+            app.enqueue(paths)
+        });
+        self.window.add_controller(drop);
+    }
+
+    pub(crate) fn library(&self) -> Option<Arc<Library>> {
+        self.state.borrow().library.clone()
+    }
+
+    pub(crate) fn dark(&self) -> bool {
+        self.state.borrow().config.dark.unwrap_or(true)
+    }
+
+    pub fn set_dark(self: &Rc<Self>, dark: bool) {
+        self.state.borrow_mut().config.dark = Some(dark);
+        theme::apply(&self.css, dark);
+        self.save_config();
+        self.render();
+    }
+
+    fn save_config(self: &Rc<Self>) {
+        let (config, broken) = {
+            let state = self.state.borrow();
+            (state.config.clone(), state.config_broken)
+        };
+        if broken {
+            return;
+        }
+        let path = self.environment.dirs.config_file();
+        let app = Rc::clone(self);
+        self.background(async move {
+            if let Ok(Err(e)) = gio::spawn_blocking(move || config.save(&path)).await {
+                app.fail(e.message());
+            }
+        });
+    }
+
+    pub(crate) fn fail(self: &Rc<Self>, message: String) {
+        self.state.borrow_mut().error = Some(message);
+        self.render();
+    }
+
+    /// Abre o acervo já escolhido antes, se houver. Nada é escolhido sozinho.
+    pub fn start(self: &Rc<Self>) {
+        let configured = self.state.borrow().config.library.clone();
+        if let Some(config) = configured {
+            self.open(config);
+        }
+    }
+
+    /// Abre ou cria fora da thread da interface e passa a usar o resultado.
+    fn acquire(
+        self: &Rc<Self>,
+        work: impl FnOnce(&AppDirs) -> Result<Library, mai_app::AppError> + Send + 'static,
+    ) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.busy || state.imports.running {
+                return;
+            }
+            state.busy = true;
+            state.error = None;
+            // A trava do acervo anterior é solta antes de abrir outro.
+            state.library = None;
+            state.snapshot = None;
+            state.detail = None;
+        }
+        self.render();
+        let app = Rc::clone(self);
+        let dirs = self.environment.dirs.clone();
+        self.background(async move {
+            let opened = gio::spawn_blocking(move || work(&dirs)).await;
+            app.state.borrow_mut().busy = false;
+            match opened {
+                Ok(Ok(library)) => app.use_library(library),
+                Ok(Err(e)) => app.fail(e.message()),
+                Err(_) => app.fail("Falha interna ao abrir o acervo.".into()),
+            }
+        });
+    }
+
+    pub(crate) fn open(self: &Rc<Self>, config: LibraryConfig) {
+        self.acquire(move |dirs| Library::open(dirs, config));
+    }
+
+    pub(crate) fn create(self: &Rc<Self>, db_path: PathBuf) {
+        self.acquire(move |dirs| Library::create(dirs, db_path));
+    }
+
+    pub fn use_library(self: &Rc<Self>, library: Library) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.config.library = Some(library.config().clone());
+            state.library = Some(Arc::new(library));
+            state.chooser = Chooser::default();
+            state.screen = Screen::Home;
+            state.filter = Filter::All;
+            state.discover = Discover::default();
+            state.found = None;
+            state.search.clear();
+            state.error = None;
+        }
+        self.search.set_text("");
+        self.save_config();
+        self.refresh();
+    }
+
+    /// Fecha o acervo atual e volta à tela de escolha.
+    pub(crate) fn choose_again(self: &Rc<Self>) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.imports.running {
+                state.error = Some("Espere a importação terminar para trocar de acervo.".into());
+            } else {
+                state.library = None;
+                state.snapshot = None;
+                state.detail = None;
+                state.chooser = Chooser::default();
+                state.error = None;
+            }
+        }
+        self.render();
+    }
+
+    /// Relê o acervo (e a ficha aberta).
+    pub(crate) fn refresh(self: &Rc<Self>) {
+        let Some(library) = self.library() else { return };
+        let ticket = self.load.borrow_mut().next();
+        let search = self.state.borrow().search.clone();
+        self.render();
+        let app = Rc::clone(self);
+        self.background(async move {
+            let read = gio::spawn_blocking(move || {
+                let found = (!search.is_empty()).then(|| library.search(&search)).transpose()?;
+                Ok::<_, mai_app::AppError>((library.snapshot()?, found))
+            })
+            .await;
+            if !app.load.borrow().is_current(ticket) {
+                return;
+            }
+            match read {
+                Ok(Ok((snapshot, found))) => {
+                    {
+                        let mut state = app.state.borrow_mut();
+                        state.snapshot = Some(Rc::new(snapshot));
+                        if !state.search.is_empty() && found.is_some() {
+                            state.found = found;
+                        }
+                    }
+                    let screen = app.state.borrow().screen;
+                    if let Screen::Book(id) = screen {
+                        app.load_detail(id);
+                    }
+                    app.render();
+                }
+                Ok(Err(e)) => app.fail(e.message()),
+                Err(_) => app.fail("Falha interna ao ler o acervo.".into()),
+            }
+        });
+    }
+
+    pub fn go(self: &Rc<Self>, screen: Screen) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.screen != screen {
+                state.error = None;
+            }
+            if let Screen::Book(id) = screen {
+                if state.detail.as_ref().is_none_or(|d| d.edition_id != id) {
+                    state.detail = None;
+                    state.book_tab = "geral".into();
+                }
+            }
+            state.screen = screen;
+        }
+        if let Screen::Book(id) = screen {
+            self.load_detail(id);
+        }
+        self.render();
+    }
+
+    fn load_detail(self: &Rc<Self>, id: i64) {
+        let Some(library) = self.library() else { return };
+        let ticket = self.detail_turn.borrow_mut().next();
+        let app = Rc::clone(self);
+        self.background(async move {
+            let read = gio::spawn_blocking(move || library.detail(id)).await;
+            if !app.detail_turn.borrow().is_current(ticket) {
+                return;
+            }
+            match read {
+                Ok(Ok(detail)) => {
+                    app.state.borrow_mut().detail = Some(Rc::new(detail));
+                    app.render();
+                }
+                Ok(Err(e)) => app.fail(e.message()),
+                Err(_) => app.fail("Falha interna ao ler o livro.".into()),
+            }
+        });
+    }
+
+    fn run_search(self: &Rc<Self>, text: String) {
+        let text = text.trim().to_string();
+        let ticket = self.search_turn.borrow_mut().next();
+        {
+            let mut state = self.state.borrow_mut();
+            if state.search == text {
+                return;
+            }
+            state.search = text.clone();
+            if text.is_empty() {
+                state.found = None;
+            }
+        }
+        if text.is_empty() {
+            self.render();
+            return;
+        }
+        let Some(library) = self.library() else { return };
+        let app = Rc::clone(self);
+        self.background(async move {
+            let found = gio::spawn_blocking(move || library.search(&text)).await;
+            if !app.search_turn.borrow().is_current(ticket) {
+                return;
+            }
+            match found {
+                Ok(Ok(ids)) => {
+                    app.state.borrow_mut().found = Some(ids);
+                    app.go(Screen::Library);
+                }
+                Ok(Err(e)) => app.fail(e.message()),
+                Err(_) => app.fail("Falha interna na busca.".into()),
+            }
+        });
+    }
+
+    /// Grava nota ou estado de leitura e relê.
+    pub(crate) fn write(
+        self: &Rc<Self>,
+        work: impl FnOnce(&Library) -> Result<(), mai_app::AppError> + Send + 'static,
+    ) {
+        let Some(library) = self.library() else { return };
+        let app = Rc::clone(self);
+        self.background(async move {
+            match gio::spawn_blocking(move || work(&library)).await {
+                Ok(Ok(())) => app.refresh(),
+                Ok(Err(e)) => app.fail(e.message()),
+                Err(_) => app.fail("Falha interna ao gravar.".into()),
+            }
+        });
+    }
+
+    pub(crate) fn open_file(self: &Rc<Self>, file_id: i64) {
+        let Some(library) = self.library() else { return };
+        let app = Rc::clone(self);
+        self.background(async move {
+            match gio::spawn_blocking(move || library.openable_file(file_id)).await {
+                Ok(Ok(path)) => app.launch(&path),
+                Ok(Err(refusal)) => app.fail(refusal.message().into()),
+                Err(_) => app.fail("Falha interna ao abrir o arquivo.".into()),
+            }
+        });
+    }
+
+    /// Abre no app do sistema, por URI (sem shell).
+    pub(crate) fn launch(self: &Rc<Self>, path: &std::path::Path) {
+        let uri = gio::File::for_path(path).uri();
+        if gio::AppInfo::launch_default_for_uri(&uri, gio::AppLaunchContext::NONE).is_err() {
+            self.fail("Nenhum aplicativo do sistema abriu esse item.".into());
+        }
+    }
+
+    pub(crate) fn pick_files(self: &Rc<Self>) {
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some("Livros (EPUB, PDF, MOBI, AZW)"));
+        for suffix in ["epub", "pdf", "mobi", "azw", "azw3"] {
+            filter.add_suffix(suffix);
+        }
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        let dialog = gtk::FileDialog::builder()
+            .title("Adicionar livros (os originais não são movidos)")
+            .filters(&filters)
+            .build();
+        let weak = Rc::downgrade(self);
+        dialog.open_multiple(Some(&self.window), gio::Cancellable::NONE, move |chosen| {
+            let (Some(app), Ok(list)) = (weak.upgrade(), chosen) else { return };
+            let paths = (0..list.n_items())
+                .filter_map(|i| list.item(i).and_downcast::<gio::File>())
+                .filter_map(|f| f.path())
+                .collect();
+            app.enqueue(paths);
+        });
+    }
+
+    /// Acrescenta à fila de importação e começa, se parada.
+    pub fn enqueue(self: &Rc<Self>, paths: Vec<PathBuf>) -> bool {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.library.is_none() || paths.is_empty() {
+                return false;
+            }
+            if !state.imports.running {
+                state.imports.done = 0;
+                state.imports.results.clear();
+            }
+            state.imports.queue.extend(paths);
+        }
+        self.pump();
+        true
+    }
+
+    fn pump(self: &Rc<Self>) {
+        let next = {
+            let mut state = self.state.borrow_mut();
+            if state.imports.running {
+                None
+            } else {
+                let next = state.imports.queue.pop_front();
+                state.imports.running = next.is_some();
+                next.zip(state.library.clone())
+            }
+        };
+        self.render_status();
+        let Some((path, library)) = next else { return };
+        let app = Rc::clone(self);
+        let online = self.environment.online;
+        let key = self.environment.google_key.clone();
+        self.background(async move {
+            let source = path.clone();
+            let result = gio::spawn_blocking(move || {
+                let extractor = mai_app::local_extractor();
+                let providers = if online { mai_app::online_providers(key) } else { Vec::new() };
+                let refs: Vec<_> = providers.iter().map(|p| p.as_ref()).collect();
+                library.import_file(&path, &extractor, &refs)
+            })
+            .await
+            .unwrap_or(ImportResult {
+                source,
+                status: ImportStatus::Failed("Falha interna ao importar.".into()),
+            });
+            let more = {
+                let mut state = app.state.borrow_mut();
+                state.imports.running = false;
+                state.imports.done += 1;
+                state.imports.results.push(result);
+                !state.imports.queue.is_empty()
+            };
+            if more {
+                app.pump();
+            } else {
+                app.render_status();
+                app.refresh();
+            }
+        });
+    }
+
+    fn render_status(self: &Rc<Self>) {
+        while let Some(child) = self.status.first_child() {
+            self.status.remove(&child);
+        }
+        let state = self.state.borrow();
+        let imports = &state.imports;
+        let pending = imports.queue.len() + usize::from(imports.running);
+        if pending == 0 && imports.results.is_empty() {
+            return;
+        }
+        let bar = classed(vbox(6), &["statusbar"]);
+        bar.set_widget_name("import-status");
+        let head = hbox(12);
+        let count = |wanted: fn(&ImportStatus) -> bool| {
+            imports.results.iter().filter(|r| wanted(&r.status)).count()
+        };
+        let summary = format!(
+            "{} adicionados · {} já estavam · {} com falha",
+            count(|s| *s == ImportStatus::Added),
+            count(|s| *s == ImportStatus::AlreadyThere),
+            count(|s| matches!(s, ImportStatus::Failed(_)))
+        );
+        let text = if pending > 0 {
+            format!("Importando {} de {} · {summary}", imports.done + 1, imports.done + pending)
+        } else {
+            format!("Importação concluída: {summary}")
+        };
+        let line = label(&text, &["strong"]);
+        line.set_hexpand(true);
+        head.append(&line);
+        if pending == 0 {
+            let weak = Rc::downgrade(self);
+            head.append(&widgets::button("Fechar", &[], move || {
+                if let Some(app) = weak.upgrade() {
+                    app.state.borrow_mut().imports.results.clear();
+                    app.render_status();
+                }
+            }));
+        }
+        bar.append(&head);
+        if pending > 0 {
+            let progress = gtk::ProgressBar::new();
+            progress.set_fraction(imports.done as f64 / (imports.done + pending) as f64);
+            bar.append(&progress);
+        }
+        for result in imports
+            .results
+            .iter()
+            .rev()
+            .filter_map(|r| match &r.status {
+                ImportStatus::Failed(why) => Some((r.source.file_name(), why)),
+                _ => None,
+            })
+            .take(4)
+        {
+            let name = result.0.map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            bar.append(&label(&format!("{name}: {}", result.1), &["small", "muted"]));
+        }
+        self.status.append(&bar);
+    }
+
+    /// Reconstrói a tela atual a partir do estado.
+    pub(crate) fn render(self: &Rc<Self>) {
+        let page = screens::build(self);
+        while let Some(child) = self.content.first_child() {
+            self.content.remove(&child);
+        }
+        self.content.append(&page);
+        let (open, current) = {
+            let state = self.state.borrow();
+            (state.library.is_some(), state.screen.tab())
+        };
+        for (screen, button) in &self.tabs {
+            button.set_sensitive(open);
+            if open && *screen == current {
+                button.add_css_class("active");
+            } else {
+                button.remove_css_class("active");
+            }
+        }
+        self.search.set_sensitive(open);
+        self.theme_button.set_label(if self.dark() { "☀" } else { "☾" });
+        self.topbar.set_visible(true);
+        self.render_status();
+    }
+
+    /// Há trabalho em segundo plano que ainda vai mudar a tela?
+    pub fn settled(&self) -> bool {
+        let state = self.state.borrow();
+        let waiting_detail = matches!(state.screen, Screen::Book(id)
+            if state.detail.as_ref().is_none_or(|d| d.edition_id != id));
+        self.jobs.get() == 0
+            && !state.busy
+            && !state.imports.running
+            && (state.library.is_none() || (state.snapshot.is_some() && !waiting_detail))
+    }
+
+    pub fn window(&self) -> &gtk::Window {
+        &self.window
+    }
+
+    pub fn error_message(&self) -> Option<String> {
+        self.state.borrow().error.clone()
+    }
+
+    /// Deixa o laço do GLib trabalhar até a tela assentar (testes e capturas).
+    pub fn pump_until_settled(&self, extra: Duration) -> bool {
+        let context = glib::MainContext::default();
+        let start = std::time::Instant::now();
+        while !self.settled() {
+            context.iteration(false);
+            if start.elapsed() > Duration::from_secs(30) {
+                return false;
+            }
+        }
+        let after = std::time::Instant::now();
+        while after.elapsed() < extra {
+            context.iteration(false);
+        }
+        true
+    }
+}
+
+/// PNG do conteúdo da janela, desenhado pelo próprio GTK.
+#[cfg(feature = "shots")]
+pub fn capture(window: &gtk::Window, path: &std::path::Path) -> Result<(), String> {
+    use gtk::gsk;
+    let paintable = gtk::WidgetPaintable::new(Some(window));
+    // O conteúdo só fica disponível depois do próximo quadro.
+    let context = glib::MainContext::default();
+    let start = std::time::Instant::now();
+    let node = loop {
+        let (width, height) = (f64::from(window.width()), f64::from(window.height()));
+        let snapshot = gtk::Snapshot::new();
+        paintable.snapshot(&snapshot, width, height);
+        if let Some(node) = snapshot.to_node() {
+            break node;
+        }
+        if start.elapsed() > Duration::from_secs(5) {
+            return Err("nada desenhado".into());
+        }
+        window.queue_draw();
+        context.iteration(false);
+    };
+    let renderer: gsk::Renderer = window.renderer().ok_or("sem renderizador")?;
+    renderer
+        .render_texture(&node, None)
+        .save_to_png(path)
+        .map_err(|e| e.to_string())
+}
