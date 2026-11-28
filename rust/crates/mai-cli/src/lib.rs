@@ -1,9 +1,9 @@
 //! Composition root of the Rust binaries.
 //!
-//! Process-exclusion note (C3): `mai-import` (including `--watch`) and `mai-organize
-//! apply|rollback` take the same `<db_dir>/.mai-worker.lock` flock as `mai-api`; with the API
-//! running they are refused (`worker_lock_held`). Use `POST /import/scan` or the organize routes
-//! of the running API instead; a live `mai-import --watch` likewise prevents `mai-api` from starting.
+//! Process exclusion (A0, §A0 item 2): every binary holds `flock(LOCK_EX)` on the DATABASE FILE
+//! for its whole life (`mai_runtime::catalog`), so with `mai-api` running any other entry on the
+//! same database is refused (`db_locked`, exit 3), read-only commands included; only
+//! `mai-init-db --check` works (inspection by copy, no lock). Use the API routes instead.
 
 use mai_api::{
     auth::{is_loopback_addrs, AuthState},
@@ -23,11 +23,19 @@ pub mod listen_fd;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
+/// A0: every binary opens its database ONLY here, through `mai_runtime::catalog` (§A0): no
+/// implicit path, nothing created (only `mai-init-db --create` creates), lock on the database
+/// file before SQLite opens it, structural changes only with `MAI_AUTHORIZE_DB_UPGRADE` and a
+/// verified backup in `MAI_BACKUP_DIR`. A refusal is a [`mai_runtime::catalog::CatalogError`]
+/// (sanitized event and exit code, see [`finish`]).
 pub fn pool(cfg: &ApiConfig) -> Result<Arc<DbPool>, Error> {
-    if let Some(parent) = cfg.db_path.parent() {
-        std::fs::create_dir_all(parent)?;
+    let req = mai_runtime::catalog::OpenRequest::from_env(cfg.db_path.clone());
+    let catalog = mai_runtime::catalog::open(&req)?;
+    if catalog.backup.is_some() {
+        log_event("INFO", "db_backup_verified");
+        log_event("INFO", "db_upgraded");
     }
-    Ok(Arc::new(DbPool::open(&cfg.db_path, 4)?))
+    Ok(catalog.pool)
 }
 
 pub fn providers() -> Vec<Arc<dyn MetadataProvider>> {
@@ -100,12 +108,7 @@ pub async fn serve_on(mut cfg: ApiConfig, listener: tokio::net::TcpListener) -> 
                 max_attempts: cfg.task_max_attempts,
                 ..Default::default()
             },
-        )
-        .inspect_err(|e| {
-            if matches!(e, mai_runtime::error::RuntimeError::WorkerLockHeld) {
-                log_event("ERROR", "worker_lock_held");
-            }
-        })?,
+        )?,
     );
     // Boot order: `TaskQueueRuntime::start` ran `boot_reconcile` above while the watcher had no
     // paths, so no `watcher_state` is restored there; the watcher is started here from the
@@ -160,26 +163,6 @@ pub async fn serve_on(mut cfg: ApiConfig, listener: tokio::net::TcpListener) -> 
     Ok(())
 }
 
-/// Cross-process exclusion (spec item 12): commands that ingest or move files take the same
-/// `<db_dir>/.mai-worker.lock` flock as `mai-api`'s task queue. A live owner (running API with its
-/// watcher, ingestion and worker, or another CLI) is refused explicitly instead of racing with it.
-pub fn exclusive_worker_lock(
-    pool: &mai_db::DbPool,
-) -> Result<mai_runtime::lock::InstanceFlock, Error> {
-    let lock_path = pool
-        .db_path()
-        .parent()
-        .map(|p| p.join(".mai-worker.lock"))
-        .unwrap_or_else(|| std::path::PathBuf::from(".mai-worker.lock"));
-    mai_runtime::lock::InstanceFlock::try_acquire(&lock_path).map_err(|e| match e {
-        mai_runtime::error::RuntimeError::WorkerLockHeld => {
-            log_event("ERROR", "worker_lock_held");
-            "outra instância (mai-api, mai-organize ou mai-import) detém o lock do banco; encerre-a antes".into()
-        }
-        other => other.into(),
-    })
-}
-
 /// N16.1: `api_listening` carries the port ACTUALLY bound (with `--port 0` the kernel picks an
 /// ephemeral one), so a supervising process (the Qt `ManagedBackend`) can learn it from the child.
 /// Only the number: no host, path or secret (spec rev. 12, N16.1).
@@ -207,19 +190,46 @@ pub fn log_event(level: &str, event: &str) {
     eprintln!("{}", serde_json::json!({"level": level, "event": event}));
 }
 
+/// M6 (spec §A0 item 4): keys a `.env` never provides. The authorization of a structural change
+/// and its backup folder count only from the environment of the process.
+const PROCESS_ENV_ONLY: [&str; 2] = ["MAI_AUTHORIZE_DB_UPGRADE", "MAI_BACKUP_DIR"];
+
+/// Loads `.env` of the current folder without overriding the process environment (as
+/// `dotenvy::from_path`), except the keys of [`PROCESS_ENV_ONLY`], which are ignored
+/// (`dotenv_key_ignored`). An invalid `.env` sets nothing (`invalid_dotenv`).
 pub fn bootstrap() -> Result<(), Error> {
-    match dotenvy::from_path(".env") {
-        Ok(()) => {}
-        Err(dotenvy::Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {}
+    let bytes = match std::fs::read(".env") {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(_) => return Err("invalid_dotenv".into()),
-    }
+    };
+    // N2: a leading UTF-8 BOM is dropped, as `dotenvy::from_path` does
+    let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    let entries: Vec<(String, String)> =
+        dotenvy::Iter::new(body).collect::<Result<_, _>>().map_err(|_| "invalid_dotenv")?;
     log_event("INFO", "process_started");
+    let mut ignored = false;
+    for (key, value) in entries {
+        if PROCESS_ENV_ONLY.contains(&key.as_str()) {
+            ignored = true;
+        } else if std::env::var_os(&key).is_none() {
+            std::env::set_var(key, value);
+        }
+    }
+    if ignored {
+        log_event("WARN", "dotenv_key_ignored");
+    }
     Ok(())
 }
 
 pub fn finish(result: Result<(), Error>) {
     match result {
         Ok(()) => log_event("INFO", "process_completed"),
+        Err(err) if err.downcast_ref::<mai_runtime::catalog::CatalogError>().is_some() => {
+            let c = *err.downcast_ref::<mai_runtime::catalog::CatalogError>().expect("checked");
+            log_event("ERROR", c.code);
+            std::process::exit(c.exit_code);
+        }
         Err(_) => {
             log_event("ERROR", "operation_failed");
             std::process::exit(1);

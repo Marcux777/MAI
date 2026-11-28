@@ -31,23 +31,42 @@
 //! - Resuming after a boot reconcile depends on a user action (new `apply`/`rollback`).
 //! - Ops not selected by `apply --status` are closed as `skipped` (`not_selected`).
 //! - A manifest with `reverted`/`rolling_back` ops cannot be applied again; re-run `preview`.
+#[cfg(not(target_os = "linux"))]
+compile_error!("mai-runtime is Linux-only: openat2, renameat2, flock, prctl, close_range, /proc/self (MP-1)");
 
+#[cfg(target_os = "linux")]
+pub mod catalog;
+#[cfg(target_os = "linux")]
 pub mod disk_delete;
+#[cfg(target_os = "linux")]
 pub mod error;
+#[cfg(target_os = "linux")]
 pub mod failpoints;
+#[cfg(target_os = "linux")]
 pub mod fs_anchored;
+#[cfg(target_os = "linux")]
 pub mod ingest;
+#[cfg(target_os = "linux")]
 pub mod lock;
+#[cfg(target_os = "linux")]
 pub mod organizer;
+#[cfg(target_os = "linux")]
 pub mod protection;
+#[cfg(target_os = "linux")]
 pub mod queue;
+#[cfg(target_os = "linux")]
 pub mod watcher;
 
+#[cfg(target_os = "linux")]
 pub use error::RuntimeError;
+#[cfg(target_os = "linux")]
 pub use fs_anchored::{
     open_regular_in_roots, unlink_catalogued_in_roots, unlink_verified_in_roots,
     verify_trusted_dir, AuthorizedRoots, FileIdentity, StagedUploadFile,
 };
-pub use lock::{InstanceFlock, OperationLock};
+#[cfg(target_os = "linux")]
+pub use lock::OperationLock;
+#[cfg(target_os = "linux")]
 pub use queue::{TaskQueueConfig, TaskQueueRuntime};
+#[cfg(target_os = "linux")]
 pub use watcher::WatcherManager;

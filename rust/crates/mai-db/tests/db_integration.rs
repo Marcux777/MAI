@@ -9,11 +9,36 @@ use mai_db::organize::SqliteOrganizeStore;
 use mai_db::schema::SCHEMA_SQL;
 use mai_db::tasks::SqliteTaskStore;
 use mai_db::{DbPool, SqliteBookRepository};
+use mai_db::schema::InitMode;
+use mai_db::CatalogLock;
 use rusqlite::{params, Connection};
 use tempfile::TempDir;
 
+/// A0: `DbPool::open` only takes the proof of lock. Tests take a REAL `flock` on the file
+/// (`File::try_lock`) and build the proof the way `mai_runtime::catalog` does; `Fresh` applies
+/// the schema/migrations, `NoChanges` opens without DDL.
+fn locked_pool(path: &std::path::Path, readers: usize, mode: InitMode) -> DbPool {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path)
+        .unwrap();
+    file.try_lock().expect("flock");
+    let m = file.metadata().unwrap();
+    let lock = CatalogLock::__from_catalog(file.into(), path.to_path_buf(), m.dev(), m.ino());
+    DbPool::open(Arc::new(lock), readers, mode).unwrap()
+}
+
+fn fresh_pool(path: &std::path::Path, readers: usize) -> DbPool {
+    locked_pool(path, readers, InitMode::Fresh)
+}
+
 #[test]
-fn opens_legacy_db_creates_verified_backup_and_migrates_fts_and_columns() {
+fn opens_legacy_db_migrates_fts_and_columns() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("legacy.db");
 
@@ -69,16 +94,9 @@ fn opens_legacy_db_creates_verified_backup_and_migrates_fts_and_columns() {
         .unwrap();
     }
 
-    let pool = DbPool::open(&db_path, 2).unwrap();
-    let backup = pool.last_backup_path().expect("backup should be created");
-    assert!(backup.exists());
-
-    // Verify backup integrity
-    let bconn = Connection::open(backup).unwrap();
-    let ok: String = bconn
-        .query_row("PRAGMA integrity_check;", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(ok, "ok");
+    // A0: the verified backup is no longer made here (never next to the database): it is the
+    // job of `mai_runtime::catalog` (item 6), tested in `mai-runtime/tests/a0_catalog.rs`.
+    let pool = fresh_pool(&db_path, 2);
 
     // Verify FTS was rebuilt and old term is searchable
     let search = SqliteSearchIndex::new(&pool);
@@ -94,17 +112,18 @@ fn opens_legacy_db_creates_verified_backup_and_migrates_fts_and_columns() {
     assert_eq!(rows.len(), 1);
     assert!(rows[0].added_at.as_deref().unwrap().starts_with("2024-01-01T12:00:00"));
 
-    // Verify idempotency on second open (no extra backup)
+    // Idempotency: once migrated, the database opens with NO structural change at all
     drop(pool);
-    let pool2 = DbPool::open(&db_path, 2).unwrap();
-    assert!(pool2.last_backup_path().is_none());
+    let pool2 = locked_pool(&db_path, 2, InitMode::NoChanges);
+    let search = SqliteSearchIndex::new(&pool2);
+    assert_eq!(search.search_edition_ids("alpha", 10).unwrap(), vec![1]);
 }
 
 #[test]
 fn fts_rename_title_author_tag_removes_old_terms() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("fts.db");
-    let pool = DbPool::open(&db_path, 2).unwrap();
+    let pool = fresh_pool(&db_path, 2);
 
     pool.write_immediate(|conn| {
         conn.execute(
@@ -164,7 +183,7 @@ fn fts_rename_title_author_tag_removes_old_terms() {
 fn concurrent_readers_and_writer_succeed_without_busy_errors() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("concurrent.db");
-    let pool = Arc::new(DbPool::open(&db_path, 4).unwrap());
+    let pool = Arc::new(fresh_pool(&db_path, 4));
 
     let writer_pool = Arc::clone(&pool);
     let writer = thread::spawn(move || {
@@ -214,7 +233,7 @@ fn concurrent_readers_and_writer_succeed_without_busy_errors() {
 fn collections_enforce_root_uniqueness_and_missing_parent_404() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("collections.db");
-    let pool = DbPool::open(&db_path, 2).unwrap();
+    let pool = fresh_pool(&db_path, 2);
     let repo = SqliteBookRepository::new(&pool);
 
     let root = repo.create_collection("Sci-Fi", None).unwrap();
@@ -238,7 +257,7 @@ fn collections_enforce_root_uniqueness_and_missing_parent_404() {
 fn goodreads_sync_respects_dry_run_and_persists_when_disabled() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("goodreads.db");
-    let pool = DbPool::open(&db_path, 2).unwrap();
+    let pool = fresh_pool(&db_path, 2);
     let repo = SqliteBookRepository::new(&pool);
 
     let csv = b"Book Id,Title,Author,ISBN,My Rating,Bookshelves,Exclusive Shelf\n\
@@ -286,7 +305,7 @@ fn goodreads_sync_respects_dry_run_and_persists_when_disabled() {
 fn review_queue_validation_tasks_and_organize_store_work() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("misc.db");
-    let pool = DbPool::open(&db_path, 2).unwrap();
+    let pool = fresh_pool(&db_path, 2);
     let repo = SqliteBookRepository::new(&pool);
 
     // Seed work + edition + identify_result at 0.845 (in [0.65, 0.85))
@@ -363,44 +382,10 @@ fn review_queue_validation_tasks_and_organize_store_work() {
 }
 
 #[test]
-fn backup_integrity_failure_aborts_and_leaves_legacy_db_untouched() {
-    let dir = TempDir::new().unwrap();
-    let db_path = dir.path().join("legacy_abort.db");
-    {
-        let conn = Connection::open(&db_path).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE work (id INTEGER PRIMARY KEY, title TEXT NOT NULL, sort_title TEXT);
-             CREATE TABLE edition (id INTEGER PRIMARY KEY, work_id INTEGER NOT NULL, title TEXT);
-             CREATE VIRTUAL TABLE search USING fts5(title, authors, series, publisher, tags, content='', tokenize='unicode61 remove_diacritics 2');
-             INSERT INTO work(id, title, sort_title) VALUES (1, 'Untouched', 'untouched');
-             INSERT INTO edition(id, work_id, title) VALUES (1, 1, 'Untouched');",
-        )
-        .unwrap();
-    }
-    let before_bytes = std::fs::read(&db_path).unwrap();
-
-    let err = mai_db::schema::open_and_init_with_checker(&db_path, |_| {
-        Err(PortError::Storage("simulated integrity_check failure".to_string()))
-    })
-    .unwrap_err();
-    assert!(err.to_string().contains("simulated integrity_check failure"));
-
-    // Original DB bytes remain identical and no .bak.* file is left behind
-    let after_bytes = std::fs::read(&db_path).unwrap();
-    assert_eq!(before_bytes, after_bytes);
-    let backups: Vec<_> = std::fs::read_dir(dir.path())
-        .unwrap()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_name().to_string_lossy().contains(".bak."))
-        .collect();
-    assert!(backups.is_empty());
-}
-
-#[test]
 fn review_pending_bounds_exclude_0_85_unless_inclusive() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("review_bounds.db");
-    let pool = DbPool::open(&db_path, 2).unwrap();
+    let pool = fresh_pool(&db_path, 2);
     let repo = SqliteBookRepository::new(&pool);
 
     pool.write_immediate(|conn| {
@@ -431,7 +416,7 @@ fn review_pending_bounds_exclude_0_85_unless_inclusive() {
 fn list_books_fts_with_multiple_authors_and_tags_does_not_duplicate() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("fts_dedup.db");
-    let pool = DbPool::open(&db_path, 2).unwrap();
+    let pool = fresh_pool(&db_path, 2);
     let repo = SqliteBookRepository::new(&pool);
 
     pool.write_immediate(|conn| {
@@ -476,7 +461,7 @@ fn list_books_fts_with_multiple_authors_and_tags_does_not_duplicate() {
 fn goodreads_sync_covers_all_10_options_and_match_precedence() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("goodreads_full.db");
-    let pool = DbPool::open(&db_path, 2).unwrap();
+    let pool = fresh_pool(&db_path, 2);
     let repo = SqliteBookRepository::new(&pool);
 
     // Seed two books: one with GOODREADS id=101 already marked read/rating=4, one matched only by title+author
@@ -567,7 +552,7 @@ fn goodreads_sync_covers_all_10_options_and_match_precedence() {
 fn fts_work_mutation_reindexes_all_sibling_editions() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("siblings.db");
-    let pool = DbPool::open(&db_path, 2).unwrap();
+    let pool = fresh_pool(&db_path, 2);
     let repo = SqliteBookRepository::new(&pool);
     let search = SqliteSearchIndex::new(&pool);
 
@@ -621,7 +606,7 @@ fn fts_work_mutation_reindexes_all_sibling_editions() {
 fn write_immediate_rolls_back_on_commit_failure_and_panic() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("commit_rollback.db");
-    let pool = DbPool::open(&db_path, 2).unwrap();
+    let pool = fresh_pool(&db_path, 2);
 
     // Inject a genuine SQLite COMMIT failure via deferred foreign key violation
     let err = pool

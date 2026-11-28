@@ -19,3 +19,13 @@
 # Docs
 /*.md @marcusvinicius
 
+
+# Verificador VSDD (mudança exige recalibração)
+/vsdd-project.yaml @Marcux777
+/.vsdd/ @Marcux777
+/scripts/verify-project @Marcux777
+/scripts/check-architecture @Marcux777
+/scripts/vsdd/ @Marcux777
+/uv.lock @Marcux777
+/rust/Cargo.lock @Marcux777
+/rust/ @Marcux777

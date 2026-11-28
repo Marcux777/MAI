@@ -1,12 +1,13 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use mai_core::ports::PortError;
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 
-use crate::schema::{configure_connection, open_and_init};
+use crate::catalog_lock::CatalogLock;
+use crate::schema::{configure_connection, open_and_init, open_locked_connection, InitMode};
 
 const MAX_BUSY_RETRIES: usize = 5;
 const RETRY_BUDGET: Duration = Duration::from_secs(5);
@@ -16,29 +17,29 @@ pub struct DbPool {
     writer: Mutex<Connection>,
     readers: Mutex<Vec<Connection>>,
     reader_cv: Condvar,
-    backup_path: Option<PathBuf>,
+    // AC-9: declared LAST, so it is dropped after every connection above (Rust drops fields in
+    // declaration order): closing the locked descriptor while SQLite still has the file open in
+    // this process would drop SQLite's POSIX locks.
+    lock: Arc<CatalogLock>,
 }
 
 impl DbPool {
-    pub fn open(db_path: impl AsRef<Path>, reader_count: usize) -> Result<Self, PortError> {
-        let path = db_path.as_ref().to_path_buf();
-        let (writer_conn, backup_path) = open_and_init(&path)?;
-
+    /// Only with the proof of lock of `mai_runtime::catalog` (spec §A0, item 2; AC-8).
+    pub fn open(lock: Arc<CatalogLock>, reader_count: usize, mode: InitMode) -> Result<Self, PortError> {
+        let writer_conn = open_and_init(&lock, mode)?;
         let n_readers = reader_count.max(1);
         let mut reader_conns = Vec::with_capacity(n_readers);
         for _ in 0..n_readers {
-            let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .map_err(|e| PortError::Storage(format!("failed to open read-only connection: {e}")))?;
+            let conn = open_locked_connection(&lock, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             configure_connection(&conn)?;
             reader_conns.push(conn);
         }
-
         Ok(Self {
-            db_path: path,
+            db_path: lock.path().to_path_buf(),
             writer: Mutex::new(writer_conn),
             readers: Mutex::new(reader_conns),
             reader_cv: Condvar::new(),
-            backup_path,
+            lock,
         })
     }
 
@@ -46,8 +47,8 @@ impl DbPool {
         &self.db_path
     }
 
-    pub fn last_backup_path(&self) -> Option<&Path> {
-        self.backup_path.as_deref()
+    pub fn catalog_lock(&self) -> &Arc<CatalogLock> {
+        &self.lock
     }
 
     /// Executes a read-only closure on a pooled `SQLITE_OPEN_READ_ONLY` connection.

@@ -52,11 +52,39 @@ RUN apt-get update && \
 	        libxcb-xinerama0 \
 	    && apt-get clean && rm -rf /var/lib/apt/lists/*
 
-COPY . ${APP_HOME}
+# Usuário não-root (UID/GID configuráveis para casar com o dono de ./var no host
+# e evitar arquivos root-owned em var/data).
+ARG UID=1000
+ARG GID=1000
+RUN groupadd --gid ${GID} mai && \
+    useradd --uid ${UID} --gid ${GID} --create-home --shell /usr/sbin/nologin mai && \
+    mkdir -p ${APP_HOME}/var/data ${APP_HOME}/var/uploads && \
+    chown -R mai:mai ${APP_HOME}
 
+COPY --chown=mai:mai . ${APP_HOME}
+
+# Instalação editável: permite montar ./src por cima (docker-compose.dev.yml) sem rebuild.
 RUN pip install --upgrade pip && \
-    pip install .
+    pip install -e .
 
+USER mai
+
+ENV MAI_DB_PATH=/app/var/data/mai.db \
+    MAI_API_HOST=0.0.0.0 \
+    MAI_API_PORT=8000
+
+
+# ---- Alvo de testes: `make test` (docker build --target test .) ----
+FROM base AS test
+USER root
+RUN pip install -e ".[dev]"
+USER mai
+CMD ["pytest", "-q"]
+
+
+# ---- Alvo final (padrão do `docker build .`): API / Qt ----
+FROM base AS runtime
 EXPOSE 8000
-
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"
 CMD ["mai-api"]

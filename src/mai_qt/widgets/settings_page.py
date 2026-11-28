@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from urllib.parse import urlparse
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -14,10 +16,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mai.core.config import get_settings
+
+from ..backend_runner import default_api_url
+
 
 class SettingsPage(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.cfg = get_settings()
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -52,12 +59,13 @@ class SettingsPage(QWidget):
 
     def _section_general(self) -> QWidget:
         return self._build_form_section(
-            "Preferencias gerais",
-            "Ajustes basicos do aplicativo.",
+            "Preferências gerais",
+            "Ajustes básicos do aplicativo.",
             [
                 ("Idioma", self._disabled_input("pt-BR")),
-                ("Tema", self._disabled_input("dark_teal")),
-                ("Iniciar com o sistema", self._disabled_checkbox(False)),
+                ("Tema", self._disabled_input(str(self.cfg.qt_theme or "padrão do sistema"))),
+                ("Banco de dados", self._disabled_input(str(self.cfg.db_path.resolve()))),
+                ("Pasta de uploads", self._disabled_input(str(self.cfg.upload_dir.resolve()))),
             ],
         )
 
@@ -66,70 +74,68 @@ class SettingsPage(QWidget):
             "Biblioteca",
             "Pastas monitoradas e comportamento do watcher.",
             [
-                ("Pastas", self._disabled_input("/caminho/para/livros")),
-                ("Watcher", self._disabled_checkbox(True)),
+                ("Pastas", self._disabled_input("; ".join(str(p) for p in self.cfg.watch_paths) or "(nenhuma — defina MAI_WATCH_PATHS)")),
+                ("Watcher", self._disabled_checkbox(bool(self.cfg.watch_paths))),
             ],
         )
 
     def _section_metadata(self) -> QWidget:
         return self._build_form_section(
             "Metadados",
-            "Preferencias de provedores e enriquecimento.",
+            "Preferências de provedores e enriquecimento.",
             [
-                ("Providers", self._disabled_input("Open Library, Google Books")),
-                ("Timeout (s)", self._disabled_input("15")),
+                ("Providers", self._disabled_input("Open Library, Google Books" + (" (chave Google configurada)" if self.cfg.google_books_key else ""))),
+                ("Timeout (s)", self._disabled_input(str(self.cfg.provider_timeout))),
             ],
         )
 
     def _section_ocr(self) -> QWidget:
         return self._build_form_section(
             "OCR",
-            "Extracao de texto para PDFs escaneados.",
+            "Extração de texto para PDFs escaneados.",
             [
-                ("Ativo", self._disabled_checkbox(False)),
-                ("Idioma", self._disabled_input("eng")),
-                ("Max paginas", self._disabled_input("3")),
+                ("Ativo", self._disabled_checkbox(self.cfg.pdf_ocr_enabled)),
+                ("Idioma", self._disabled_input(self.cfg.pdf_ocr_lang)),
+                ("Máx. páginas", self._disabled_input(str(self.cfg.pdf_ocr_max_pages))),
             ],
         )
 
     def _section_organizer(self) -> QWidget:
         return self._build_form_section(
             "Organizador",
-            "Template e destino para reorganizacao dos arquivos.",
+            "Template e destino para reorganização dos arquivos.",
             [
-                ("Template", self._disabled_input("{author_last}/{title}.{ext}")),
-                ("Destino", self._disabled_input("/caminho/para/biblioteca")),
+                ("Template", self._disabled_input(self.cfg.organizer_template)),
             ],
         )
 
     def _section_ui(self) -> QWidget:
         return self._build_form_section(
             "Interface",
-            "Aparencia e densidade de informacao.",
+            "Aparência e densidade de informação.",
             [
-                ("Modo compactado", self._disabled_checkbox(False)),
-                ("Tamanho de capa", self._disabled_input("medio")),
+                ("Tema", self._disabled_input(str(self.cfg.qt_theme or "padrão do sistema"))),
             ],
         )
 
     def _section_api(self) -> QWidget:
+        api_url = default_api_url()
         return self._build_form_section(
             "API/OPDS",
-            "Configuracoes de acesso local e feeds.",
+            "Configurações de acesso local e feeds.",
             [
-                ("API local", self._disabled_checkbox(True)),
-                ("Porta", self._disabled_input("8000")),
-                ("OPDS", self._disabled_checkbox(False)),
+                ("URL da API", self._disabled_input(api_url)),
+                ("Porta", self._disabled_input(str(urlparse(api_url).port or self.cfg.api_port))),
+                ("OPDS", self._disabled_input("/opds (na API)")),
             ],
         )
 
     def _section_backup(self) -> QWidget:
         return self._build_form_section(
             "Backup",
-            "Exportacao e copias de seguranca.",
+            "Exportação e cópias de segurança.",
             [
-                ("Backup automatico", self._disabled_checkbox(False)),
-                ("Destino", self._disabled_input("/caminho/para/backup")),
+                ("Banco a copiar", self._disabled_input(str(self.cfg.db_path.resolve()))),
             ],
         )
 
@@ -146,13 +152,13 @@ class SettingsPage(QWidget):
         header.setTextFormat(Qt.TextFormat.RichText)
         layout.addWidget(header)
 
-        form_box = QGroupBox("Configuracoes")
+        form_box = QGroupBox("Configurações")
         form_layout = QFormLayout(form_box)
         for label, field in fields:
             form_layout.addRow(label, field)
         layout.addWidget(form_box)
 
-        note = QLabel("Edicao ainda nao disponivel. Estas opcoes serao ativadas em breve.")
+        note = QLabel("Valores atuais (somente leitura). Para alterar, edite o arquivo .env ou as variáveis MAI_* e reinicie o app.")
         note.setWordWrap(True)
         layout.addWidget(note)
         layout.addStretch(1)
@@ -162,7 +168,7 @@ class SettingsPage(QWidget):
     def _disabled_input(text: str) -> QLineEdit:
         field = QLineEdit(text)
         field.setReadOnly(True)
-        field.setEnabled(False)
+        field.setCursorPosition(0)
         return field
 
     @staticmethod

@@ -1,11 +1,8 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-
-use chrono::Utc;
 use mai_core::ports::PortError;
-use rusqlite::backup::Backup;
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::{Connection, OpenFlags};
+
+use crate::catalog_lock::CatalogLock;
 
 pub const SCHEMA_SQL: &str = include_str!("../../../../db/schema.sql");
 
@@ -48,60 +45,6 @@ pub fn configure_connection(conn: &Connection) -> Result<(), PortError> {
         .map_err(|e| PortError::Storage(format!("failed to set connection pragmas: {e}")))
 }
 
-fn is_non_empty_file(path: &Path) -> bool {
-    fs::metadata(path).map(|m| m.is_file() && m.len() > 0).unwrap_or(false)
-}
-
-fn backup_and_verify_with<F>(
-    src: &Connection,
-    db_path: &Path,
-    verify_backup: F,
-) -> Result<PathBuf, PortError>
-where
-    F: FnOnce(&Path) -> Result<(), PortError>,
-{
-    let ts = Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
-    let backup_path = PathBuf::from(format!("{}.bak.{ts}", db_path.display()));
-
-    let res: Result<(), PortError> = (|| {
-        let mut dst = Connection::open_with_flags(
-            &backup_path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
-        )
-        .map_err(|e| PortError::Storage(format!("failed to open backup {}: {e}", backup_path.display())))?;
-
-        {
-            let backup = Backup::new(src, &mut dst)
-                .map_err(|e| PortError::Storage(format!("failed to init online backup: {e}")))?;
-            backup
-                .run_to_completion(100, Duration::from_millis(10), None)
-                .map_err(|e| PortError::Storage(format!("online backup failed: {e}")))?;
-        }
-        drop(dst);
-
-        verify_backup(&backup_path)
-    })();
-
-    if res.is_err() {
-        let _ = fs::remove_file(&backup_path);
-    }
-    res.map(|()| backup_path)
-}
-
-fn default_verify_backup(backup_path: &Path) -> Result<(), PortError> {
-    let check_conn = Connection::open_with_flags(backup_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|e| PortError::Storage(format!("failed to reopen backup for integrity_check: {e}")))?;
-    let integrity: String = check_conn
-        .query_row("PRAGMA integrity_check;", [], |row| row.get(0))
-        .map_err(|e| PortError::Storage(format!("PRAGMA integrity_check failed: {e}")))?;
-    if integrity != "ok" {
-        return Err(PortError::Storage(format!(
-            "backup integrity_check returned '{integrity}', expected 'ok'"
-        )));
-    }
-    Ok(())
-}
-
 fn has_legacy_fts(conn: &Connection) -> Result<bool, PortError> {
     let ddl: Option<String> = conn
         .query_row(
@@ -121,22 +64,20 @@ fn has_legacy_fts(conn: &Connection) -> Result<bool, PortError> {
     Ok(!normalized.contains("contentless_delete=1"))
 }
 
-fn current_journal_mode(conn: &Connection) -> Result<String, PortError> {
+pub fn current_journal_mode(conn: &Connection) -> Result<String, PortError> {
     conn.query_row("PRAGMA journal_mode;", [], |row| row.get::<_, String>(0))
         .map(|s| s.to_lowercase())
         .map_err(|e| PortError::Storage(format!("failed to read journal_mode: {e}")))
 }
 
-fn has_existing_objects(conn: &Connection) -> Result<bool, PortError> {
-    let count: i64 = conn
-        .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
-        .map_err(|e| PortError::Storage(format!("failed to inspect sqlite_master: {e}")))?;
-    Ok(count > 0)
-}
-
+/// Inside a transaction of the caller (the migration of `mai_runtime::catalog`, §A0 item 9) it runs
+/// as part of it; otherwise in a transaction of its own.
 fn migrate_legacy_fts(conn: &Connection) -> Result<(), PortError> {
-    conn.execute_batch("BEGIN IMMEDIATE;")
-        .map_err(|e| PortError::Storage(format!("failed to begin FTS migration: {e}")))?;
+    let own_transaction = conn.is_autocommit();
+    if own_transaction {
+        conn.execute_batch("BEGIN IMMEDIATE;")
+            .map_err(|e| PortError::Storage(format!("failed to begin FTS migration: {e}")))?;
+    }
 
     let result: Result<(), PortError> = (|| {
         conn.execute_batch(
@@ -176,6 +117,9 @@ fn migrate_legacy_fts(conn: &Connection) -> Result<(), PortError> {
         Ok(())
     })();
 
+    if !own_transaction {
+        return result;
+    }
     if result.is_ok() {
         conn.execute_batch("COMMIT;")
             .map_err(|e| PortError::Storage(format!("failed to commit FTS migration: {e}")))?;
@@ -263,53 +207,119 @@ fn ensure_additive_columns(conn: &Connection) -> Result<(), PortError> {
     Ok(())
 }
 
-/// Opens `db_path`, performs a verified online backup before WAL/FTS migration on pre-existing
-/// non-empty databases, applies `db/schema.sql`, and ensures additive columns idempotently.
-pub fn open_and_init(db_path: &Path) -> Result<(Connection, Option<PathBuf>), PortError> {
-    open_and_init_with_checker(db_path, default_verify_backup)
+/// How `open_and_init` treats the structure of the locked database (spec §A0, item 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InitMode {
+    /// `needs` is empty: NO DDL runs (no `schema.sql`, additive columns nor `journal_mode`),
+    /// enforced by an authorizer for the duration of the open; per-connection PRAGMAs
+    /// (`foreign_keys`, `busy_timeout`, `synchronous`) still apply (VSDD seq. 1741, V3).
+    NoChanges,
+    /// The file `mai-init-db --create` has just created in this process (empty): apply the schema.
+    Fresh,
 }
 
-pub fn open_and_init_with_checker<F>(
-    db_path: &Path,
-    verify_backup: F,
-) -> Result<(Connection, Option<PathBuf>), PortError>
-where
-    F: FnOnce(&Path) -> Result<(), PortError>,
-{
-    if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)
-            .map_err(|e| PortError::Io(format!("failed to create db parent {}: {e}", parent.display())))?;
-    }
+/// The structural migration (WAL first, before any other change; then the legacy FTS rebuild,
+/// `schema.sql` and the additive columns). Run by `mai_runtime::catalog` on the inspection copy
+/// (to compute `needs`) and, after the verified backup, on the real database in exclusive mode.
+pub fn apply_migrations(conn: &Connection) -> Result<(), PortError> {
+    enable_wal(conn)?;
+    apply_structure(conn)
+}
 
-    let existed_non_empty = is_non_empty_file(db_path);
-    let conn = Connection::open_with_flags(
-        db_path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
-    )
-    .map_err(|e| PortError::Storage(format!("failed to open {}: {e}", db_path.display())))?;
-
-    configure_connection(&conn)?;
-
-    let legacy_fts = has_legacy_fts(&conn)?;
-    let journal = current_journal_mode(&conn)?;
-    let has_objects = has_existing_objects(&conn)?;
-
-    let mut backup_created = None;
-    if existed_non_empty && has_objects && (journal != "wal" || legacy_fts) {
-        backup_created = Some(backup_and_verify_with(&conn, db_path, verify_backup)?);
-    }
-
+/// The first step of the migration: `journal_mode = WAL` (it cannot run inside a transaction).
+pub fn enable_wal(conn: &Connection) -> Result<(), PortError> {
     conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
-        .map_err(|e| PortError::Storage(format!("failed to enable WAL: {e}")))?;
+        .map_err(|e| PortError::Storage(format!("failed to enable WAL: {e}")))
+}
 
-    if legacy_fts {
-        migrate_legacy_fts(&conn)?;
+/// The rest of the migration (legacy FTS rebuild, `schema.sql`, additive columns). It opens no
+/// transaction of its own when the caller has one, so a later failure in the same transaction
+/// (the refused external SQL of §A0 item 9) rolls all of it back.
+pub fn apply_structure(conn: &Connection) -> Result<(), PortError> {
+    if has_legacy_fts(conn)? {
+        migrate_legacy_fts(conn)?;
     }
+    apply_schema_sql(conn)?;
+    ensure_additive_columns(conn)
+}
 
-    conn.execute_batch(SCHEMA_SQL)
-        .map_err(|e| PortError::Storage(format!("failed to apply schema.sql: {e}")))?;
+/// The `search_config` statement of `db/schema.sql`. Once the FTS5 table `search` exists, its
+/// shadow table has this very name, so the statement is a no-op; under
+/// `SQLITE_DBCONFIG_DEFENSIVE` (required for the inspection copy, §A0 item 5) SQLite refuses even
+/// to parse it ("object name reserved for internal use"). Its `IF NOT EXISTS` is therefore done
+/// here, with the same result with or without DEFENSIVE.
+const SEARCH_CONFIG_STMT: &str = "CREATE TABLE IF NOT EXISTS search_config (
+  key   TEXT PRIMARY KEY,
+  value TEXT
+);";
 
-    ensure_additive_columns(&conn)?;
+fn apply_schema_sql(conn: &Connection) -> Result<(), PortError> {
+    let (before, after) = SCHEMA_SQL
+        .split_once(SEARCH_CONFIG_STMT)
+        .ok_or_else(|| PortError::Storage("schema.sql: search_config statement not found".into()))?;
+    let run = |sql: &str| {
+        conn.execute_batch(sql)
+            .map_err(|e| PortError::Storage(format!("failed to apply schema.sql: {e}")))
+    };
+    run(before)?;
+    let exists: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'search_config')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| PortError::Storage(format!("failed to inspect sqlite_master: {e}")))?;
+    if !exists {
+        run(SEARCH_CONFIG_STMT)?;
+    }
+    run(after)
+}
 
-    Ok((conn, backup_created))
+/// Opens the writer connection of the LOCKED database (never creates it, never follows a link),
+/// verifies its identity against the lock (AC-8) and applies `mode`.
+pub fn open_and_init(lock: &CatalogLock, mode: InitMode) -> Result<Connection, PortError> {
+    let conn = open_locked_connection(lock, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    match mode {
+        InitMode::Fresh => {
+            configure_connection(&conn)?;
+            apply_migrations(&conn)?;
+        }
+        InitMode::NoChanges => {
+            conn.authorizer(Some(refuse_ddl));
+            let r = configure_connection(&conn).and_then(|()| {
+                conn.execute_batch("PRAGMA synchronous = NORMAL;")
+                    .map_err(|e| PortError::Storage(format!("failed to set synchronous: {e}")))
+            });
+            conn.authorizer(None::<fn(AuthContext<'_>) -> Authorization>);
+            r?;
+        }
+    }
+    Ok(conn)
+}
+
+/// A connection on the locked file (`flags` plus `NOFOLLOW`, never `CREATE`), identity verified.
+pub fn open_locked_connection(lock: &CatalogLock, flags: OpenFlags) -> Result<Connection, PortError> {
+    let conn = Connection::open_with_flags(
+        lock.path(),
+        (flags - OpenFlags::SQLITE_OPEN_CREATE) | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )
+    .map_err(|e| PortError::Storage(format!("failed to open database: {e}")))?;
+    lock.verify_connection(&conn)?;
+    Ok(conn)
+}
+
+/// Authorizer of the `NoChanges` open: every schema change and `PRAGMA journal_mode` is refused;
+/// the per-connection PRAGMAs `foreign_keys`, `busy_timeout` and `synchronous` are allowed.
+fn refuse_ddl(ctx: AuthContext<'_>) -> Authorization {
+    match ctx.action {
+        AuthAction::Pragma { pragma_name, .. } => {
+            if matches!(pragma_name.to_ascii_lowercase().as_str(), "foreign_keys" | "busy_timeout" | "synchronous") {
+                Authorization::Allow
+            } else {
+                Authorization::Deny
+            }
+        }
+        AuthAction::Read { .. } | AuthAction::Select | AuthAction::Function { .. } => Authorization::Allow,
+        _ => Authorization::Deny,
+    }
 }

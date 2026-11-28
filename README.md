@@ -83,7 +83,35 @@ Cada plugin retorna um DTO padronizado (`title`, `authors`, `year`, `publisher`,
 - Log estruturado + métricas (taxa de acerto, tempo médio de ingestão, falhas por provedor).
 - Testes unitários (ISBN, normalização, scoring), testes integrados com fixtures de payload e um catálogo de exemplo end-to-end.
 
+## Uso local rápido (app desktop)
+
+```bash
+make local   # cria .venv, instala, cria o banco (var/data/mai.db) e abre o app Qt
+```
+
+O `mai-qt` sobe a API local sozinho (porta 8000) se ela não estiver rodando e a encerra ao fechar; o rodapé mostra o
+estado da API (logs da API iniciada pelo app em `var/data/api.log`). Desative com `MAI_QT_AUTOSTART_API=0`. Importe sua pasta de livros pela aba **Importar** ou arrastando arquivos.
+Dados de exemplo: `python scripts/generate_beta_pack.py` e importe `beta_pack/`.
+
+### Executável desktop nativo (Linux)
+
+Para gerar o executável standalone (`--onedir` via PyInstaller) e instalá-lo localmente:
+
+```bash
+make package        # gera dist/mai-qt/mai-qt usando .venv-build (uv + Python 3.12)
+make install-local  # instala em ~/.local/opt/mai/, cria symlink ~/.local/bin/mai-qt e mai.desktop
+```
+
+Depois de instalado, execute `mai-qt` no terminal ou abra **MAI** pelo menu de aplicativos. Quando iniciado fora da pasta do repositório (sem `var/data/mai.db` local e sem `MAI_DB_PATH`), o executável grava o banco e os uploads em `~/.mai/data/mai.db` e `~/.mai/uploads/`.
+
 ## Executar com Docker (1 comando)
+
+- **Testes em container**: `make test` (roda `pytest -q` na imagem alvo `test`).
+- **Sua biblioteca**: `MAI_LIBRARY_DIR=$HOME/Livros make up` monta a pasta (somente leitura) no **mesmo caminho** dentro do
+  container; importe com `curl -XPOST localhost:8000/import/scan -H 'content-type: application/json' -d "{\"paths\":[\"$HOME/Livros\"]}"`.
+  Sem `MAI_LIBRARY_DIR`, a pasta `sample_data` do repo é montada em `/library`.
+- A API escuta só em `127.0.0.1:8000` por padrão (`MAI_BIND=0.0.0.0` para expor na LAN/OPDS; `MAI_PORT` muda a porta). **Antes de expor na LAN, defina `MAI_ADMIN_USERNAME`/`MAI_ADMIN_PASSWORD` em `.env`** (o padrão `mai/mai` é só para uso local). A API não tem autenticação nas rotas de importação/organizador.
+- Container roda como não-root (UID/GID 1000; ajuste com `MAI_UID`/`MAI_GID`) e tem healthcheck em `/health`. `make shell` abre um shell.
 
 - **API (FastAPI)**: `make up` (ou `docker compose up --build`)  
   Acesse `http://localhost:8000/docs`.
@@ -116,4 +144,4 @@ Para detalhes de implementação veja `db/schema.sql` (DDL completo) e `scripts/
 - Pré-visualize a organização resultante com `mai-organize preview --root <destino>` ou `POST /organize/preview`, aplique via `mai-organize apply <manifesto>` / `POST /organize/apply/{id}` e reverta com `mai-organize rollback <manifesto>` / `POST /organize/rollback/{id}` sempre que precisar desfazer.
 - Para revisar manifestos via API sem rodar o backend manualmente, use `scripts/organize_report.py <manifest_id>` (requer API local ativa) e visualize as operações em formato de tabela.
 - **App desktop Qt**: execute `pip install -e .` e depois `mai-qt` para abrir a interface nativa PySide6 (biblioteca, revisão, organizer, import, tarefas, métricas, settings) comunicando diretamente com os serviços Python, sem precisar de servidor HTTP.
-- **Tema Qt (Material)**: por padrão usa `dark_teal.xml` via Qt-Material. Para mudar ou desativar, defina `MAI_QT_THEME` (ex.: `light_blue.xml` ou `none`).
+- **Tema Qt (Editorial)**: a interface usa o tema próprio `editorial` (`src/mai_qt/theme.py`: tokens de cor/tipografia, QPalette e QSS único). `MAI_QT_THEME=none` desativa o tema; `MAI_QT_THEME=dark_teal.xml` (ou outro `.xml`) volta ao qt-material, de forma opcional/legada. `MAI_QT_REMOTE_COVERS=0` impede o download de capas (offline/privacidade). Atalhos: `Ctrl+F` busca, `Ctrl+B` barra lateral, `Ctrl+I` painel de detalhes, `Ctrl+1`/`Ctrl+2` grade/tabela.

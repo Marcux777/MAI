@@ -3,8 +3,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QUrl, Qt, QSize
-from PySide6.QtGui import QAction, QCursor, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QModelIndex, QObject, QRect, QRunnable, QThreadPool, QTimer, QUrl, Qt, QSize, Signal, Slot
+from PySide6.QtGui import QAction, QColor, QCursor, QIcon, QFontMetrics, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QAbstractItemView,
@@ -20,6 +20,10 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QComboBox,
     QLineEdit,
+    QPushButton,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
+    QToolButton,
     QStackedWidget,
     QMessageBox,
     QToolBar,
@@ -40,6 +44,18 @@ from ..widgets.metrics_page import MetricsPage
 from ..widgets.tasks_page import TasksPage
 from ..widgets.settings_page import SettingsPage
 
+from ..icons import make_icon
+from ..theme import (
+    COLORS,
+    COMPACT_BREAKPOINT,
+    INSPECTOR_WIDTH,
+    SIDEBAR_COMPACT_WIDTH,
+    SIDEBAR_WIDTH,
+    TYPE,
+    sans_font,
+    serif_font,
+)
+
 _SUPPORTED_DROP_EXTENSIONS = {".pdf", ".epub", ".mobi", ".azw", ".azw3"}
 
 
@@ -51,15 +67,15 @@ class _DropOverlay(QWidget):
         self.setAcceptDrops(True)
         self._label = QLabel("Solte o arquivo para importar")
         self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._label.setStyleSheet("color: white; font-size: 22px; font-weight: 600;")
+        self._label.setStyleSheet("color: white; font-size: 18pt; font-weight: 600;")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
         layout.addStretch(1)
         layout.addWidget(self._label)
         layout.addStretch(1)
         self.setStyleSheet(
-            "background-color: rgba(0, 0, 0, 140);"
-            "border: 3px dashed rgba(255, 255, 255, 200);"
+            "background-color: rgba(23, 41, 44, 205);"
+            f"border: 3px dashed {COLORS.accent};"
             "border-radius: 10px;"
         )
 
@@ -169,9 +185,13 @@ class _InspectorContext(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
+        self.setObjectName("inspector")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        layout.setContentsMargins(18, 18, 18, 18)
         self.title = QLabel("Contexto")
-        self.title.setStyleSheet("font-size: 16px; font-weight: 600;")
+        self.title.setFont(serif_font(TYPE.title_pt, bold=True))
         self.body = QLabel("")
+        self.body.setObjectName("inspectorMuted")
         self.body.setWordWrap(True)
         layout.addWidget(self.title)
         layout.addWidget(self.body)
@@ -180,6 +200,98 @@ class _InspectorContext(QWidget):
     def set_content(self, title: str, body: str) -> None:
         self.title.setText(title)
         self.body.setText(body)
+
+
+_ROLE_NAV_ICON = Qt.ItemDataRole.UserRole + 3
+_ROLE_NAV_BADGE = Qt.ItemDataRole.UserRole + 2
+
+
+class _NavDelegate(QStyledItemDelegate):
+    """Item de navegação da sidebar: ícone, rótulo e selo de pendências reais."""
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self.compact = False
+
+    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:  # type: ignore[override]
+        return QSize(SIDEBAR_COMPACT_WIDTH if self.compact else 160, 38)
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:  # type: ignore[override]
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        rect = option.rect.adjusted(2, 1, -2, -1)
+        if selected or hover:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(COLORS.sidebar_selected if selected else COLORS.sidebar_hover))
+            painter.drawRoundedRect(rect, 6, 6)
+        if selected:
+            painter.setBrush(QColor(COLORS.accent))
+            painter.drawRoundedRect(QRect(rect.left(), rect.top() + 8, 3, rect.height() - 16), 1.5, 1.5)
+        icon = index.data(Qt.ItemDataRole.DecorationRole)
+        icon_size = 20
+        if self.compact:
+            icon_rect = QRect(rect.left() + (rect.width() - icon_size) // 2, rect.center().y() - icon_size // 2, icon_size, icon_size)
+        else:
+            icon_rect = QRect(rect.left() + 12, rect.center().y() - icon_size // 2, icon_size, icon_size)
+        if icon is not None:
+            mode = QIcon.Mode.Selected if selected else QIcon.Mode.Normal
+            icon.paint(painter, icon_rect, Qt.AlignmentFlag.AlignCenter, mode)
+        badge = index.data(_ROLE_NAV_BADGE)
+        if not self.compact:
+            font = sans_font(TYPE.base_pt, bold=selected)
+            painter.setFont(font)
+            painter.setPen(QColor("#FFFFFF" if selected else COLORS.sidebar_text))
+            text_rect = QRect(icon_rect.right() + 10, rect.top(), rect.right() - icon_rect.right() - 50, rect.height())
+            text = QFontMetrics(font).elidedText(str(index.data() or ""), Qt.TextElideMode.ElideRight, text_rect.width())
+            painter.drawText(text_rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), text)
+        if badge:
+            label = str(badge) if int(badge) < 100 else "99+"
+            small = sans_font(TYPE.small_pt - 1, bold=True)
+            painter.setFont(small)
+            w = max(18, QFontMetrics(small).horizontalAdvance(label) + 10)
+            if self.compact:
+                chip = QRect(rect.right() - w + 2, rect.top() + 2, w, 16)
+            else:
+                chip = QRect(rect.right() - w - 8, rect.center().y() - 8, w, 16)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(COLORS.accent))
+            painter.drawRoundedRect(chip, 8, 8)
+            painter.setPen(QColor(COLORS.sidebar))
+            painter.drawText(chip, int(Qt.AlignmentFlag.AlignCenter), label)
+        painter.restore()
+
+
+class _ProbeSignals(QObject):
+    done = Signal(dict)
+    failed = Signal(str)
+
+
+class _BackendProbe(QRunnable):
+    """Consulta rápida (thread) de tarefas e fila de revisão para os indicadores do shell."""
+
+    def __init__(self, base_url: str) -> None:
+        super().__init__()
+        self.base_url = base_url
+        self.signals = _ProbeSignals()
+
+    @Slot()
+    def run(self) -> None:  # pragma: no cover - roda no threadpool
+        try:
+            client = BackendClient(base_url=self.base_url, timeout=2.5)
+            tasks = client.fetch_tasks(limit=1)
+            review = client.fetch_review_queue()
+        except Exception as exc:  # noqa: BLE001 - qualquer falha vira "API indisponível"
+            self.signals.failed.emit(str(exc))
+            return
+        self.signals.done.emit(
+            {
+                "pending": int(tasks.get("pending") or 0),
+                "running": int(tasks.get("running") or 0),
+                "review": int(review.get("total") or 0),
+            }
+        )
 
 
 class MainWindow(QMainWindow):
@@ -192,6 +304,21 @@ class MainWindow(QMainWindow):
         self.collection_service = CollectionService()
         self.backend = BackendClient()
         self.current_detail: EditionDetail | None = None
+        self._current_cover_url: str | None = None
+        self._sidebar_user_override: bool | None = None
+        self._sidebar_compact = False
+        self._inspector_user_hidden = False
+        self._inspector_width = INSPECTOR_WIDTH
+        self._page_wants_inspector = True
+        self._backend_ok = False
+        self._backend_url = self.backend.base_url
+        self._backend_started_by_us = False
+        self._probe_running = False
+        self._probe_pool = QThreadPool(self)
+        self._probe_pool.setMaxThreadCount(1)
+        self._probe_timer = QTimer(self)
+        self._probe_timer.setInterval(10000)
+        self._probe_timer.timeout.connect(self._run_probe)  # type: ignore[attr-defined]
         self._build_ui()
         self._install_global_drop_filter()
 
@@ -199,54 +326,121 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.stack.setAcceptDrops(True)
 
+        # ---------------- sidebar
         self.nav_list = QListWidget()
         self.nav_list.setObjectName("navList")
         self.nav_list.setFrameShape(QFrame.Shape.NoFrame)
         self.nav_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.nav_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.nav_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.nav_list.setSpacing(2)
-        self.nav_list.setIconSize(QSize(18, 18))
-
-        self.sidebar_search = QLineEdit()
-        self.sidebar_search.setPlaceholderText("Buscar na biblioteca...")
+        self.nav_list.setSpacing(1)
+        self.nav_list.setIconSize(QSize(20, 20))
+        self.nav_list.setMouseTracking(True)
+        self.nav_delegate = _NavDelegate(self.nav_list)
+        self.nav_list.setItemDelegate(self.nav_delegate)
 
         self.collection_tree = CollectionTree(self.collection_service)
         self.collection_tree.setAcceptDrops(True)
+        self.collection_tree.setIndentation(14)
         self.collection_tree.filter_changed.connect(self._on_collection_filter_changed)  # type: ignore[attr-defined]
 
-        self.sidebar = QWidget()
-        sidebar_layout = QVBoxLayout(self.sidebar)
-        sidebar_layout.setContentsMargins(12, 12, 12, 12)
-        sidebar_layout.setSpacing(8)
-        sidebar_layout.addWidget(self.sidebar_search)
+        self.reading_list = QListWidget()
+        self.reading_list.setObjectName("readingList")
+        self.reading_list.setFrameShape(QFrame.Shape.NoFrame)
+        self.reading_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.reading_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        for label, value in (("Não lidos", "unread"), ("Lidos", "read")):
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, value)
+            self.reading_list.addItem(item)
+        for i in range(self.reading_list.count()):
+            self.reading_list.item(i).setSizeHint(QSize(0, 30))
+        self.reading_list.setFixedHeight(2 * 30 + 6)
+        self.reading_list.itemClicked.connect(self._on_reading_clicked)  # type: ignore[attr-defined]
 
-        library_label = QLabel("Biblioteca")
-        library_label.setStyleSheet("font-size: 12px; font-weight: 600;")
-        sidebar_layout.addWidget(library_label)
+        self.sidebar = QWidget()
+        self.sidebar.setObjectName("sidebar")
+        self.sidebar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        sidebar_layout = QVBoxLayout(self.sidebar)
+        sidebar_layout.setContentsMargins(10, 14, 10, 12)
+        sidebar_layout.setSpacing(6)
+
+        brand = QHBoxLayout()
+        brand.setSpacing(8)
+        self.brand_mark = QLabel("M")
+        self.brand_mark.setObjectName("brandMark")
+        self.brand_mark.setFont(serif_font(22, bold=True))
+        self.brand_mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.brand_mark.setFixedWidth(34)
+        brand_text = QVBoxLayout()
+        brand_text.setSpacing(0)
+        self.brand_name = QLabel("MAI")
+        self.brand_name.setObjectName("brandName")
+        self.brand_name.setFont(serif_font(14, bold=True))
+        self.brand_tagline = QLabel("Biblioteca local")
+        self.brand_tagline.setObjectName("sectionLabel")
+        brand_text.addWidget(self.brand_name)
+        brand_text.addWidget(self.brand_tagline)
+        brand.addWidget(self.brand_mark)
+        brand.addLayout(brand_text, 1)
+        sidebar_layout.addLayout(brand)
+        sidebar_layout.addSpacing(8)
+
+        self.collections_label = QLabel("COLEÇÕES")
+        self.collections_label.setObjectName("sectionLabel")
+        sidebar_layout.addWidget(self.collections_label)
         sidebar_layout.addWidget(self.collection_tree, 1)
 
-        tools_label = QLabel("Ferramentas")
-        tools_label.setStyleSheet("font-size: 12px; font-weight: 600;")
-        sidebar_layout.addWidget(tools_label)
+        self.reading_label = QLabel("ESTADO DE LEITURA")
+        self.reading_label.setObjectName("sectionLabel")
+        sidebar_layout.addWidget(self.reading_label)
+        sidebar_layout.addWidget(self.reading_list)
+
+        self.tools_label = QLabel("FERRAMENTAS")
+        self.tools_label.setObjectName("sectionLabel")
+        sidebar_layout.addWidget(self.tools_label)
         sidebar_layout.addWidget(self.nav_list)
+        self.sidebar.setFixedWidth(SIDEBAR_WIDTH)
 
         self.inspector_stack = QStackedWidget()
+        self.inspector_stack.setObjectName("inspector")
+        self.inspector_stack.setMinimumWidth(300)
+
+        # ---------------- topbar
+        self._build_topbar()
 
         central = QWidget()
-        central_layout = QHBoxLayout(central)
-        central_layout.setContentsMargins(0, 0, 0, 0)
-        central_layout.setSpacing(0)
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self._central_layout = outer
+
+        body = QWidget()
+        body_layout = QHBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(0)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.splitter.addWidget(self.sidebar)
+        self.splitter.setChildrenCollapsible(False)
         self.splitter.addWidget(self.stack)
         self.splitter.addWidget(self.inspector_stack)
-        self.splitter.setStretchFactor(0, 0)
-        self.splitter.setStretchFactor(1, 1)
-        self.splitter.setStretchFactor(2, 0)
-        self.splitter.setSizes([260, 900, 360])
+        self.splitter.setStretchFactor(0, 1)
+        self.splitter.setStretchFactor(1, 0)
+        self.splitter.setSizes([900, INSPECTOR_WIDTH])
+        self.splitter.splitterMoved.connect(self._remember_inspector_width)  # type: ignore[attr-defined]
 
-        central_layout.addWidget(self.splitter)
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(0)
+        right_layout.addWidget(self.topbar)
+        self._right_layout = right_layout
+        self._right_layout.addWidget(self.splitter, 1)
+
+        body_layout.addWidget(self.sidebar)
+        body_layout.addWidget(right, 1)
+        outer.addWidget(body, 1)
+        central.setMinimumSize(880, 560)  # evita que o conteúdo das páginas force a janela a crescer
         self.setCentralWidget(central)
         self._drop_overlay = _DropOverlay(self)
         self._drop_overlay.setGeometry(self.rect())
@@ -255,12 +449,19 @@ class MainWindow(QMainWindow):
         self.library_page.setAcceptDrops(True)
         self.library_page.table.setAcceptDrops(True)
         self.library_page.table.viewport().setAcceptDrops(True)
+        self.library_page.grid.setAcceptDrops(True)
+        self.library_page.grid.viewport().setAcceptDrops(True)
         self.library_page.request_upload.connect(self._open_import_dialog)  # type: ignore[attr-defined]
         self.library_page.request_scan.connect(self._run_import_scan)  # type: ignore[attr-defined]
         self.library_page.request_watcher.connect(self._start_import_watcher)  # type: ignore[attr-defined]
+        self.library_page.request_clear_filters.connect(self._clear_filters)  # type: ignore[attr-defined]
+        self.library_page.open_requested.connect(self._on_open_requested)  # type: ignore[attr-defined]
+        self.library_page.loaded.connect(self._on_library_loaded)  # type: ignore[attr-defined]
         self.stack.addWidget(self.library_page)
-        self.sidebar_search.textChanged.connect(self._on_search_changed)  # type: ignore[attr-defined]
-        self.sidebar_search.returnPressed.connect(self._show_library_page)  # type: ignore[attr-defined]
+        self.filter_button.setMenu(self.library_page.filter_menu)
+        self.view_button.setMenu(self.library_page.view_menu)
+        self.search_edit.textChanged.connect(self._on_search_changed)  # type: ignore[attr-defined]
+        self.search_edit.returnPressed.connect(self._show_library_page)  # type: ignore[attr-defined]
 
         self.review_page = ReviewPage(self.backend)
         self.organizer_page = OrganizerPanel(self.backend)
@@ -295,30 +496,155 @@ class MainWindow(QMainWindow):
         self._build_toolbar()
         self._build_shortcuts()
         self._set_current_page(self.library_page)
+        self._apply_responsive_layout(self.width())
+
+    def _build_topbar(self) -> None:
+        self.topbar = QFrame()
+        self.topbar.setObjectName("topbar")
+        self.topbar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        row = QHBoxLayout(self.topbar)
+        row.setContentsMargins(16, 10, 16, 10)
+        row.setSpacing(8)
+
+        self.sidebar_toggle = QToolButton()
+        self.sidebar_toggle.setIcon(make_icon("sidebar", COLORS.text, COLORS.primary))
+        self.sidebar_toggle.setIconSize(QSize(20, 20))
+        self.sidebar_toggle.setToolTip("Expandir/recolher a barra lateral (Ctrl+B)")
+        self.sidebar_toggle.clicked.connect(self.toggle_sidebar)  # type: ignore[attr-defined]
+        row.addWidget(self.sidebar_toggle)
+
+        self.search_edit = QLineEdit()
+        self.search_edit.setObjectName("globalSearch")
+        self.search_edit.setPlaceholderText("Buscar por título, autor, tag ou ISBN…  (Ctrl+F)")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setMinimumWidth(180)
+        self.search_edit.setMaximumWidth(560)
+        self.search_edit.addAction(make_icon("search", COLORS.text_muted), QLineEdit.ActionPosition.LeadingPosition)
+        self.sidebar_search = self.search_edit  # alias retrocompatível
+        row.addWidget(self.search_edit, 3)
+        row.addStretch(1)
+
+        self.task_indicator = QLabel("")
+        self.task_indicator.setObjectName("taskIndicator")
+        self.task_indicator.setVisible(False)
+        row.addWidget(self.task_indicator)
+
+        self.filter_button = QToolButton()
+        self.filter_button.setText("Filtros")
+        self.filter_button.setIcon(make_icon("filter", COLORS.text, COLORS.primary))
+        self.filter_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.filter_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.filter_button.setToolTip("Filtros da biblioteca")
+        self.view_button = QToolButton()
+        self.view_button.setText("Visualização")
+        self.view_button.setIcon(make_icon("grid", COLORS.text, COLORS.primary))
+        self.view_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.view_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.view_button.setToolTip("Grade/tabela, tamanho das capas e colunas")
+        self.inspector_toggle = QToolButton()
+        self.inspector_toggle.setIcon(make_icon("panel", COLORS.text, COLORS.primary))
+        self.inspector_toggle.setCheckable(True)
+        self.inspector_toggle.setChecked(True)
+        self.inspector_toggle.setToolTip("Mostrar/ocultar o painel de detalhes (Ctrl+I)")
+        self.inspector_toggle.clicked.connect(self.toggle_inspector)  # type: ignore[attr-defined]
+        for b in (self.filter_button, self.view_button, self.inspector_toggle):
+            b.setIconSize(QSize(18, 18))
+            row.addWidget(b)
+
+        self.import_button = QPushButton("Importar livros")
+        self.import_button.setObjectName("primaryButton")
+        self.import_button.setIcon(make_icon("import", "#FFFFFF"))
+        self.import_button.setToolTip("Importar arquivos (EPUB, PDF, MOBI)")
+        self.import_button.clicked.connect(self._open_import_dialog)  # type: ignore[attr-defined]
+        row.addWidget(self.import_button)
 
     def _build_navigation(self) -> None:
         self.nav_items: list[tuple[str, QWidget]] = []
 
-        def add_item(title: str, page: QWidget, icon: QStyle.StandardPixmap) -> None:
-            icon_obj = self.style().standardIcon(icon)
-            item = QListWidgetItem(icon_obj, title)
+        def add_item(title: str, page: QWidget, icon_name: str) -> None:
+            item = QListWidgetItem(make_icon(icon_name, COLORS.sidebar_muted, "#FFFFFF"), title)
             item.setData(Qt.ItemDataRole.UserRole, page)
+            item.setData(_ROLE_NAV_ICON, icon_name)
+            item.setToolTip(title)
             self.nav_list.addItem(item)
             self.nav_items.append((title, page))
 
-        add_item("Biblioteca", self.library_page, QStyle.StandardPixmap.SP_DirHomeIcon)
-        add_item("Importar", self.import_page, QStyle.StandardPixmap.SP_DialogOpenButton)
-        add_item("Organizador", self.organizer_page, QStyle.StandardPixmap.SP_DirOpenIcon)
-        add_item("Revisão", self.review_page, QStyle.StandardPixmap.SP_MessageBoxQuestion)
-        add_item("Tarefas", self.tasks_page, QStyle.StandardPixmap.SP_BrowserReload)
-        add_item("Métricas", self.metrics_page, QStyle.StandardPixmap.SP_FileDialogInfoView)
-        add_item("Configurações", self.settings_page, QStyle.StandardPixmap.SP_FileDialogDetailedView)
+        add_item("Biblioteca", self.library_page, "library")
+        add_item("Importar", self.import_page, "import")
+        add_item("Organizador", self.organizer_page, "organizer")
+        add_item("Revisão", self.review_page, "review")
+        add_item("Tarefas", self.tasks_page, "tasks")
+        add_item("Métricas", self.metrics_page, "metrics")
+        add_item("Configurações", self.settings_page, "settings")
 
+        # Mostra todas as ferramentas sem rolagem; a árvore de coleções ocupa o resto.
+        row_h = self.nav_list.sizeHintForRow(0) if self.nav_list.count() else 38
+        self.nav_list.setFixedHeight(self.nav_list.count() * (row_h + self.nav_list.spacing()) + 8)
         self.nav_list.currentRowChanged.connect(self._on_nav_changed)  # type: ignore[attr-defined]
         if self.nav_list.count() > 0:
             self.nav_list.blockSignals(True)
             self.nav_list.setCurrentRow(0)
             self.nav_list.blockSignals(False)
+
+    # ---------------------------------------------------------- API/indicadores
+    def set_backend_status(self, ok: bool, url: str, started_by_us: bool = False) -> None:
+        self._backend_ok = ok
+        self._backend_url = url
+        self._backend_started_by_us = started_by_us
+        if not hasattr(self, "_backend_label"):
+            self._backend_label = QLabel()
+            self.statusBar().addPermanentWidget(self._backend_label)
+        if ok:
+            origem = "iniciada pelo app" if started_by_us else "externa"
+            self._backend_label.setText(f"● API online ({origem}) — {url}")
+            self._backend_label.setStyleSheet(f"color: {COLORS.primary}; padding: 0 8px;")
+            self._backend_label.setToolTip("")
+            self._start_probe()
+        else:
+            self._backend_label.setText("● API offline — Importar/Revisão/Organizador/Tarefas indisponíveis")
+            self._backend_label.setStyleSheet(f"color: {COLORS.danger}; padding: 0 8px;")
+            self._backend_label.setToolTip(f"Sem resposta em {url}. Rode `mai-api` ou `make up`.")
+            self._probe_timer.stop()
+            self._apply_indicators(0, 0, 0)
+
+    def _start_probe(self) -> None:
+        if not self._probe_timer.isActive():
+            self._probe_timer.start()
+        self._run_probe()
+
+    def _run_probe(self) -> None:
+        if not getattr(self, "_backend_ok", False) or self._probe_running:
+            return
+        self._probe_running = True
+        task = _BackendProbe(self._backend_url)
+        task.signals.done.connect(self._on_probe_done)  # type: ignore[attr-defined]
+        task.signals.failed.connect(self._on_probe_failed)  # type: ignore[attr-defined]
+        self._probe_pool.start(task)
+
+    def _on_probe_done(self, payload: dict) -> None:
+        self._probe_running = False
+        self._apply_indicators(payload.get("pending", 0), payload.get("running", 0), payload.get("review", 0))
+
+    def _on_probe_failed(self, _message: str) -> None:
+        self._probe_running = False
+        if getattr(self, "_backend_ok", False):
+            self.set_backend_status(False, self._backend_url)
+
+    def _apply_indicators(self, pending: int, running: int, review: int) -> None:
+        """Mostra apenas pendências reais; sem pendência, nada aparece."""
+        active = pending + running
+        self.task_indicator.setVisible(active > 0)
+        if active > 0:
+            self.task_indicator.setText(f"● {active} tarefa(s) em andamento")
+            self.task_indicator.setToolTip(f"{running} executando · {pending} na fila")
+        self._set_nav_badge(self.tasks_page, active)
+        self._set_nav_badge(self.review_page, review)
+
+    def _set_nav_badge(self, page: QWidget, count: int) -> None:
+        for i, (_title, nav_page) in enumerate(self.nav_items):
+            if nav_page is page:
+                self.nav_list.item(i).setData(_ROLE_NAV_BADGE, int(count) if count else None)
+        self.nav_list.viewport().update()
 
     def _on_nav_changed(self, index: int) -> None:
         if index < 0:
@@ -329,6 +655,149 @@ class MainWindow(QMainWindow):
         page = item.data(Qt.ItemDataRole.UserRole)
         if page:
             self._set_current_page(page)
+
+    # -------------------------------------------------------- shell responsivo
+    def toggle_sidebar(self) -> None:
+        self._sidebar_user_override = not self._sidebar_compact
+        self._set_sidebar_compact(self._sidebar_user_override)
+
+    def _set_sidebar_compact(self, compact: bool) -> None:
+        self._sidebar_compact = compact
+        self.sidebar.setFixedWidth(SIDEBAR_COMPACT_WIDTH if compact else SIDEBAR_WIDTH)
+        self.nav_delegate.compact = compact
+        for w in (
+            self.collection_tree,
+            self.collections_label,
+            self.reading_list,
+            self.reading_label,
+            self.tools_label,
+            self.brand_name,
+            self.brand_tagline,
+        ):
+            w.setVisible(not compact)
+        self.brand_mark.setFixedWidth(SIDEBAR_COMPACT_WIDTH - 20 if compact else 34)
+        self.nav_list.setUniformItemSizes(True)
+        self.nav_list.doItemsLayout()
+        self.nav_list.viewport().update()
+
+    def _apply_responsive_layout(self, width: int) -> None:
+        override = self._sidebar_user_override
+        compact = override if override is not None else width < COMPACT_BREAKPOINT
+        if compact != self._sidebar_compact or not hasattr(self, "_sidebar_applied"):
+            self._sidebar_applied = True
+            self._set_sidebar_compact(bool(compact))
+        icon_only = width < COMPACT_BREAKPOINT
+        style = Qt.ToolButtonStyle.ToolButtonIconOnly if icon_only else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        self.filter_button.setToolButtonStyle(style)
+        self.view_button.setToolButtonStyle(style)
+        if hasattr(self, "toolbar"):
+            self.toolbar.setToolButtonStyle(
+                Qt.ToolButtonStyle.ToolButtonIconOnly if icon_only else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+            )
+        self.import_button.setText("" if width < 900 else "Importar livros")
+
+    def is_sidebar_compact(self) -> bool:
+        return bool(getattr(self, "_sidebar_compact", False))
+
+    def toggle_inspector(self) -> None:
+        self._inspector_user_hidden = not self._inspector_user_hidden
+        self._update_inspector_visibility()
+
+    def _remember_inspector_width(self, *_args) -> None:
+        sizes = self.splitter.sizes()
+        if len(sizes) == 2 and sizes[1] > 0:
+            self._inspector_width = sizes[1]
+
+    def _update_inspector_visibility(self) -> None:
+        wanted = getattr(self, "_page_wants_inspector", True)
+        visible = wanted and not self._inspector_user_hidden
+        self.inspector_stack.setVisible(visible)
+        self.inspector_toggle.setChecked(visible)
+        self.inspector_toggle.setEnabled(wanted)
+        if visible:
+            total = max(sum(self.splitter.sizes()), self.splitter.width(), 1)
+            width = min(self._inspector_width, max(300, total - 320))
+            self.splitter.setSizes([max(total - width, 100), width])
+
+    def resizeEvent(self, event) -> None:  # pragma: no cover - GUI
+        super().resizeEvent(event)
+        if hasattr(self, "_drop_overlay"):
+            self._drop_overlay.setGeometry(self.rect())
+        if hasattr(self, "import_button"):
+            self._apply_responsive_layout(self.width())
+
+    def closeEvent(self, event) -> None:  # pragma: no cover - GUI
+        self._probe_timer.stop()
+        self._probe_pool.waitForDone(500)
+        if hasattr(self, "library_page"):
+            self.library_page.shutdown()
+        super().closeEvent(event)
+
+    # ------------------------------------------------------------- filtros
+    def _on_reading_clicked(self, item: QListWidgetItem) -> None:
+        # clicar de novo no item ativo desfaz o filtro
+        value = item.data(Qt.ItemDataRole.UserRole)
+        if self.library_page.read_status == value:
+            self.reading_list.blockSignals(True)
+            self.reading_list.clearSelection()
+            self.reading_list.setCurrentItem(None)
+            self.reading_list.blockSignals(False)
+            value = None
+        self.library_page.set_read_status_filter(value)
+        self._update_library_title()
+        if self.stack.currentWidget() != self.library_page:
+            self._set_current_page(self.library_page)
+
+    def _clear_filters(self) -> None:
+        self.search_edit.blockSignals(True)
+        self.search_edit.clear()
+        self.search_edit.blockSignals(False)
+        self.reading_list.blockSignals(True)
+        self.reading_list.clearSelection()
+        self.reading_list.setCurrentItem(None)
+        self.reading_list.blockSignals(False)
+        lp = self.library_page
+        lp.query_text = ""
+        lp.read_status = None
+        lp.format_filter = None
+        lp._format_actions[None].setChecked(True)  # type: ignore[attr-defined]
+        lp.collection_id = None
+        lp.unfiled_only = False
+        self.collection_tree.refresh()  # volta a "Todos os itens" e recarrega a lista
+        lp.refresh()
+        self._update_library_title()
+
+    def _update_library_title(self) -> None:
+        collection_id, unfiled = self.collection_tree.current_filter()
+        title = "Biblioteca"
+        if unfiled:
+            title = "Sem coleção"
+        elif collection_id is not None:
+            item = self.collection_tree.currentItem()
+            title = item.text(0).split(" (", 1)[0] if item else "Coleção"
+        status = self.library_page.read_status
+        if status:
+            title += " · " + ("Lidos" if status == "read" else "Não lidos")
+        if self.library_page.query_text:
+            title = "Resultados da busca"
+        self.library_page.set_title(title)
+
+    def _on_open_requested(self, edition_id: int) -> None:
+        self.library_page.select_edition(edition_id)
+        self._update_detail()
+        self._open_reader_current()
+
+    def _on_library_loaded(self, _count: int) -> None:
+        if not self.library_page.selected_rows():
+            self._populate_detail(None)
+        self._update_collection_actions()
+
+    def set_search_text(self, text: str) -> None:
+        self.search_edit.setText(text)
+
+    def focus_search(self) -> None:
+        self.search_edit.setFocus()
+        self.search_edit.selectAll()
 
     def _build_inspector(self) -> None:
         self.detail_panel = DetailPanel()
@@ -348,15 +817,18 @@ class MainWindow(QMainWindow):
         table = self.library_page.table
         table.selectionModel().selectionChanged.connect(self._update_detail)  # type: ignore[attr-defined]
         table.selectionModel().selectionChanged.connect(self._update_collection_actions)  # type: ignore[attr-defined]
-        self.library_page.grid.itemSelectionChanged.connect(self._update_collection_actions)  # type: ignore[attr-defined]
 
     def _build_toolbar(self) -> None:
         self.toolbar = QToolBar("MAI", self)
+        self.toolbar.setObjectName("contextToolbar")
         self.toolbar.setMovable(False)
-        self.addToolBar(self.toolbar)
+        self.toolbar.setIconSize(QSize(18, 18))
+        self.toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        # Barra de ações contextual logo abaixo da topbar (dentro da área central).
+        self._right_layout.insertWidget(1, self.toolbar)
         style = self.style()
 
-        self.action_new_collection = QAction("Nova colecao", self)
+        self.action_new_collection = QAction("Nova coleção", self)
         self.action_new_collection.triggered.connect(lambda: self.collection_tree.prompt_new_collection())  # type: ignore[attr-defined]
         if style:
             self.action_new_collection.setIcon(style.standardIcon(style.StandardPixmap.SP_FileDialogNewFolder))
@@ -450,7 +922,7 @@ class MainWindow(QMainWindow):
 
         sep_review = self.toolbar.addSeparator()
 
-        self.action_review_refresh = QAction("Atualizar revisao", self)
+        self.action_review_refresh = QAction("Atualizar revisão", self)
         self.action_review_refresh.triggered.connect(self.review_page.refresh)  # type: ignore[attr-defined]
         if style:
             self.action_review_refresh.setIcon(style.standardIcon(style.StandardPixmap.SP_BrowserReload))
@@ -476,7 +948,7 @@ class MainWindow(QMainWindow):
             self.action_tasks_refresh.setIcon(style.standardIcon(style.StandardPixmap.SP_BrowserReload))
         self.toolbar.addAction(self.action_tasks_refresh)
 
-        self.action_metrics_refresh = QAction("Atualizar metricas", self)
+        self.action_metrics_refresh = QAction("Atualizar métricas", self)
         self.action_metrics_refresh.triggered.connect(self.metrics_page.refresh)  # type: ignore[attr-defined]
         if style:
             self.action_metrics_refresh.setIcon(style.standardIcon(style.StandardPixmap.SP_BrowserReload))
@@ -581,6 +1053,18 @@ class MainWindow(QMainWindow):
         self.shortcut_bulk_edit_grid.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.shortcut_bulk_edit_grid.activated.connect(self._open_bulk_edit_dialog)  # type: ignore[attr-defined]
 
+        for seq, handler in (
+            ("Ctrl+F", self.focus_search),
+            ("Ctrl+B", self.toggle_sidebar),
+            ("Ctrl+I", self.toggle_inspector),
+            ("Ctrl+1", lambda: self.library_page._set_view_mode("grid")),
+            ("Ctrl+2", lambda: self.library_page._set_view_mode("list")),
+        ):
+            shortcut = QShortcut(QKeySequence(seq), self)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(handler)  # type: ignore[attr-defined]
+            setattr(self, "_shortcut_" + seq.replace("+", "_").lower(), shortcut)
+
     def _install_global_drop_filter(self) -> None:  # pragma: no cover - GUI
         app = QApplication.instance()
         if not app:
@@ -590,6 +1074,7 @@ class MainWindow(QMainWindow):
 
     def _on_search_changed(self, text: str) -> None:
         self.library_page.set_query(text)
+        self._update_library_title()
         if self.stack.currentWidget() != self.library_page:
             self._set_current_page(self.library_page)
 
@@ -620,39 +1105,42 @@ class MainWindow(QMainWindow):
 
     def _apply_inspector_context(self, page: QWidget) -> None:
         if page == self.library_page:
-            self.inspector_stack.setVisible(True)
+            self._page_wants_inspector = True
             self.inspector_stack.setCurrentWidget(self.detail_panel)
+            self._update_inspector_visibility()
             return
         if page == self.settings_page:
-            self.inspector_stack.setVisible(False)
+            self._page_wants_inspector = False
+            self._update_inspector_visibility()
             return
 
         context_map = {
             self.import_page: (
-                "Importacao",
-                "Envie arquivos, execute scan ou ative o watcher para ingestao continua.",
+                "Importação",
+                "Envie arquivos, execute scan ou ative o watcher para ingestão contínua.",
             ),
             self.organizer_page: (
                 "Organizador",
-                "Aplique manifestos e acompanhe as operacoes de organizacao.",
+                "Aplique manifestos e acompanhe as operações de organização.",
             ),
             self.review_page: (
-                "Revisao",
+                "Revisão",
                 "Aceite ou rejeite candidatos com base no score.",
             ),
             self.tasks_page: (
                 "Tarefas",
-                "Acompanhe filas e o progresso das operacoes em background.",
+                "Acompanhe filas e o progresso das operações em background.",
             ),
             self.metrics_page: (
-                "Metricas",
-                "Resumo do acervo e distribuicoes por formato, tag e ano.",
+                "Métricas",
+                "Resumo do acervo e distribuições por formato, tag e ano.",
             ),
         }
         title, body = context_map.get(page, ("Contexto", "Selecione um modulo."))
         self.context_panel.set_content(title, body)
-        self.inspector_stack.setVisible(True)
+        self._page_wants_inspector = True
         self.inspector_stack.setCurrentWidget(self.context_panel)
+        self._update_inspector_visibility()
 
     def _update_toolbar_context(self) -> None:
         page = self.stack.currentWidget()
@@ -697,7 +1185,7 @@ class MainWindow(QMainWindow):
         on_library = self.stack.currentWidget() == self.library_page
         self._refresh_all()
         if on_library:
-            self.library_page.select_edition(edition_id)
+            self.library_page.select_edition(edition_id)  # aplicada quando a carga em background terminar
         self.statusBar().showMessage(f"Ingestão concluída (edition_id={edition_id}).", 8000)
 
     def _drop_paths_from_event(self, event) -> list[str]:  # pragma: no cover - GUI
@@ -864,30 +1352,32 @@ class MainWindow(QMainWindow):
             return
         event.ignore()
 
-    def resizeEvent(self, event) -> None:  # pragma: no cover - GUI
-        super().resizeEvent(event)
-        if hasattr(self, "_drop_overlay"):
-            self._drop_overlay.setGeometry(self.rect())
-
-    def _update_detail(self) -> None:
-        selection = self.library_page.table.selectionModel().selectedRows()
-        if not selection:
+    def _update_detail(self, *_args) -> None:
+        rows = self.library_page.selected_rows()
+        if not rows:
             self._populate_detail(None)
-            self._update_collection_actions()
-            return
-        index = selection[0]
-        book = self.library_page.model.book_at(index.row())
-        self._populate_detail(book)
+        elif len(rows) > 1:
+            self.current_detail = None
+            self._current_cover_url = None
+            self.detail_panel.set_detail(None)
+            self.detail_panel.show_message(
+                f"{len(rows)} livros selecionados",
+                "Use “Editar em lote” (Ctrl+E) para tags, status e nota, ou “Excluir selecionados” na barra de ações.",
+            )
+        else:
+            self._populate_detail(self.library_page.model.book_at(rows[0]))
         self._update_collection_actions()
 
     def _populate_detail(self, book):
         if not book:
             self.current_detail = None
+            self._current_cover_url = None
             self.detail_panel.set_detail(None)
             return
         detail = self.library_service.get_detail(book.edition_id)
         self.current_detail = detail
-        self.detail_panel.set_detail(detail)
+        self._current_cover_url = book.cover_url
+        self.detail_panel.set_detail(detail, cover_url=book.cover_url)
 
     def _save_detail(self, detail: EditionDetail) -> None:
         try:
@@ -924,10 +1414,11 @@ class MainWindow(QMainWindow):
         if hasattr(self, "metrics_page"):
             self.metrics_page.refresh()
         detail = self.library_service.get_detail(edition_id)
-        self.detail_panel.set_detail(detail)
+        self.detail_panel.set_detail(detail, cover_url=self._current_cover_url)
 
     def _on_collection_filter_changed(self, collection_id: int | None, unfiled_only: bool) -> None:
         self.library_page.set_collection_filter(collection_id=collection_id, unfiled_only=unfiled_only)
+        self._update_library_title()
         if self.stack.currentWidget() != self.library_page:
             self._set_current_page(self.library_page)
         self._update_collection_actions()
@@ -1079,12 +1570,15 @@ class MainWindow(QMainWindow):
         if self.current_detail and self.current_detail.edition_id in edition_ids:
             detail = self.library_service.get_detail(self.current_detail.edition_id)
             self.current_detail = detail
-            self.detail_panel.set_detail(detail)
+            self.detail_panel.set_detail(detail, cover_url=self._current_cover_url)
 
     def _focus_title_shortcut(self) -> None:
         if not self.current_detail:
             self.statusBar().showMessage("Selecione um item para editar.", 4000)
             return
+        if self._inspector_user_hidden:
+            self._inspector_user_hidden = False
+            self._update_inspector_visibility()
         self.detail_panel.focus_title()
 
     def _open_reader_current(self) -> None:

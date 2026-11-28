@@ -1,0 +1,78 @@
+{
+  "schema": "mai-test-exclusions/1",
+  "policy": "Nenhum teste é pulado em silêncio. Toda exclusão tem justificativa e lista as etapas cargo em que vale (stages). Por etapa, o verify-project confere cada exclusão Rust por nome qualificado crate::caminho::teste e falha se aparecer skip/ignore não declarado, se uma exclusão declarada não aparecer (homônimo em outro crate não conta), se uma falha conhecida passar (quarentena obsoleta) ou se uma falha conhecida declarada não for coletada.",
+  "rust_skip": [
+    {
+      "name": "beta_pack_matches_python_baseline_exactly",
+      "crate": "mai-extract",
+      "file": "rust/crates/mai-extract/tests/extract_tests.rs",
+      "stages": [
+        "cargo-test"
+      ],
+      "justification": "Compara sha256 de beta_pack/*.pdf|*.epub com tests/fixtures/beta_pack_extract_baseline.json. Esses arquivos são gitignored (beta_pack/**), só existem no checkout local do usuário e o gerador scripts/generate_beta_pack.py não é determinístico (regerados em 24/11 deram sha256 diferente). Numa árvore materializada do commit o teste falharia por ausência de fixture, não por regressão. Reativar quando o pacote for versionado ou o gerador for determinístico."
+    }
+  ],
+  "rust_ignored": [
+    {
+      "name": "bench_delete_1gb_with_concurrent_ingest_and_organize",
+      "crate": "mai-runtime",
+      "file": "rust/crates/mai-runtime/tests/bench_delete_lock.rs",
+      "stages": [
+        "cargo-test",
+        "cargo-test-failpoints"
+      ],
+      "justification": "#[ignore] no código: benchmark de 1 GB (MAI_BENCH_DIR), não é teste funcional; roda à mão."
+    },
+    {
+      "name": "organizer_failpoint_tests::child_entry",
+      "crate": "mai-runtime",
+      "file": "rust/crates/mai-runtime/tests/runtime_tests.rs",
+      "stages": [
+        "cargo-test-failpoints"
+      ],
+      "justification": "#[ignore = \"child process entry point\"]: ponto de entrada do processo filho dos testes de crash; só existe com a feature test-failpoints e não é um teste por si."
+    },
+    {
+      "name": "a0_helper_entry",
+      "crate": "mai-runtime",
+      "file": "rust/crates/mai-runtime/tests/a0_catalog.rs",
+      "stages": [
+        "cargo-test",
+        "cargo-test-failpoints"
+      ],
+      "justification": "ponto de entrada do processo auxiliar dos testes da A0"
+    },
+    {
+      "name": "real_pdftotext_extracts_isbn_under_protection",
+      "crate": "mai-runtime",
+      "file": "rust/crates/mai-runtime/tests/managed_protection.rs",
+      "stages": [
+        "cargo-test",
+        "cargo-test-failpoints"
+      ],
+      "justification": "#[ignore = \"needs poppler-utils (Docker stage rust-test, R16.13)\"] no código (fix16): exige o pdftotext real do Poppler e roda no estágio rust-test do Docker; o verify não instala pacotes. A extração sob proteção segue coberta pelos testes sem binário externo do mesmo arquivo."
+    },
+    {
+      "name": "real_ocr_extracts_isbn_from_scanned_fixture_under_protection",
+      "crate": "mai-runtime",
+      "file": "rust/crates/mai-runtime/tests/managed_protection.rs",
+      "stages": [
+        "cargo-test",
+        "cargo-test-failpoints"
+      ],
+      "justification": "#[ignore = \"needs poppler-utils + tesseract-ocr (Docker stage rust-test, R16.13)\"] no código (fix16): exige pdftoppm e tesseract reais (fixture tests/fixtures/ocr/scan-isbn.pdf) e roda no estágio rust-test do Docker; o verify não instala pacotes."
+    }
+  ],
+  "pytest_skips": [],
+  "pytest_known_failures": [
+    {
+      "id": "::tests.qt.test_managed_backend",
+      "justification": "Erro de coleta na base a1c59d7: tests/qt/test_managed_backend.py importa mai_qt.managed_backend, que não existe na árvore nem em nenhum commit (git log --all -- src/mai_qt/managed_backend.py vazio). O arquivo testa o ManagedBackend MB1–MB11 da spec rev. 13; na rev. 15 (docs/specs/rust-backend-migration.md, REQ16) MB virou registro e o destino depende da decisão D7 de rust-desktop-ui.md. Nenhum teste deste arquivo roda nem conta no piso. Quando o módulo entrar (ou o arquivo sair por decisão de D7), o erro some e o verify falha até esta entrada ser removida."
+    },
+    {
+      "id": "tests.test_qt_flows::test_import_upload_through_panel_with_local_api",
+      "justification": "Falha na árvore materializada (StopIteration em tests/test_qt_flows.py:154): o skipif só confere que beta_pack/ existe, e no commit ele tem apenas .gitkeep; as amostras *.pdf|*.epub são gitignored e só existem no checkout local do usuário. Mesma causa da exclusão Rust beta_pack_matches_python_baseline_exactly. Remover quando o teste conferir a presença de amostras ou o pacote for versionado; se passar antes, o verify falha (quarentena obsoleta)."
+    }
+  ],
+  "gui": "Os testes Python rodam com QT_QPA_PLATFORM=offscreen. Na base a1c59d7 os testes Qt (tests/test_qt_*.py e tests/qt/) rodam headless; os de tests/qt usam HOME e XDG temporários (tests/qt/conftest.py, C7). Nenhum exige display. Se algum deixar de rodar headless, declare-o aqui com justificativa em vez de pular."
+}

@@ -1,0 +1,7 @@
+schema_version: vsdd-project/1
+project: mai
+profile: software
+verify_cmd: ./scripts/verify-project
+dune_cmd: ./scripts/check-architecture
+evidence_dir: .vsdd/evidence
+allow_docs_only: false

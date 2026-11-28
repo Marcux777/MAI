@@ -12,6 +12,21 @@ use mai_runtime::watcher::WatcherManager;
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
+/// A0: every pool comes from `mai_runtime::catalog` (lock on the file, `--create` semantics for a
+/// new file, no implicit structural change).
+fn open_pool(path: &std::path::Path, readers: usize) -> std::sync::Arc<mai_db::DbPool> {
+    let req = mai_runtime::catalog::OpenRequest {
+        db_path: path.to_path_buf(),
+        create: !path.exists(),
+        readers,
+        ..Default::default()
+    };
+    mai_runtime::catalog::open(&req)
+        .unwrap_or_else(|e| panic!("catalog open: {e}"))
+        .pool
+}
+
+
 fn trusted_dir(parent: &Path, name: &str) -> PathBuf {
     let p = parent.join(name);
     fs::create_dir_all(&p).unwrap();
@@ -327,7 +342,7 @@ fn s_e_extraction_reads_the_validated_inode_and_swap_is_not_persisted() {
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o755)).unwrap();
     let inbox = trusted_dir(tmp.path(), "inbox");
     let roots = AuthorizedRoots::new(vec![inbox.clone()], vec![]);
-    let pool = mai_db::DbPool::open(tmp.path().join("t.db"), 2).unwrap();
+    let pool = open_pool(tmp.path().join("t.db").as_ref(), 2);
     let book = inbox.join("book.epub");
     fs::write(&book, "ORIGINAL").unwrap();
 
@@ -409,7 +424,7 @@ fn s_a_discard_of_a_published_upload_happens_under_the_operation_lock() {
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o755)).unwrap();
     let dir = trusted_dir(tmp.path(), "uploads");
     let roots = AuthorizedRoots::new(vec![dir.clone()], vec![]);
-    let pool = Arc::new(mai_db::DbPool::open(tmp.path().join("t.db"), 2).unwrap());
+    let pool = open_pool(tmp.path().join("t.db").as_ref(), 2);
     let lock = OperationLock::new();
 
     let mut staged =

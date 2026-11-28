@@ -102,9 +102,9 @@ fn parse_string_set(key: &str) -> HashSet<String> {
 
 impl ApiConfig {
     pub fn from_env() -> Self {
-        let db_path = env_opt("MAI_DB_PATH")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("var/data/mai.db"));
+        // A0 (§A0 item 1): no implicit database. Empty when absent; `mai_runtime::catalog`
+        // refuses it (`db_path_required`) and a relative one (`db_path_not_absolute`).
+        let db_path = env_opt("MAI_DB_PATH").map(PathBuf::from).unwrap_or_default();
         let upload_dir = env_opt("MAI_UPLOAD_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("var/uploads"));

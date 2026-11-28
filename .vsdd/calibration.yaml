@@ -1,0 +1,60 @@
+schema_version: vsdd-calibration/1
+# Verificador da MAI: script, pisos, exclusões declaradas, testes congelados e lockfiles.
+# Implícitos do núcleo (não repetir): vsdd-project.yaml, este arquivo, verify_cmd, dune_cmd,
+# **/pyproject.toml, **/conftest.py e demais arquivos de toolchain (inclui rust-toolchain.toml).
+# K6: os Cargo.toml de rust/** ficam fora de verifier_paths e sem checagem de harness/test=false/[patch];
+# o controle é por missão: rust/**/Cargo.toml entra no scope.forbidden das missões N2.
+verifier_paths:
+  - scripts/verify-project
+  - scripts/check-architecture
+  - scripts/vsdd/**
+  - tests/contract/**
+  - tests/fixtures/**
+  - rust/crates/*/tests/**
+  - uv.lock
+  - rust/Cargo.lock
+project_env: {}
+# Execuções de teste que passam em P da A0 (scripts/vsdd/verify-floors.json; DECISAO.md r7 §5 1a, medido com
+# T6 e a X1, e com os 8 testes a0_* da correção da msg 2232): cargo-test 166 + cargo-test-failpoints 111
+# (mai-runtime com a feature; inclui os 46 testes sem gate, que rodam nas duas etapas) + pytest 208 = 485.
+# Correção 2 da msg 2232 (F3, N1, P1, N2): +3 em cargo-test (mai-runtime 48, mai-cli 75) e +3 em
+# cargo-test-failpoints (mai-runtime 114): 169 + 114 + 208 = 491.
+# ADENDO-R9 (27/11/2026; L5-AC3, L5-AC8, T4-R, os três em mai-runtime sem gate de feature): medido em P2-r9,
+# +3 em cargo-test (mai-runtime 51) e +3 em cargo-test-failpoints (mai-runtime 117): 172 + 117 + 208 = 497.
+# ADENDO-R10 (27/11/2026): .env.example passa ao commit de verificador (IMPLICIT do motor); contagem igual.
+min_assertions: 497
+# A: uma asserção Rust (teste unitário de mai-core, fora dos congelados) e uma Python
+# (tests/test_opds.py, fora dos congelados) quebradas; ambas compilam. Esperado: cargo-test=FAIL
+# e pytest=FAIL, listados separadamente na saída e em stages/*.json.
+fixture_a:
+  patch: |
+    diff --git a/rust/crates/mai-core/src/isbn.rs b/rust/crates/mai-core/src/isbn.rs
+    index 905ec78..7242dbe 100644
+    --- a/rust/crates/mai-core/src/isbn.rs
+    +++ b/rust/crates/mai-core/src/isbn.rs
+    @@ -101,7 +101,7 @@ mod tests {
+     
+         #[test]
+         fn reference_vectors_match_req1() {
+    -        assert_eq!(isbn13("0441569595").as_deref(), Some("9780441569595"));
+    +        assert_eq!(isbn13("0441569595").as_deref(), Some("9780441569596"));
+             assert_eq!(isbn13("123456789X").as_deref(), Some("9781234567897"));
+             assert_eq!(isbn13("123456789x").as_deref(), Some("9781234567897"));
+             assert_eq!(isbn13("978-0-306-40615-7").as_deref(), Some("9780306406157"));
+    diff --git a/tests/test_opds.py b/tests/test_opds.py
+    index 3db6778..66eb463 100644
+    --- a/tests/test_opds.py
+    +++ b/tests/test_opds.py
+    @@ -47,7 +47,7 @@ def test_opds_catalog_returns_feed(temp_db, tmp_path):
+         app = create_app()
+         with TestClient(app) as client:
+             response = client.get("/opds/catalog?page=1&limit=5")
+    -    assert response.status_code == 200
+    +    assert response.status_code == 299
+         assert response.headers["content-type"].startswith("application/atom+xml")
+         assert b"<feed" in response.content
+         assert b"http://testserver/opds/file/" in response.content
+# C: sem o manifesto do workspace Rust, o verify-project sai 3 antes de qualquer etapa.
+fixture_c:
+  remove_paths:
+    - rust/Cargo.toml

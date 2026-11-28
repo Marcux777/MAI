@@ -16,10 +16,25 @@ use mai_runtime::fs_anchored::{
     AuthorizedRoots, StagedUploadFile,
 };
 use mai_runtime::ingest::ingest_file_blocking;
-use mai_runtime::lock::{InstanceFlock, OperationLock};
+use mai_runtime::lock::OperationLock;
 use mai_runtime::queue::{TaskQueueConfig, TaskQueueRuntime, TASK_KIND_IMPORT_SCAN};
 use mai_runtime::watcher::WatcherManager;
 use tempfile::TempDir;
+
+/// A0: every pool comes from `mai_runtime::catalog` (lock on the file, `--create` semantics for a
+/// new file, no implicit structural change).
+fn open_pool(path: &std::path::Path, readers: usize) -> std::sync::Arc<mai_db::DbPool> {
+    let req = mai_runtime::catalog::OpenRequest {
+        db_path: path.to_path_buf(),
+        create: !path.exists(),
+        readers,
+        ..Default::default()
+    };
+    mai_runtime::catalog::open(&req)
+        .unwrap_or_else(|e| panic!("catalog open: {e}"))
+        .pool
+}
+
 
 struct MockExtractor {
     title: String,
@@ -77,7 +92,7 @@ fn setup_db() -> (TempDir, Arc<DbPool>) {
     let dir = TempDir::new().expect("tempdir");
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
     let db_path = dir.path().join("test.db");
-    let pool = Arc::new(DbPool::open(&db_path, 2).expect("open db"));
+    let pool = open_pool(&db_path, 2);
     (dir, pool)
 }
 
@@ -290,18 +305,8 @@ fn test_ingest_and_deduplication_and_watcher_lifecycle() {
 }
 
 #[test]
-fn test_instance_flock_blocks_second_runner_and_boot_recover() {
-    let (tmp, pool) = setup_db();
-    let lock_path = tmp.path().join("worker.lock");
-
-    let flock1 = InstanceFlock::try_acquire(&lock_path).expect("first lock");
-    let err = match InstanceFlock::try_acquire(&lock_path) {
-        Ok(_) => panic!("second lock should fail"),
-        Err(e) => e,
-    };
-    assert!(matches!(err, RuntimeError::WorkerLockHeld));
-    drop(flock1);
-    let _flock2 = InstanceFlock::try_acquire(&lock_path).expect("lock after drop");
+fn test_boot_recover_tla_correspondence() {
+    let (_tmp, pool) = setup_db();
 
     // boot_recover TLA+ correspondence: running -> pending (< max_attempts) or failed (>= max_attempts)
     let store = SqliteTaskStore::new(&pool);
@@ -390,6 +395,254 @@ fn test_task_queue_runtime_sanitizes_errors_and_no_path_leak() {
         );
 
         queue.shutdown();
+    });
+}
+
+/// T4 (DECISAO.md r5 §3.3): concurrent claims through the PRODUCT `SqliteTaskStore::claim_next`,
+/// from 8 `DbPool`s opened with the same catalog lock (each with its own writer), started together:
+/// every task is claimed exactly once, no call fails, and `claim_next` leaves `attempts` alone.
+#[test]
+fn a0_queue_concurrent_claim_each_task_once() {
+    let (_tmp, pool) = setup_db();
+    let store = SqliteTaskStore::new(&pool);
+    let mut expected: BTreeMap<i64, i32> = BTreeMap::new();
+    for _ in 0..200 {
+        let t = store
+            .enqueue(TASK_KIND_IMPORT_SCAN, Some(r#"{"paths":[]}"#))
+            .unwrap();
+        expected.insert(t.id, t.attempts);
+    }
+    let pools: Vec<Arc<DbPool>> = (0..8)
+        .map(|_| {
+            Arc::new(
+                DbPool::open(
+                    Arc::clone(pool.catalog_lock()),
+                    1,
+                    mai_db::schema::InitMode::NoChanges,
+                )
+                .unwrap(),
+            )
+        })
+        .collect();
+    let barrier = Arc::new(std::sync::Barrier::new(pools.len()));
+    let threads: Vec<_> = pools
+        .into_iter()
+        .map(|p| {
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || -> Result<Vec<i64>, PortError> {
+                let s = SqliteTaskStore::new(&p);
+                barrier.wait();
+                let mut ids = Vec::new();
+                while let Some(t) = s.claim_next()? {
+                    ids.push(t.id);
+                }
+                Ok(ids)
+            })
+        })
+        .collect();
+    let mut claimed = Vec::new();
+    for t in threads {
+        let ids = t.join().unwrap();
+        assert!(ids.is_ok(), "no claim may fail: {ids:?}");
+        claimed.extend(ids.unwrap());
+    }
+    assert_eq!(claimed.len(), 200, "sum of the claims");
+    let distinct: std::collections::BTreeSet<i64> = claimed.iter().copied().collect();
+    assert_eq!(distinct.len(), 200, "each task claimed once");
+    assert_eq!(
+        distinct,
+        expected.keys().copied().collect::<std::collections::BTreeSet<i64>>(),
+        "the claimed ids are the enqueued ones"
+    );
+    for (id, attempts) in &expected {
+        let t = store.get_task(*id).unwrap().unwrap();
+        assert_eq!(t.status, "running", "task {id}");
+        assert_eq!(t.attempts, *attempts, "claim_next does not touch attempts (task {id})");
+    }
+}
+
+/// T4 (DECISAO r7 §3.3), candidate for the 1c: the race of the two-transaction mutant shows up in
+/// most rounds but not in all of them, so the same frozen round runs 10 times (fresh database each).
+#[test]
+fn a0_queue_concurrent_claim_each_task_once_ten_rounds() {
+    for _ in 0..10 {
+        a0_queue_concurrent_claim_each_task_once();
+    }
+}
+
+/// T5 helper: an extractor that blocks until the test opens its gate, announces every call and
+/// counts the calls per file (the pinned alias is resolved to the real file).
+struct GateExtractor {
+    entered: std::sync::Mutex<std::sync::mpsc::Sender<String>>,
+    gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    calls: std::sync::Mutex<BTreeMap<String, usize>>,
+}
+
+impl FileExtractor for GateExtractor {
+    fn extract(&self, path: &str) -> Result<ExtractedMetadata, PortError> {
+        let key = fs::canonicalize(path)
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| path.to_string());
+        *self.calls.lock().unwrap().entry(key.clone()).or_default() += 1;
+        let _ = self.entered.lock().unwrap().send(key);
+        let (open, cv) = &*self.gate;
+        let mut open = open.lock().unwrap();
+        while !*open {
+            open = cv.wait(open).unwrap();
+        }
+        Ok(ExtractedMetadata {
+            title: Some("Gate".to_string()),
+            authors: vec!["Author".to_string()],
+            identifiers: vec![],
+            language: Some("en".to_string()),
+            year: Some(2000),
+            pages: Some(10),
+            format: Some("epub".to_string()),
+            drm: false,
+        })
+    }
+}
+
+type TaskRow = (i64, String, i64, Option<String>, Option<String>);
+
+fn task_table(pool: &DbPool) -> Vec<TaskRow> {
+    pool.read(|c| {
+        let mut st = c
+            .prepare("SELECT id, status, attempts, started_at, finished_at FROM task ORDER BY id")
+            .map_err(|e| PortError::Storage(e.to_string()))?;
+        let rows = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .map_err(|e| PortError::Storage(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| PortError::Storage(e.to_string()))
+    })
+    .unwrap()
+}
+
+/// T5 (DECISAO.md r5 §3.3): one task queue per database in this process (guard keyed by the
+/// `dev`/`ino` of the catalog lock, held by the struct, the loop and every running job).
+#[test]
+fn a0_queue_single_runtime_per_db_in_process() {
+    let (tmp, pool) = setup_db();
+    let src = make_trusted_subdir(tmp.path(), "inbox");
+    let org = make_trusted_subdir(tmp.path(), "library");
+    let roots = AuthorizedRoots::new(vec![src.clone()], vec![org]);
+    let first = src.join("first.epub");
+    fs::write(&first, b"first book of the gate test").unwrap();
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+    let ext = Arc::new(GateExtractor {
+        entered: std::sync::Mutex::new(tx),
+        gate: Arc::clone(&gate),
+        calls: std::sync::Mutex::new(BTreeMap::new()),
+    });
+    // another DbPool over the SAME catalog lock (same database, same process)
+    let pool_b = Arc::new(
+        DbPool::open(
+            Arc::clone(pool.catalog_lock()),
+            1,
+            mai_db::schema::InitMode::NoChanges,
+        )
+        .unwrap(),
+    );
+    let start = |p: &Arc<DbPool>, r: &AuthorizedRoots| {
+        TaskQueueRuntime::start(
+            Arc::clone(p),
+            r.clone(),
+            OperationLock::new(),
+            None,
+            Arc::clone(&ext) as Arc<dyn FileExtractor>,
+            vec![],
+            TaskQueueConfig {
+                max_attempts: 3,
+                heartbeat_interval: Duration::from_secs(5),
+            },
+        )
+    };
+    // a failed assertion must not leave the job blocked in the extractor (the runtime's drop waits
+    // for `spawn_blocking` jobs): the gate also opens when the test unwinds
+    struct OpenOnDrop(Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
+    impl Drop for OpenOnDrop {
+        fn drop(&mut self) {
+            let (open, cv) = &*self.0;
+            *open.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            cv.notify_all();
+        }
+    }
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    // declared AFTER `rt`, so it is dropped (gate opened) BEFORE the runtime waits for its jobs
+    let _open_on_drop = OpenOnDrop(Arc::clone(&gate));
+    rt.block_on(async {
+        let a = start(&pool, &roots).expect("queue A");
+        let scan = serde_json::json!({ "paths": [src.to_string_lossy()] }).to_string();
+        let task = a.enqueue(TASK_KIND_IMPORT_SCAN, Some(&scan)).unwrap();
+        let entered = rx.recv_timeout(Duration::from_secs(30)).expect("queue A reached the extractor");
+        let first_key = fs::canonicalize(&first).unwrap().display().to_string();
+        assert_eq!(entered, first_key);
+        let photo = task_table(&pool);
+        let row = photo.iter().find(|r| r.0 == task.id).cloned().unwrap();
+        assert_eq!(row.1, "running", "{photo:?}");
+
+        // (a) a second queue on the same database is refused BEFORE boot_recover/reconcile
+        let b = start(&pool_b, &roots);
+        assert!(matches!(b, Err(RuntimeError::QueueAlreadyRunning)), "(a) {:?}", b.as_ref().err());
+        assert_eq!(task_table(&pool), photo, "(a) the refusal changes nothing");
+
+        // (d) control: a queue on ANOTHER database of this process starts meanwhile
+        let (tmp2, pool2) = setup_db();
+        let src2 = make_trusted_subdir(tmp2.path(), "inbox");
+        let org2 = make_trusted_subdir(tmp2.path(), "library");
+        let other = start(&pool2, &AuthorizedRoots::new(vec![src2], vec![org2]));
+        assert!(other.is_ok(), "(d) {:?}", other.as_ref().err());
+        other.unwrap().stop().await;
+
+        // (b) A stops (loop and heartbeat gone) while its task still runs: still refused
+        a.stop().await;
+        let b = start(&pool_b, &roots);
+        assert!(matches!(b, Err(RuntimeError::QueueAlreadyRunning)), "(b) {:?}", b.as_ref().err());
+        assert_eq!(task_table(&pool), photo, "(b) the refusal changes nothing");
+
+        // (c) the task ends: the guard is released; wait for that condition (no sleep), 10 s cap
+        {
+            let (open, cv) = &*gate;
+            *open.lock().unwrap() = true;
+            cv.notify_all();
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let b = loop {
+            match start(&pool_b, &roots) {
+                Ok(q) => break q,
+                Err(RuntimeError::QueueAlreadyRunning) => {
+                    assert!(std::time::Instant::now() < deadline, "(c) guard never released");
+                    tokio::task::yield_now().await;
+                }
+                Err(e) => panic!("(c) unexpected error {e:?}"),
+            }
+        };
+        let original = SqliteTaskStore::new(&pool).get_task(task.id).unwrap().unwrap();
+        assert_eq!(original.status, "done", "(c) the original task finished");
+        assert_eq!(i64::from(original.attempts), row.2, "(c) not run again (attempts)");
+        assert_eq!(
+            ext.calls.lock().unwrap().get(&first_key).copied(),
+            Some(1),
+            "(c) the extractor ran once for that file"
+        );
+        // the new queue runs a new task to `done`
+        let batch = make_trusted_subdir(&src, "batch2");
+        fs::write(batch.join("second.epub"), b"second book of the gate test").unwrap();
+        let scan2 = serde_json::json!({ "paths": [batch.to_string_lossy()] }).to_string();
+        let t2 = b.enqueue(TASK_KIND_IMPORT_SCAN, Some(&scan2)).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let done = loop {
+            let t = SqliteTaskStore::new(&pool).get_task(t2.id).unwrap().unwrap();
+            if t.status == "done" || t.status == "failed" {
+                break t;
+            }
+            assert!(std::time::Instant::now() < deadline, "(c) new task did not finish: {t:?}");
+            tokio::task::yield_now().await;
+        };
+        assert_eq!(done.status, "done", "{done:?}");
+        b.stop().await;
     });
 }
 
@@ -826,7 +1079,10 @@ mod organizer_failpoint_tests {
     struct Scenario {
         _tmp: TempDir,
         db_path: PathBuf,
-        pool: Arc<DbPool>,
+        // A0: one owner per database (the catalog lock on the file). The parent RELEASES its pool
+        // before a child process opens the same database (`release`) and reopens it on demand
+        // (`pool()`), instead of keeping it open while the child runs.
+        pool_cell: std::sync::Mutex<Option<Arc<DbPool>>>,
         src_root: PathBuf,
         org_root: PathBuf,
         roots: AuthorizedRoots,
@@ -884,7 +1140,7 @@ mod organizer_failpoint_tests {
         Scenario {
             db_path: tmp.path().join("test.db"),
             _tmp: tmp,
-            pool,
+            pool_cell: std::sync::Mutex::new(Some(pool)),
             src_root,
             org_root,
             roots,
@@ -967,7 +1223,7 @@ mod organizer_failpoint_tests {
         use mai_runtime::failpoints::set_thread_io_error;
         let _exdev = set_force_exdev(exdev);
         let _fp = set_thread_io_error(Some(point));
-        apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap()
+        apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap()
     }
 
     #[test]
@@ -976,7 +1232,7 @@ mod organizer_failpoint_tests {
         let summary = apply_with_io_error(&sc, "organize_after_move_before_commit", false);
         // Disk already moved: never `failed`; reconciled forward to done under the lock.
         assert_eq!((summary.done, summary.failed), (1, 0));
-        assert_applied_end_state(&sc, &sc.pool);
+        assert_applied_end_state(&sc, &sc.pool());
     }
 
     #[test]
@@ -987,8 +1243,7 @@ mod organizer_failpoint_tests {
         // reconciliation GIVES THE OCCUPANT BACK to dst (exact FailOpSafe) and clears the links.
         // Stronger than before: no occupant left in `.mai.keep`, no model extension.
         assert_eq!((summary.done, summary.failed), (0, 1));
-        let store = SqliteOrganizeStore::new(&sc.pool);
-        let (m, ops) = store.get_manifest(sc.manifest_id).unwrap().unwrap();
+        let (m, ops) = SqliteOrganizeStore::new(&sc.pool()).get_manifest(sc.manifest_id).unwrap().unwrap();
         assert_eq!(
             (m.status.as_str(), ops[0].status.as_str()),
             ("failed", "failed")
@@ -997,21 +1252,21 @@ mod organizer_failpoint_tests {
         assert_eq!(fs::read(&sc.dst).unwrap(), OCC_BYTES);
         assert!(!sc.keep.exists());
         assert_eq!(
-            file_path(&sc.pool, sc.occupant_file_id.unwrap()),
+            file_path(&sc.pool(), sc.occupant_file_id.unwrap()),
             sc.dst.to_string_lossy()
         );
         assert_eq!(fs::read(&sc.src).unwrap(), NEW_BYTES);
-        assert_manifest_invariant(&store, sc.manifest_id);
+        assert_manifest_invariant(&SqliteOrganizeStore::new(&sc.pool()), sc.manifest_id);
         // `failed` is a StartApply source: the retry displaces the occupant again and finishes.
         let retry =
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
         assert_eq!((retry.done, retry.failed), (1, 0));
-        assert_applied_end_state(&sc, &sc.pool);
-        rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
+        assert_applied_end_state(&sc, &sc.pool());
+        rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
         assert_eq!(fs::read(&sc.dst).unwrap(), OCC_BYTES);
         assert_eq!(fs::read(&sc.src).unwrap(), NEW_BYTES);
         assert_eq!(
-            file_path(&sc.pool, sc.occupant_file_id.unwrap()),
+            file_path(&sc.pool(), sc.occupant_file_id.unwrap()),
             sc.dst.to_string_lossy()
         );
     }
@@ -1022,7 +1277,7 @@ mod organizer_failpoint_tests {
         // Fails right after renameat2(tmp -> dst), i.e. before unlinkat(src): both copies exist.
         let summary = apply_with_io_error(&sc, "organize_after_exdev_move_dst", true);
         assert_eq!((summary.done, summary.failed), (1, 0));
-        assert_applied_end_state(&sc, &sc.pool);
+        assert_applied_end_state(&sc, &sc.pool());
     }
 
     #[test]
@@ -1030,7 +1285,7 @@ mod organizer_failpoint_tests {
         let sc = scenario(false);
         let summary = apply_with_io_error(&sc, "organize_after_commit_op_done", false);
         assert_eq!((summary.done, summary.failed), (1, 0));
-        assert_applied_end_state(&sc, &sc.pool);
+        assert_applied_end_state(&sc, &sc.pool());
     }
 
     /// Unsettled state seen by a restart: a REAL process crash after the move leaves the op
@@ -1047,7 +1302,7 @@ mod organizer_failpoint_tests {
             ),
             "abort",
         );
-        let pool2 = Arc::new(DbPool::open(&sc.db_path, 2).unwrap());
+        let pool2 = sc.pool();
         let (m, ops) = manifest_state(&pool2, sc.manifest_id);
         assert_eq!((m.as_str(), ops[0].as_str()), ("applying", "moving"));
         boot_reconcile(&pool2, &sc.roots, None).unwrap();
@@ -1062,12 +1317,11 @@ mod organizer_failpoint_tests {
             // After MarkMoving, before any disk change: FailOpSafe applies.
             let _fp = set_thread_io_error(Some("organize_after_mark_moving"));
             let summary =
-                apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None)
+                apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None)
                     .unwrap();
             assert_eq!(summary.failed, 1);
         }
-        let store = SqliteOrganizeStore::new(&sc.pool);
-        let (m, ops) = store.get_manifest(sc.manifest_id).unwrap().unwrap();
+        let (m, ops) = SqliteOrganizeStore::new(&sc.pool()).get_manifest(sc.manifest_id).unwrap().unwrap();
         assert_eq!(
             (m.status.as_str(), ops[0].status.as_str()),
             ("failed", "failed")
@@ -1075,24 +1329,24 @@ mod organizer_failpoint_tests {
         assert!(ops[0].displaced_file_id.is_none() && ops[0].displaced_keep_path.is_none());
         assert_eq!(fs::read(&sc.src).unwrap(), NEW_BYTES);
         assert_eq!(fs::read(&sc.dst).unwrap(), OCC_BYTES);
-        assert_manifest_invariant(&store, sc.manifest_id);
+        assert_manifest_invariant(&SqliteOrganizeStore::new(&sc.pool()), sc.manifest_id);
         // `failed` is a valid StartApply source: the retry succeeds.
-        apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
-        assert_applied_end_state(&sc, &sc.pool);
+        apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+        assert_applied_end_state(&sc, &sc.pool());
     }
 
     #[test]
     fn o1_rollback_error_after_move_back_is_reconciled_in_place() {
         use mai_runtime::failpoints::set_thread_io_error;
         let sc = scenario(true);
-        apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+        apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
         let summary = {
             let _fp = set_thread_io_error(Some("organize_rollback_after_move_src"));
-            rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap()
+            rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap()
         };
         assert_eq!((summary.reverted, summary.failed), (1, 0));
         assert_eq!(
-            manifest_state(&sc.pool, sc.manifest_id),
+            manifest_state(&sc.pool(), sc.manifest_id),
             ("rolled_back".into(), vec!["reverted".into()])
         );
         assert_eq!(fs::read(&sc.src).unwrap(), NEW_BYTES);
@@ -1112,13 +1366,13 @@ mod organizer_failpoint_tests {
             ("organize_rollback_after_exdev_copy_tmp", "abort", true),
         ] {
             let sc = scenario(true);
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
             assert_really_died(
                 spawn_child(&sc, "rollback", Some((point, action)), exdev),
                 action,
             );
 
-            let pool2 = Arc::new(DbPool::open(&sc.db_path, 2).unwrap());
+            let pool2 = sc.pool();
             boot_reconcile(&pool2, &sc.roots, None).unwrap();
             let store = SqliteOrganizeStore::new(&pool2);
             let (m, ops) = store.get_manifest(sc.manifest_id).unwrap().unwrap();
@@ -1172,15 +1426,14 @@ mod organizer_failpoint_tests {
             ("organize_rollback_after_exdev_copy_tmp", true),
         ] {
             let sc = scenario(true);
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
             let summary = {
                 let _exdev = set_force_exdev(exdev);
                 let _fp = set_thread_io_error(Some(point));
-                rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap()
+                rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap()
             };
             assert_eq!((summary.reverted, summary.failed), (0, 1), "{point}");
-            let store = SqliteOrganizeStore::new(&sc.pool);
-            let (m, ops) = store.get_manifest(sc.manifest_id).unwrap().unwrap();
+            let (m, ops) = SqliteOrganizeStore::new(&sc.pool()).get_manifest(sc.manifest_id).unwrap().unwrap();
             assert_eq!(
                 (m.status.as_str(), ops[0].status.as_str()),
                 ("failed", "failed")
@@ -1190,21 +1443,21 @@ mod organizer_failpoint_tests {
                 "{point}: links kept"
             );
             assert_eq!(fs::read(&sc.dst).unwrap(), NEW_BYTES);
-            assert_manifest_invariant(&store, sc.manifest_id);
+            assert_manifest_invariant(&SqliteOrganizeStore::new(&sc.pool()), sc.manifest_id);
             no_tmp_leftovers(&sc.org_root);
 
             // A new rollback does not skip the op: it finishes it.
             let retry =
-                rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
+                rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
             assert_eq!((retry.reverted, retry.failed), (1, 0), "{point}");
             assert_eq!(
-                manifest_state(&sc.pool, sc.manifest_id),
+                manifest_state(&sc.pool(), sc.manifest_id),
                 ("rolled_back".into(), vec!["reverted".into()])
             );
             assert_eq!(fs::read(&sc.src).unwrap(), NEW_BYTES);
             assert_eq!(fs::read(&sc.dst).unwrap(), OCC_BYTES, "{point}");
             assert_eq!(
-                file_path(&sc.pool, sc.occupant_file_id.unwrap()),
+                file_path(&sc.pool(), sc.occupant_file_id.unwrap()),
                 sc.dst.to_string_lossy()
             );
         }
@@ -1217,7 +1470,7 @@ mod organizer_failpoint_tests {
         let sc = scenario(true);
         let summary = apply_with_io_error(&sc, "organize_after_displace_db", false);
         assert_eq!(summary.failed, 1);
-        let (m, ops) = manifest_state(&sc.pool, sc.manifest_id);
+        let (m, ops) = manifest_state(&sc.pool(), sc.manifest_id);
         assert!(
             ["applied", "failed", "rolled_back", "preview"].contains(&m.as_str()),
             "non-terminal manifest after lock release: {m} {ops:?}"
@@ -1236,7 +1489,7 @@ mod organizer_failpoint_tests {
         // `--status failed` on a manifest with a never-attempted planned op.
         let sc = scenario(false);
         let summary = apply_manifest(
-            &sc.pool,
+            &sc.pool(),
             &sc.roots,
             &sc.op_lock,
             None,
@@ -1245,25 +1498,24 @@ mod organizer_failpoint_tests {
         )
         .unwrap();
         assert_eq!((summary.done, summary.skipped), (0, 1));
-        let store = SqliteOrganizeStore::new(&sc.pool);
-        let (m, ops) = store.get_manifest(sc.manifest_id).unwrap().unwrap();
+        let (m, ops) = SqliteOrganizeStore::new(&sc.pool()).get_manifest(sc.manifest_id).unwrap().unwrap();
         assert_eq!(
             (m.status.as_str(), ops[0].status.as_str()),
             ("applied", "skipped")
         );
         assert_eq!(ops[0].reason.as_deref(), Some("not_selected"));
         assert!(sc.src.exists() && !sc.dst.exists(), "nothing was moved");
-        assert_manifest_invariant(&store, sc.manifest_id);
+        assert_manifest_invariant(&SqliteOrganizeStore::new(&sc.pool()), sc.manifest_id);
 
         // The useful case: retry only the failed ops after a failure.
         let sc = scenario(true);
         {
             let _fp = set_thread_io_error(Some("organize_after_mark_moving"));
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
         }
-        assert_eq!(manifest_state(&sc.pool, sc.manifest_id).0, "failed");
+        assert_eq!(manifest_state(&sc.pool(), sc.manifest_id).0, "failed");
         let summary = apply_manifest(
-            &sc.pool,
+            &sc.pool(),
             &sc.roots,
             &sc.op_lock,
             None,
@@ -1272,7 +1524,7 @@ mod organizer_failpoint_tests {
         )
         .unwrap();
         assert_eq!(summary.done, 1);
-        assert_applied_end_state(&sc, &sc.pool);
+        assert_applied_end_state(&sc, &sc.pool());
     }
 
     // ------------------------------- O2: transitions aligned to the model -------------------------
@@ -1282,7 +1534,7 @@ mod organizer_failpoint_tests {
         let sc = scenario(false);
         // StartRollback needs applied|failed.
         assert!(matches!(
-            rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id),
+            rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id),
             Err(RuntimeError::InvalidInput)
         ));
         // Crash after MarkMoving, then apply again WITHOUT boot: the moving op must be reconciled
@@ -1290,22 +1542,22 @@ mod organizer_failpoint_tests {
         {
             let _fp = set_thread_failpoint(Some("organize_after_mark_moving"));
             assert!(matches!(
-                apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None),
+                apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None),
                 Err(RuntimeError::InjectedCrash(_))
             ));
         }
         let summary =
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
         assert_eq!(summary.done, 1);
-        assert_applied_end_state(&sc, &sc.pool);
+        assert_applied_end_state(&sc, &sc.pool());
         // StartApply precondition: an `applied` manifest cannot be applied again.
         assert!(matches!(
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None),
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None),
             Err(RuntimeError::InvalidInput)
         ));
-        rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
+        rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
         assert!(matches!(
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None),
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None),
             Err(RuntimeError::InvalidInput)
         ));
     }
@@ -1315,25 +1567,24 @@ mod organizer_failpoint_tests {
         let sc = scenario(false);
         {
             let _fp = set_thread_failpoint(Some("organize_after_mark_moving"));
-            let _ = apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None);
+            let _ = apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None);
         }
         // Planned op remains => manifest stays `applying`, never `failed`/`planned`.
-        boot_reconcile(&sc.pool, &sc.roots, None).unwrap();
-        let store = SqliteOrganizeStore::new(&sc.pool);
-        assert_eq!(manifest_state(&sc.pool, sc.manifest_id).0, "applying");
-        assert_manifest_invariant(&store, sc.manifest_id);
+        boot_reconcile(&sc.pool(), &sc.roots, None).unwrap();
+        assert_eq!(manifest_state(&sc.pool(), sc.manifest_id).0, "applying");
+        assert_manifest_invariant(&SqliteOrganizeStore::new(&sc.pool()), sc.manifest_id);
         // Now lose the file on both sides: the op becomes failed and the manifest `failed` with it.
         {
             let _fp = set_thread_failpoint(Some("organize_after_mark_moving"));
-            let _ = apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None);
+            let _ = apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None);
         }
         fs::remove_file(&sc.src).unwrap();
-        boot_reconcile(&sc.pool, &sc.roots, None).unwrap();
+        boot_reconcile(&sc.pool(), &sc.roots, None).unwrap();
         assert_eq!(
-            manifest_state(&sc.pool, sc.manifest_id),
+            manifest_state(&sc.pool(), sc.manifest_id),
             ("failed".into(), vec!["failed".into()])
         );
-        assert_manifest_invariant(&store, sc.manifest_id);
+        assert_manifest_invariant(&SqliteOrganizeStore::new(&sc.pool()), sc.manifest_id);
     }
 
     // ------------------------------- O6: watcher active / stopped at boot -------------------------
@@ -1354,7 +1605,7 @@ mod organizer_failpoint_tests {
         {
             let _fp = set_thread_failpoint(Some("organize_after_mark_moving"));
             let _ = apply_manifest(
-                &sc.pool,
+                &sc.pool(),
                 &sc.roots,
                 &sc.op_lock,
                 Some(&w),
@@ -1362,14 +1613,14 @@ mod organizer_failpoint_tests {
                 None,
             );
         }
-        let (m, _) = SqliteOrganizeStore::new(&sc.pool)
+        let (m, _) = SqliteOrganizeStore::new(&sc.pool())
             .get_manifest(sc.manifest_id)
             .unwrap()
             .unwrap();
         assert_eq!(m.watcher_state.as_deref(), Some("running"));
         w.stop(); // state seen right after a restart with known paths
         assert!(!w.is_running());
-        boot_reconcile(&sc.pool, &sc.roots, Some(&w)).unwrap();
+        boot_reconcile(&sc.pool(), &sc.roots, Some(&w)).unwrap();
         assert!(
             w.is_running(),
             "watcher_state=running must be restored by boot_reconcile"
@@ -1383,7 +1634,7 @@ mod organizer_failpoint_tests {
         {
             let _fp = set_thread_failpoint(Some("organize_after_mark_moving"));
             let _ = apply_manifest(
-                &sc.pool,
+                &sc.pool(),
                 &sc.roots,
                 &sc.op_lock,
                 Some(&w),
@@ -1391,20 +1642,20 @@ mod organizer_failpoint_tests {
                 None,
             );
         }
-        let (m, _) = SqliteOrganizeStore::new(&sc.pool)
+        let (m, _) = SqliteOrganizeStore::new(&sc.pool())
             .get_manifest(sc.manifest_id)
             .unwrap()
             .unwrap();
         assert_eq!(m.watcher_state.as_deref(), Some("stopped"));
         assert!(!w.is_running());
-        boot_reconcile(&sc.pool, &sc.roots, Some(&w)).unwrap();
+        boot_reconcile(&sc.pool(), &sc.roots, Some(&w)).unwrap();
         assert!(
             !w.is_running(),
             "a watcher that was stopped must stay stopped"
         );
         // Resume keeps the saved state (stopped) and does not start the watcher either.
         apply_manifest(
-            &sc.pool,
+            &sc.pool(),
             &sc.roots,
             &sc.op_lock,
             Some(&w),
@@ -1413,7 +1664,7 @@ mod organizer_failpoint_tests {
         )
         .unwrap();
         assert!(!w.is_running());
-        assert_applied_end_state(&sc, &sc.pool);
+        assert_applied_end_state(&sc, &sc.pool());
     }
 
     // ------------------------------- O6: real process crashes -------------------------------------
@@ -1431,7 +1682,17 @@ mod organizer_failpoint_tests {
             return;
         };
         let var = |k: &str| std::env::var(k).unwrap();
-        let pool = Arc::new(DbPool::open(Path::new(&var("MAI_CHILD_DB")), 2).unwrap());
+        // A0 (NUC-2): a second owner of the database is refused by the catalog lock on the file
+        // (`db_locked`), which replaced the `.mai-worker.lock` of the queue: same exit code 42.
+        let pool = match mai_runtime::catalog::open(&mai_runtime::catalog::OpenRequest {
+            db_path: PathBuf::from(var("MAI_CHILD_DB")),
+            readers: 2,
+            ..Default::default()
+        }) {
+            Ok(c) => c.pool,
+            Err(e) if e == mai_runtime::catalog::DB_LOCKED => std::process::exit(42),
+            Err(e) => panic!("catalog open: {e}"),
+        };
         let src = PathBuf::from(var("MAI_CHILD_SRC"));
         let org = PathBuf::from(var("MAI_CHILD_ORG"));
         let roots = AuthorizedRoots::new(vec![src.clone()], vec![org.clone()]);
@@ -1463,7 +1724,6 @@ mod organizer_failpoint_tests {
                         },
                     );
                     match queue {
-                        Err(RuntimeError::WorkerLockHeld) => std::process::exit(42),
                         Err(_) => std::process::exit(43),
                         Ok(_q) => tokio::time::sleep(Duration::from_secs(8)).await,
                     }
@@ -1488,6 +1748,50 @@ mod organizer_failpoint_tests {
             other => panic!("unknown child mode {other}"),
         };
         std::process::exit(if ok { 0 } else { 3 });
+    }
+
+    impl Scenario {
+        fn pool(&self) -> Arc<DbPool> {
+            let mut g = self.pool_cell.lock().unwrap_or_else(|e| e.into_inner());
+            if g.is_none() {
+                *g = Some(open_pool(&self.db_path, 2));
+            }
+            g.clone().unwrap()
+        }
+
+        /// The parent gives up the database (it must be the only owner of the pool).
+        fn release(&self) {
+            let taken = self.pool_cell.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(p) = taken {
+                assert_eq!(Arc::strong_count(&p), 1, "the parent still shares its pool");
+            }
+        }
+
+        /// The parent gives up the database and starts `cmds`, which then compete for it.
+        ///
+        /// Closing the locked descriptor is not enough: a process created meanwhile by another
+        /// test thread holds a copy of the descriptor table (with this `flock`) until its own
+        /// `exec` ends, and a child that tried the lock then would get `db_locked`. So, with
+        /// process creation stopped ([`SPAWN`]): release, wait on the lock itself until no copy is
+        /// left, then start the children before process creation resumes.
+        fn handoff(&self, cmds: &mut [&mut Command]) -> Vec<std::process::Child> {
+            let _no_spawn = SPAWN.write().unwrap_or_else(|e| e.into_inner());
+            self.release();
+            let probe = fs::File::open(&self.db_path).unwrap();
+            probe.lock().unwrap(); // returns once every copy of the released lock is closed
+            drop(probe);
+            cmds.iter_mut().map(|c| c.spawn().unwrap()).collect()
+        }
+    }
+
+    /// Process creation in this test binary: shared while a process is being created, exclusive
+    /// during [`Scenario::handoff`] (no new copy of a released lock can appear).
+    static SPAWN: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+    /// Starts a child while the parent keeps its database (or has none to give up).
+    fn spawn_guarded(cmd: &mut Command) -> std::process::Child {
+        let _spawning = SPAWN.read().unwrap_or_else(|e| e.into_inner());
+        cmd.spawn().unwrap()
     }
 
     fn spawn_child(
@@ -1519,7 +1823,7 @@ mod organizer_failpoint_tests {
         }
         cmd.stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
-        cmd.status().unwrap()
+        sc.handoff(&mut [&mut cmd]).remove(0).wait().unwrap()
     }
 
     /// Like `spawn_child` but also arms `MAI_TEST_IO_ERROR=<io_error>` in the child (non-crash
@@ -1547,7 +1851,7 @@ mod organizer_failpoint_tests {
         .env("MAI_TEST_IO_ERROR", io_error)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-        cmd.status().unwrap()
+        sc.handoff(&mut [&mut cmd]).remove(0).wait().unwrap()
     }
 
     fn assert_really_died(status: std::process::ExitStatus, action: &str) {
@@ -1594,7 +1898,7 @@ mod organizer_failpoint_tests {
             assert_really_died(status, action);
 
             // New process view of the DB: reopen the file and reconcile.
-            let pool2 = Arc::new(DbPool::open(&sc.db_path, 2).unwrap());
+            let pool2 = sc.pool();
             boot_reconcile(&pool2, &sc.roots, None).unwrap();
             let store = SqliteOrganizeStore::new(&pool2);
             assert_manifest_invariant(&store, sc.manifest_id);
@@ -1637,11 +1941,11 @@ mod organizer_failpoint_tests {
         {
             let action = if i % 2 == 0 { "abort" } else { "exit" };
             let sc = scenario(true);
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
             let status = spawn_child(&sc, "rollback", Some((point, action)), false);
             assert_really_died(status, action);
 
-            let pool2 = Arc::new(DbPool::open(&sc.db_path, 2).unwrap());
+            let pool2 = sc.pool();
             boot_reconcile(&pool2, &sc.roots, None).unwrap();
             let store = SqliteOrganizeStore::new(&pool2);
             assert_eq!(
@@ -1687,20 +1991,19 @@ mod organizer_failpoint_tests {
         }
         cmd.stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
-        cmd.status().unwrap()
+        sc.handoff(&mut [&mut cmd]).remove(0).wait().unwrap()
     }
 
     #[test]
     fn real_process_death_during_task_requeues_then_bounds_attempts() {
         let sc = scenario(false);
-        let store = SqliteTaskStore::new(&sc.pool);
-        let task = store
+        let task = SqliteTaskStore::new(&sc.pool())
             .enqueue(TASK_KIND_IMPORT_SCAN, Some(r#"{"paths":[]}"#))
             .unwrap();
 
         // Process 1 claims the task (really `running` in the DB) and dies inside the execution.
         assert_really_died(queue_child(&sc, 2, Some("queue_task_running")), "abort");
-        let t = store.get_task(task.id).unwrap().unwrap();
+        let t = SqliteTaskStore::new(&sc.pool()).get_task(task.id).unwrap().unwrap();
         assert_eq!(
             (t.status.as_str(), t.attempts),
             ("running", 0),
@@ -1709,18 +2012,18 @@ mod organizer_failpoint_tests {
 
         // Process 2 (restart): boot_recover requeues (attempts 1 < 2), claims, and dies again.
         assert_really_died(queue_child(&sc, 2, Some("queue_task_running")), "abort");
-        let t = store.get_task(task.id).unwrap().unwrap();
+        let t = SqliteTaskStore::new(&sc.pool()).get_task(task.id).unwrap().unwrap();
         assert_eq!((t.status.as_str(), t.attempts), ("running", 1));
 
         // Process 3: attempts (1) < 2 => requeued once more (attempts 2), dies once more.
         assert_really_died(queue_child(&sc, 2, Some("queue_task_running")), "abort");
-        let t = store.get_task(task.id).unwrap().unwrap();
+        let t = SqliteTaskStore::new(&sc.pool()).get_task(task.id).unwrap().unwrap();
         assert_eq!((t.status.as_str(), t.attempts), ("running", 2));
 
         // Next restart: attempts >= max => failed, never run again (BoundedAttempts).
         let status = queue_child(&sc, 2, None);
         assert_eq!(status.code(), Some(0));
-        let t = store.get_task(task.id).unwrap().unwrap();
+        let t = SqliteTaskStore::new(&sc.pool()).get_task(task.id).unwrap().unwrap();
         assert_eq!((t.status.as_str(), t.attempts), ("failed", 2));
         assert_eq!(
             t.result_json.as_deref(),
@@ -1731,17 +2034,16 @@ mod organizer_failpoint_tests {
     #[test]
     fn real_process_death_during_task_then_restart_completes_it() {
         let sc = scenario(false);
-        let store = SqliteTaskStore::new(&sc.pool);
-        let task = store
+        let task = SqliteTaskStore::new(&sc.pool())
             .enqueue(TASK_KIND_IMPORT_SCAN, Some(r#"{"paths":[]}"#))
             .unwrap();
         assert_really_died(queue_child(&sc, 3, Some("queue_task_running")), "abort");
-        assert_eq!(store.get_task(task.id).unwrap().unwrap().status, "running");
+        assert_eq!(SqliteTaskStore::new(&sc.pool()).get_task(task.id).unwrap().unwrap().status, "running");
 
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
             let _q = TaskQueueRuntime::start(
-                sc.pool.clone(),
+                sc.pool(),
                 sc.roots.clone(),
                 OperationLock::new(),
                 None,
@@ -1757,24 +2059,23 @@ mod organizer_failpoint_tests {
             )
             .unwrap();
             for _ in 0..100 {
-                if store.get_task(task.id).unwrap().unwrap().status == "done" {
+                if SqliteTaskStore::new(&sc.pool()).get_task(task.id).unwrap().unwrap().status == "done" {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         });
-        let t = store.get_task(task.id).unwrap().unwrap();
+        let t = SqliteTaskStore::new(&sc.pool()).get_task(task.id).unwrap().unwrap();
         assert_eq!((t.status.as_str(), t.attempts), ("done", 1));
     }
 
     #[test]
     fn two_processes_contend_for_the_queue_with_atomic_claim_and_flock() {
         let sc = scenario(false);
-        let store = SqliteTaskStore::new(&sc.pool);
         const N: usize = 60;
         let mut all: Vec<i64> = (0..N)
             .map(|_| {
-                store
+                SqliteTaskStore::new(&sc.pool())
                     .enqueue(TASK_KIND_IMPORT_SCAN, Some(r#"{"paths":[]}"#))
                     .unwrap()
                     .id
@@ -1785,35 +2086,39 @@ mod organizer_failpoint_tests {
         let outs: Vec<PathBuf> = (0..2)
             .map(|i| sc.src_root.join(format!("claims{i}.txt")))
             .collect();
-        let mut children: Vec<std::process::Child> = outs
+        let mut cmds: Vec<Command> = outs
             .iter()
             .map(|out| {
-                Command::new(std::env::current_exe().unwrap())
-                    .args([
-                        "--exact",
-                        "organizer_failpoint_tests::child_entry",
-                        "--ignored",
-                        "--test-threads=1",
-                    ])
-                    .env("MAI_CHILD_MODE", "claimer")
-                    .env("MAI_CHILD_DB", &sc.db_path)
-                    .env("MAI_CHILD_SRC", &sc.src_root)
-                    .env("MAI_CHILD_ORG", &sc.org_root)
-                    .env("MAI_CHILD_GO", &go)
-                    .env("MAI_CHILD_OUT", out)
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .spawn()
-                    .unwrap()
+                let mut c = Command::new(std::env::current_exe().unwrap());
+                c.args([
+                    "--exact",
+                    "organizer_failpoint_tests::child_entry",
+                    "--ignored",
+                    "--test-threads=1",
+                ])
+                .env("MAI_CHILD_MODE", "claimer")
+                .env("MAI_CHILD_DB", &sc.db_path)
+                .env("MAI_CHILD_SRC", &sc.src_root)
+                .env("MAI_CHILD_ORG", &sc.org_root)
+                .env("MAI_CHILD_GO", &go)
+                .env("MAI_CHILD_OUT", out)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+                c
             })
             .collect();
+        // the parent gives up the database before the children race for it
+        let mut children = sc.handoff(&mut cmds.iter_mut().collect::<Vec<_>>());
         std::thread::sleep(Duration::from_millis(500)); // both children are polling for `go`
         fs::write(&go, b"").unwrap();
-        for c in &mut children {
-            assert_eq!(c.wait().unwrap().code(), Some(0));
-        }
+        // A0: only ONE process can own the database (catalog lock on the file): one claimer
+        // gets it, the other is refused (`db_locked`, 42) before claiming anything.
+        let mut codes: Vec<Option<i32>> = children.iter_mut().map(|c| c.wait().unwrap().code()).collect();
+        codes.sort();
+        assert_eq!(codes, vec![Some(0), Some(42)], "exactly one owner of the database");
         let mut claimed: Vec<i64> = outs
             .iter()
+            .filter(|o| o.exists())
             .flat_map(|o| {
                 fs::read_to_string(o)
                     .unwrap()
@@ -1827,13 +2132,13 @@ mod organizer_failpoint_tests {
             claimed, all,
             "every task claimed exactly once across both processes (NoDoubleClaim)"
         );
-        assert_eq!(store.counts().unwrap(), (0, 0));
+        assert_eq!(SqliteTaskStore::new(&sc.pool()).counts().unwrap(), (0, 0));
 
-        // The worker flock excludes a second queue runtime in another process.
+        // The catalog lock excludes a second queue runtime in another process (NUC-2).
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
             let _owner = TaskQueueRuntime::start(
-                sc.pool.clone(),
+                sc.pool(),
                 sc.roots.clone(),
                 OperationLock::new(),
                 None,
@@ -1851,22 +2156,24 @@ mod organizer_failpoint_tests {
             let status = tokio::task::spawn_blocking({
                 let (db, src, org) = (sc.db_path.clone(), sc.src_root.clone(), sc.org_root.clone());
                 move || {
-                    Command::new(std::env::current_exe().unwrap())
-                        .args([
-                            "--exact",
-                            "organizer_failpoint_tests::child_entry",
-                            "--ignored",
-                            "--test-threads=1",
-                        ])
-                        .env("MAI_CHILD_MODE", "queue")
-                        .env("MAI_CHILD_DB", db)
-                        .env("MAI_CHILD_SRC", src)
-                        .env("MAI_CHILD_ORG", org)
-                        .env("MAI_CHILD_MAX_ATTEMPTS", "3")
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .status()
-                        .unwrap()
+                    spawn_guarded(
+                        Command::new(std::env::current_exe().unwrap())
+                            .args([
+                                "--exact",
+                                "organizer_failpoint_tests::child_entry",
+                                "--ignored",
+                                "--test-threads=1",
+                            ])
+                            .env("MAI_CHILD_MODE", "queue")
+                            .env("MAI_CHILD_DB", db)
+                            .env("MAI_CHILD_SRC", src)
+                            .env("MAI_CHILD_ORG", org)
+                            .env("MAI_CHILD_MAX_ATTEMPTS", "3")
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null()),
+                    )
+                    .wait()
+                    .unwrap()
                 }
             })
             .await
@@ -1874,7 +2181,7 @@ mod organizer_failpoint_tests {
             assert_eq!(
                 status.code(),
                 Some(42),
-                "second process must be refused with WorkerLockHeld"
+                "second process must be refused by the catalog lock (db_locked)"
             );
         });
     }
@@ -1955,7 +2262,7 @@ mod organizer_failpoint_tests {
                 sc: Scenario {
                     db_path: tmp.path().join("test.db"),
                     _tmp: tmp,
-                    pool,
+                    pool_cell: std::sync::Mutex::new(Some(pool)),
                     src_root,
                     org_root,
                     roots,
@@ -1987,12 +2294,12 @@ mod organizer_failpoint_tests {
         let sc = &t.sc;
         let summary = {
             let _fp = set_thread_io_error(Some("organize_after_mark_moving"));
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap()
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap()
         };
         assert_eq!((summary.done, summary.failed), (1, 1));
-        assert_eq!(manifest_state(&sc.pool, sc.manifest_id).0, "failed");
+        assert_eq!(manifest_state(&sc.pool(), sc.manifest_id).0, "failed");
         assert_eq!(
-            op_statuses(&sc.pool, sc.manifest_id),
+            op_statuses(&sc.pool(), sc.manifest_id),
             vec!["done", "failed"]
         );
     }
@@ -2003,21 +2310,20 @@ mod organizer_failpoint_tests {
         let sc = &t.sc;
         failed_apply_with_one_done(&t);
         let summary =
-            rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
+            rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
         assert_eq!((summary.reverted, summary.failed), (1, 0));
-        let store = SqliteOrganizeStore::new(&sc.pool);
-        assert_eq!(manifest_state(&sc.pool, sc.manifest_id).0, "rolled_back");
+        assert_eq!(manifest_state(&sc.pool(), sc.manifest_id).0, "rolled_back");
         assert_eq!(
-            op_statuses(&sc.pool, sc.manifest_id),
+            op_statuses(&sc.pool(), sc.manifest_id),
             vec!["failed", "reverted"]
         );
-        assert_manifest_invariant(&store, sc.manifest_id);
+        assert_manifest_invariant(&SqliteOrganizeStore::new(&sc.pool()), sc.manifest_id);
         // A later apply must not close `applied` over `reverted` ops.
         assert!(matches!(
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None),
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None),
             Err(RuntimeError::InvalidInput)
         ));
-        assert_eq!(manifest_state(&sc.pool, sc.manifest_id).0, "rolled_back");
+        assert_eq!(manifest_state(&sc.pool(), sc.manifest_id).0, "rolled_back");
     }
 
     #[test]
@@ -2036,7 +2342,7 @@ mod organizer_failpoint_tests {
             ),
             "abort",
         );
-        let pool2 = Arc::new(DbPool::open(&sc.db_path, 2).unwrap());
+        let pool2 = sc.pool();
         boot_reconcile(&pool2, &sc.roots, None).unwrap();
         assert_eq!(manifest_state(&pool2, sc.manifest_id).0, "rolled_back");
         assert_eq!(
@@ -2049,27 +2355,27 @@ mod organizer_failpoint_tests {
         // `reverted` op: apply is refused, a new rollback finishes the job.
         let t = scenario_two();
         let sc = &t.sc;
-        apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+        apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
         let summary = {
             let _fp = set_thread_io_error(Some("organize_rollback_after_mark_rolling_back"));
-            rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap()
+            rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap()
         };
         assert_eq!((summary.reverted, summary.failed), (1, 1));
-        assert_eq!(manifest_state(&sc.pool, sc.manifest_id).0, "failed");
+        assert_eq!(manifest_state(&sc.pool(), sc.manifest_id).0, "failed");
         assert_eq!(
-            op_statuses(&sc.pool, sc.manifest_id),
+            op_statuses(&sc.pool(), sc.manifest_id),
             vec!["failed", "reverted"]
         );
         assert!(matches!(
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None),
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None),
             Err(RuntimeError::InvalidInput)
         ));
         let retry =
-            rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
+            rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
         assert_eq!((retry.reverted, retry.failed), (1, 0));
-        assert_eq!(manifest_state(&sc.pool, sc.manifest_id).0, "rolled_back");
+        assert_eq!(manifest_state(&sc.pool(), sc.manifest_id).0, "rolled_back");
         assert_eq!(
-            op_statuses(&sc.pool, sc.manifest_id),
+            op_statuses(&sc.pool(), sc.manifest_id),
             vec!["reverted", "reverted"]
         );
         assert_eq!(fs::read(&sc.src).unwrap(), NEW_BYTES);
@@ -2082,17 +2388,16 @@ mod organizer_failpoint_tests {
     fn n5_apply_does_not_select_rollback_failed_op_and_rollback_restores_occupant() {
         use mai_runtime::failpoints::set_thread_io_error;
         let sc = scenario(true);
-        apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+        apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
         {
             let _fp = set_thread_io_error(Some("organize_rollback_after_mark_rolling_back"));
-            rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
+            rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
         }
-        assert_eq!(manifest_state(&sc.pool, sc.manifest_id).0, "failed");
+        assert_eq!(manifest_state(&sc.pool(), sc.manifest_id).0, "failed");
         let summary =
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
         assert_eq!((summary.done, summary.failed), (0, 0), "op not selected");
-        let store = SqliteOrganizeStore::new(&sc.pool);
-        let (m, ops) = store.get_manifest(sc.manifest_id).unwrap().unwrap();
+        let (m, ops) = SqliteOrganizeStore::new(&sc.pool()).get_manifest(sc.manifest_id).unwrap().unwrap();
         assert_eq!(
             (m.status.as_str(), ops[0].status.as_str()),
             ("failed", "failed")
@@ -2101,13 +2406,13 @@ mod organizer_failpoint_tests {
         assert_eq!(ops[0].displaced_file_id, sc.occupant_file_id, "links kept");
         assert_eq!(fs::read(&sc.keep).unwrap(), OCC_BYTES);
         let retry =
-            rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
+            rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
         assert_eq!((retry.reverted, retry.failed), (1, 0));
         assert_eq!(fs::read(&sc.dst).unwrap(), OCC_BYTES);
         assert_eq!(fs::read(&sc.src).unwrap(), NEW_BYTES);
         assert!(!sc.keep.exists());
         assert_eq!(
-            file_path(&sc.pool, sc.occupant_file_id.unwrap()),
+            file_path(&sc.pool(), sc.occupant_file_id.unwrap()),
             sc.dst.to_string_lossy()
         );
     }
@@ -2127,11 +2432,10 @@ mod organizer_failpoint_tests {
         let parent = sc.dst.parent().unwrap().to_path_buf();
         fs::set_permissions(&parent, fs::Permissions::from_mode(0o777)).unwrap();
         let early =
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
         fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!((early.done, early.failed), (0, 1), "must fail early");
-        let store = SqliteOrganizeStore::new(&sc.pool);
-        let (_, ops) = store.get_manifest(sc.manifest_id).unwrap().unwrap();
+        let (_, ops) = SqliteOrganizeStore::new(&sc.pool()).get_manifest(sc.manifest_id).unwrap().unwrap();
         assert_eq!(ops[0].status, "failed");
         assert_eq!(
             ops[0].displaced_file_id, sc.occupant_file_id,
@@ -2142,13 +2446,13 @@ mod organizer_failpoint_tests {
             Some(sc.keep.to_string_lossy().as_ref())
         );
         let retry =
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
         assert_eq!((retry.done, retry.failed), (1, 0));
-        assert_applied_end_state(&sc, &sc.pool);
-        rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
+        assert_applied_end_state(&sc, &sc.pool());
+        rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
         assert_eq!(fs::read(&sc.dst).unwrap(), OCC_BYTES);
         assert_eq!(
-            file_path(&sc.pool, sc.occupant_file_id.unwrap()),
+            file_path(&sc.pool(), sc.occupant_file_id.unwrap()),
             sc.dst.to_string_lossy()
         );
     }
@@ -2167,26 +2471,25 @@ mod organizer_failpoint_tests {
             let summary = {
                 let _exdev = set_force_exdev(false);
                 let _fp = mai_runtime::failpoints::set_thread_io_error(Some(point));
-                apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None)
+                apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None)
                     .unwrap()
             };
             assert_eq!((summary.done, summary.failed), (1, 1), "{point}");
             // Right after the failure: exact FailOpSafe (occupant in dst, links cleared).
             assert_eq!(fs::read(&dst2).unwrap(), OCC_BYTES, "{point}");
             assert!(!keep2.exists(), "{point}");
-            assert_eq!(file_path(&sc.pool, occ2.unwrap()), dst2.to_string_lossy());
-            let store = SqliteOrganizeStore::new(&sc.pool);
-            let (_, ops) = store.get_manifest(sc.manifest_id).unwrap().unwrap();
+            assert_eq!(file_path(&sc.pool(), occ2.unwrap()), dst2.to_string_lossy());
+            let (_, ops) = SqliteOrganizeStore::new(&sc.pool()).get_manifest(sc.manifest_id).unwrap().unwrap();
             let failed = ops.iter().find(|o| o.status == "failed").unwrap();
             assert!(failed.displaced_keep_path.is_none() && failed.displaced_file_id.is_none());
             no_tmp_leftovers(&sc.org_root);
 
             let rb =
-                rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
+                rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
             assert_eq!((rb.reverted, rb.failed), (1, 0), "{point}");
-            assert_eq!(manifest_state(&sc.pool, sc.manifest_id).0, "rolled_back");
+            assert_eq!(manifest_state(&sc.pool(), sc.manifest_id).0, "rolled_back");
             assert_eq!(fs::read(&dst2).unwrap(), OCC_BYTES);
-            assert_eq!(file_path(&sc.pool, occ2.unwrap()), dst2.to_string_lossy());
+            assert_eq!(file_path(&sc.pool(), occ2.unwrap()), dst2.to_string_lossy());
             let leftovers: Vec<_> = walk(&sc.org_root)
                 .into_iter()
                 .filter(|p| p.to_string_lossy().contains(".mai.keep."))
@@ -2203,21 +2506,20 @@ mod organizer_failpoint_tests {
             let _exdev = set_force_exdev(true);
             let _fp =
                 mai_runtime::failpoints::set_thread_io_error(Some("organize_after_exdev_copy_tmp"));
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap()
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap()
         };
         assert_eq!((summary.done, summary.failed), (0, 1));
         assert_eq!(fs::read(&sc.dst).unwrap(), OCC_BYTES);
         assert_eq!(fs::read(&sc.src).unwrap(), NEW_BYTES);
         assert!(!sc.keep.exists());
         assert_eq!(
-            file_path(&sc.pool, sc.occupant_file_id.unwrap()),
+            file_path(&sc.pool(), sc.occupant_file_id.unwrap()),
             sc.dst.to_string_lossy()
         );
         no_tmp_leftovers(&sc.org_root);
-        let store = SqliteOrganizeStore::new(&sc.pool);
-        let (_, ops) = store.get_manifest(sc.manifest_id).unwrap().unwrap();
+        let (_, ops) = SqliteOrganizeStore::new(&sc.pool()).get_manifest(sc.manifest_id).unwrap().unwrap();
         assert!(ops[0].displaced_keep_path.is_none() && ops[0].displaced_file_id.is_none());
-        assert_manifest_invariant(&store, sc.manifest_id);
+        assert_manifest_invariant(&SqliteOrganizeStore::new(&sc.pool()), sc.manifest_id);
     }
 
     /// N6 (3): the give-back itself fails: the occupant stays in `.keep` with its links kept; the
@@ -2231,11 +2533,10 @@ mod organizer_failpoint_tests {
             let _fp = set_thread_io_error(Some(
                 "organize_after_displace_db,organize_restore_displaced_before_rename",
             ));
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap()
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap()
         };
         assert_eq!((summary.done, summary.failed), (1, 1));
-        let store = SqliteOrganizeStore::new(&sc.pool);
-        let (_, ops) = store.get_manifest(sc.manifest_id).unwrap().unwrap();
+        let (_, ops) = SqliteOrganizeStore::new(&sc.pool()).get_manifest(sc.manifest_id).unwrap().unwrap();
         let failed = ops.iter().find(|o| o.status == "failed").unwrap();
         assert_eq!(failed.displaced_file_id, occ2, "links kept");
         assert_eq!(fs::read(&keep2).unwrap(), OCC_BYTES);
@@ -2244,20 +2545,20 @@ mod organizer_failpoint_tests {
         // Rollback whose safety-net restore ALSO fails: not `rolled_back`, links and keep intact.
         let rb = {
             let _fp = set_thread_io_error(Some("organize_restore_displaced_before_rename"));
-            rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap()
+            rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap()
         };
         assert_eq!((rb.reverted, rb.failed), (1, 1));
-        assert_eq!(manifest_state(&sc.pool, sc.manifest_id).0, "failed");
+        assert_eq!(manifest_state(&sc.pool(), sc.manifest_id).0, "failed");
         assert_eq!(fs::read(&keep2).unwrap(), OCC_BYTES);
-        assert_manifest_invariant(&store, sc.manifest_id);
+        assert_manifest_invariant(&SqliteOrganizeStore::new(&sc.pool()), sc.manifest_id);
 
         // Next rollback: the safety net gives the occupant back and the manifest closes.
-        let rb = rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
+        let rb = rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
         assert_eq!(rb.failed, 0);
-        assert_eq!(manifest_state(&sc.pool, sc.manifest_id).0, "rolled_back");
+        assert_eq!(manifest_state(&sc.pool(), sc.manifest_id).0, "rolled_back");
         assert_eq!(fs::read(&dst2).unwrap(), OCC_BYTES);
         assert!(!keep2.exists());
-        assert_eq!(file_path(&sc.pool, occ2.unwrap()), dst2.to_string_lossy());
+        assert_eq!(file_path(&sc.pool(), occ2.unwrap()), dst2.to_string_lossy());
     }
 
     // ------------------------------- N7 / N8 (5th review) ----------------------------------------
@@ -2269,11 +2570,11 @@ mod organizer_failpoint_tests {
             let _fp = set_thread_io_error(Some(
                 "organize_after_displace_db,organize_restore_displaced_before_rename",
             ));
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap()
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap()
         };
         assert_eq!((summary.done, summary.failed), (1, 1));
         assert_eq!(fs::read(keep2).unwrap(), OCC_BYTES);
-        let (_, ops) = SqliteOrganizeStore::new(&sc.pool)
+        let (_, ops) = SqliteOrganizeStore::new(&sc.pool())
             .get_manifest(sc.manifest_id)
             .unwrap()
             .unwrap();
@@ -2327,7 +2628,7 @@ mod organizer_failpoint_tests {
             "organize_after_displace_db",
         );
         assert_really_died(status, "abort");
-        let pool2 = Arc::new(DbPool::open(&sc.db_path, 2).unwrap());
+        let pool2 = sc.pool();
         // The window: occupant already in dst, catalogue still points at `.keep`.
         assert_eq!(fs::read(&sc.dst).unwrap(), OCC_BYTES);
         assert_eq!(
@@ -2365,13 +2666,13 @@ mod organizer_failpoint_tests {
                 // B already carries `rollback_restore_displaced_failed` (N7 (3) precondition).
                 use mai_runtime::failpoints::set_thread_io_error;
                 let _fp = set_thread_io_error(Some("organize_restore_displaced_before_rename"));
-                rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
+                rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
             }
             assert_really_died(
                 spawn_child(sc, "rollback", Some((point, "abort")), false),
                 "abort",
             );
-            let pool2 = Arc::new(DbPool::open(&sc.db_path, 2).unwrap());
+            let pool2 = sc.pool();
             assert_eq!(fs::read(&dst2).unwrap(), OCC_BYTES, "{point}");
             assert!(!keep2.exists());
             if via_boot {
@@ -2415,7 +2716,7 @@ mod organizer_failpoint_tests {
                     expect_bytes = b"tampered";
                 }
                 "null_sha" => {
-                    sc.pool
+                    sc.pool()
                         .write_immediate(|conn| {
                             conn.execute("UPDATE file SET sha256 = NULL WHERE id = ?1", [occ2])
                                 .unwrap();
@@ -2434,17 +2735,17 @@ mod organizer_failpoint_tests {
                 })
             });
             let rb =
-                rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
+                rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
             assert_eq!(rb.failed, 1, "{case}");
             assert_eq!(
-                manifest_state(&sc.pool, sc.manifest_id).0,
+                manifest_state(&sc.pool(), sc.manifest_id).0,
                 "failed",
                 "{case}"
             );
             assert!(!dst2.exists(), "{case}: nothing may be moved");
             assert_eq!(fs::read(&keep2).unwrap(), expect_bytes, "{case}");
-            assert_eq!(file_path(&sc.pool, occ2), keep2.to_string_lossy(), "{case}");
-            let (_, ops) = SqliteOrganizeStore::new(&sc.pool)
+            assert_eq!(file_path(&sc.pool(), occ2), keep2.to_string_lossy(), "{case}");
+            let (_, ops) = SqliteOrganizeStore::new(&sc.pool())
                 .get_manifest(sc.manifest_id)
                 .unwrap()
                 .unwrap();
@@ -2461,21 +2762,20 @@ mod organizer_failpoint_tests {
         use mai_runtime::failpoints::set_thread_hook;
         // (1) rollback_moving_steps: tampering between the hash and the rename.
         let sc = scenario(true);
-        apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+        apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
         let k = sc.keep.clone();
         let summary = {
             let _hook = set_thread_hook("organize_keep_before_rename", move || {
                 fs::remove_file(&k).unwrap();
                 fs::write(&k, b"tampered-other").unwrap();
             });
-            rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap()
+            rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap()
         };
         // N11: the pinned move aborts, the in-place reconciliation re-verifies the hash and is
         // blocked too: the op stays `rolling_back` (resumable) and the call returns Ok.
         assert_eq!((summary.reverted, summary.failed), (0, 1));
-        assert_eq!(manifest_state(&sc.pool, sc.manifest_id).0, "rolling_back");
-        let store = SqliteOrganizeStore::new(&sc.pool);
-        let (_, ops) = store.get_manifest(sc.manifest_id).unwrap().unwrap();
+        assert_eq!(manifest_state(&sc.pool(), sc.manifest_id).0, "rolling_back");
+        let (_, ops) = SqliteOrganizeStore::new(&sc.pool()).get_manifest(sc.manifest_id).unwrap().unwrap();
         assert_eq!(ops[0].status, "rolling_back");
         assert_eq!(ops[0].displaced_file_id, sc.occupant_file_id, "links kept");
         assert!(!sc.dst.exists(), "nothing moved into dst");
@@ -2484,7 +2784,7 @@ mod organizer_failpoint_tests {
 
         // (2) reconcile_rolling_back_op (boot): crash after the book returned, then tamper.
         let sc = scenario(true);
-        apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+        apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
         assert_really_died(
             spawn_child(
                 &sc,
@@ -2495,7 +2795,7 @@ mod organizer_failpoint_tests {
             "abort",
         );
         fs::write(&sc.keep, b"tampered-boot").unwrap();
-        let pool2 = Arc::new(DbPool::open(&sc.db_path, 2).unwrap());
+        let pool2 = sc.pool();
         // N11: a tampered `.keep` blocks ONLY that op; the boot itself returns Ok.
         boot_reconcile(&pool2, &sc.roots, None).expect("boot must survive one bad op");
         assert_eq!(manifest_state(&pool2, sc.manifest_id).0, "rolling_back");
@@ -2517,10 +2817,10 @@ mod organizer_failpoint_tests {
         let sc = &t.sc;
         rollback_failed_b(&t, occ2, &keep2);
         fs::remove_file(&keep2).unwrap(); // occupant vanished externally
-        rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
-        assert_eq!(manifest_state(&sc.pool, sc.manifest_id).0, "failed");
+        rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
+        assert_eq!(manifest_state(&sc.pool(), sc.manifest_id).0, "failed");
         assert!(!dst2.exists());
-        let (_, ops) = SqliteOrganizeStore::new(&sc.pool)
+        let (_, ops) = SqliteOrganizeStore::new(&sc.pool())
             .get_manifest(sc.manifest_id)
             .unwrap()
             .unwrap();
@@ -2557,12 +2857,12 @@ mod organizer_failpoint_tests {
             let _fp = set_thread_io_error(Some(
                 "organize_after_displace_fs,organize_restore_displaced_before_rename",
             ));
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap()
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap()
         };
         assert_eq!(summary.failed, 1);
         assert_eq!(fs::read(&sc.keep).unwrap(), OCC_BYTES);
         assert!(!sc.dst.exists());
-        let (_, ops) = SqliteOrganizeStore::new(&sc.pool)
+        let (_, ops) = SqliteOrganizeStore::new(&sc.pool())
             .get_manifest(sc.manifest_id)
             .unwrap()
             .unwrap();
@@ -2587,7 +2887,7 @@ mod organizer_failpoint_tests {
                 spawn_child(&sc, "rollback", Some((point, "abort")), false),
                 "abort",
             );
-            let pool2 = Arc::new(DbPool::open(&sc.db_path, 2).unwrap());
+            let pool2 = sc.pool();
             assert_eq!(fs::read(&sc.dst).unwrap(), OCC_BYTES, "{point}");
             assert!(!sc.keep.exists());
             if via_boot {
@@ -2613,9 +2913,9 @@ mod organizer_failpoint_tests {
         // Both absent (occupant vanished): the link is kept (rule iii), manifest not rolled_back.
         let sc = uncat_failed_with_link();
         fs::remove_file(&sc.keep).unwrap();
-        rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
-        assert_eq!(manifest_state(&sc.pool, sc.manifest_id).0, "failed");
-        assert!(!no_links(&sc.pool, sc.manifest_id));
+        rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap();
+        assert_eq!(manifest_state(&sc.pool(), sc.manifest_id).0, "failed");
+        assert!(!no_links(&sc.pool(), sc.manifest_id));
     }
 
     /// N10 (a): UNCATALOGUED occupant, real crash after the book returned to src, then boot: the
@@ -2623,7 +2923,7 @@ mod organizer_failpoint_tests {
     #[test]
     fn n10_uncatalogued_occupant_crash_after_move_src_boot_restores_keep() {
         let sc = scenario_uncat();
-        apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+        apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
         assert_eq!(fs::read(&sc.keep).unwrap(), OCC_BYTES);
         assert_really_died(
             spawn_child(
@@ -2634,7 +2934,7 @@ mod organizer_failpoint_tests {
             ),
             "abort",
         );
-        let pool2 = Arc::new(DbPool::open(&sc.db_path, 2).unwrap());
+        let pool2 = sc.pool();
         boot_reconcile(&pool2, &sc.roots, None).unwrap();
         assert_eq!(
             manifest_state(&pool2, sc.manifest_id),
@@ -2655,14 +2955,14 @@ mod organizer_failpoint_tests {
     fn n10_uncatalogued_occupant_io_error_in_restore_is_reconciled_in_place() {
         use mai_runtime::failpoints::set_thread_io_error;
         let sc = scenario_uncat();
-        apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+        apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
         let summary = {
             let _fp = set_thread_io_error(Some("organize_keep_before_rename"));
-            rollback_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap()
+            rollback_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id).unwrap()
         };
         assert_eq!((summary.reverted, summary.failed), (1, 0));
         assert_eq!(
-            manifest_state(&sc.pool, sc.manifest_id),
+            manifest_state(&sc.pool(), sc.manifest_id),
             ("rolled_back".into(), vec!["reverted".into()])
         );
         assert_eq!(fs::read(&sc.dst).unwrap(), OCC_BYTES);
@@ -2675,7 +2975,7 @@ mod organizer_failpoint_tests {
     #[test]
     fn o1opt_keep_present_and_dst_occupied_is_not_confirmed() {
         let sc = scenario_uncat();
-        apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+        apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
         assert_really_died(
             spawn_child(
                 &sc,
@@ -2686,7 +2986,7 @@ mod organizer_failpoint_tests {
             "abort",
         );
         fs::write(&sc.dst, b"someone-else").unwrap();
-        let pool2 = Arc::new(DbPool::open(&sc.db_path, 2).unwrap());
+        let pool2 = sc.pool();
         boot_reconcile(&pool2, &sc.roots, None).unwrap();
         let (m, ops) = SqliteOrganizeStore::new(&pool2)
             .get_manifest(sc.manifest_id)
@@ -2758,7 +3058,7 @@ mod organizer_failpoint_tests {
         let sc = Scenario {
             db_path: tmp.path().join("test.db"),
             _tmp: tmp,
-            pool,
+            pool_cell: std::sync::Mutex::new(Some(pool)),
             src_root,
             org_root,
             roots,
@@ -2770,7 +3070,7 @@ mod organizer_failpoint_tests {
             occupant_file_id: Some(occ.file_id),
             book_file_id: a.file_id,
         };
-        apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, ma.id, None).unwrap();
+        apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, ma.id, None).unwrap();
         assert_really_died(
             spawn_child(
                 &sc,
@@ -2785,7 +3085,7 @@ mod organizer_failpoint_tests {
         {
             let _fp = set_thread_failpoint(Some("organize_after_mark_moving"));
             assert!(matches!(
-                apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, mb.id, None),
+                apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, mb.id, None),
                 Err(RuntimeError::InjectedCrash(_))
             ));
         }
@@ -2798,8 +3098,8 @@ mod organizer_failpoint_tests {
     #[test]
     fn n11_boot_survives_a_blocked_op_and_reconciles_other_manifests() {
         let (sc, mb, src_b) = two_manifests_one_blocked();
-        boot_reconcile(&sc.pool, &sc.roots, None).expect("boot must not abort");
-        let (ma_state, ops_a) = manifest_state(&sc.pool, sc.manifest_id);
+        boot_reconcile(&sc.pool(), &sc.roots, None).expect("boot must not abort");
+        let (ma_state, ops_a) = manifest_state(&sc.pool(), sc.manifest_id);
         assert_eq!(
             (ma_state.as_str(), ops_a[0].as_str()),
             ("rolling_back", "rolling_back")
@@ -2807,7 +3107,7 @@ mod organizer_failpoint_tests {
         assert_eq!(fs::read(&sc.keep).unwrap(), b"tampered");
         assert!(!sc.dst.exists());
         // Healthy manifest B was reconciled after the blocked one.
-        let (mb_state, ops_b) = manifest_state(&sc.pool, mb);
+        let (mb_state, ops_b) = manifest_state(&sc.pool(), mb);
         assert_eq!(
             (mb_state.as_str(), ops_b[0].as_str()),
             ("applying", "planned")
@@ -2822,7 +3122,7 @@ mod organizer_failpoint_tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
             let q = TaskQueueRuntime::start(
-                sc.pool.clone(),
+                sc.pool(),
                 sc.roots.clone(),
                 OperationLock::new(),
                 None,
@@ -2842,8 +3142,8 @@ mod organizer_failpoint_tests {
                 q.err()
             );
         });
-        assert_eq!(manifest_state(&sc.pool, sc.manifest_id).0, "rolling_back");
-        assert_eq!(manifest_state(&sc.pool, mb).0, "applying");
+        assert_eq!(manifest_state(&sc.pool(), sc.manifest_id).0, "rolling_back");
+        assert_eq!(manifest_state(&sc.pool(), mb).0, "applying");
     }
 
     // ------------------------------- S-E (security review) ----------------------------------------
@@ -2862,7 +3162,7 @@ mod organizer_failpoint_tests {
                 fs::remove_file(&src).unwrap();
                 fs::write(&src, b"substitute-regular-file").unwrap();
             });
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap()
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap()
         };
         // The destination holds the ORIGINAL bytes (copied from the validated descriptor)...
         assert_eq!(fs::read(&sc.dst).unwrap(), NEW_BYTES);
@@ -2872,8 +3172,7 @@ mod organizer_failpoint_tests {
             summary.done, 0,
             "an op that could not prove its source is never `done`"
         );
-        let store = SqliteOrganizeStore::new(&sc.pool);
-        assert_manifest_invariant(&store, sc.manifest_id);
+        assert_manifest_invariant(&SqliteOrganizeStore::new(&sc.pool()), sc.manifest_id);
         no_tmp_leftovers(&sc.org_root);
     }
 
@@ -2889,7 +3188,7 @@ mod organizer_failpoint_tests {
             assert!(
                 !sc.org_root.starts_with(&sc.src_root) && !sc.src_root.starts_with(&sc.org_root)
             );
-            apply_manifest(&sc.pool, &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
+            apply_manifest(&sc.pool(), &sc.roots, &sc.op_lock, None, sc.manifest_id, None).unwrap();
             assert_really_died(
                 spawn_child(
                     &sc,
@@ -2899,7 +3198,7 @@ mod organizer_failpoint_tests {
                 ),
                 "abort",
             );
-            let pool2 = Arc::new(DbPool::open(&sc.db_path, 2).unwrap());
+            let pool2 = sc.pool();
             let (_, ops) = SqliteOrganizeStore::new(&pool2)
                 .get_manifest(sc.manifest_id)
                 .unwrap()
@@ -2965,7 +3264,7 @@ mod organizer_failpoint_tests {
         // already has ANOTHER row at the destination path => the DB-only repair hits UNIQUE(path).
         fs::rename(&sc.keep, &sc.dst).unwrap();
         let (dst, book) = (sc.dst.to_string_lossy().into_owned(), sc.book_file_id);
-        sc.pool
+        sc.pool()
             .write_immediate(|c| {
                 c.execute(
                     "UPDATE file SET path = ?1 WHERE id = ?2",
@@ -2975,8 +3274,8 @@ mod organizer_failpoint_tests {
                 Ok(())
             })
             .unwrap();
-        boot_reconcile(&sc.pool, &sc.roots, None).expect("a per-op storage error must not abort");
-        let (m, ops) = SqliteOrganizeStore::new(&sc.pool)
+        boot_reconcile(&sc.pool(), &sc.roots, None).expect("a per-op storage error must not abort");
+        let (m, ops) = SqliteOrganizeStore::new(&sc.pool())
             .get_manifest(sc.manifest_id)
             .unwrap()
             .unwrap();

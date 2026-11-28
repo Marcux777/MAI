@@ -117,7 +117,7 @@ def test_mai_organize_refuses_live_api_owner_and_reconciles_applying(server):
         for args in (['apply', str(mid)], ['rollback', str(mid)]):
             result = run_cli('mai-organize', args, env)
             assert result.returncode != 0, 'must refuse while mai-api owns the lock'
-            assert b'worker_lock_held' in result.stderr
+            assert b'db_locked' in result.stderr
         assert client.get(f'/organize/{mid}').json()['status'] == 'preview'
     # API gone: simulate a crash that left the op in flight, then the CLI must reconcile and resume.
     with sqlite3.connect(env['MAI_DB_PATH']) as db:
@@ -130,18 +130,35 @@ def test_mai_organize_refuses_live_api_owner_and_reconciles_applying(server):
         assert db.execute("SELECT COUNT(*) FROM organize_op WHERE manifest_id=? AND status NOT IN ('done','skipped')", (mid,)).fetchone() == (0,)
 
 
-def _lock_is_held(env):
-    import fcntl
-    path = Path(env['MAI_DB_PATH']).parent / '.mai-worker.lock'
-    if not path.exists():
+def _lock_is_held(env, pid):
+    """A0 (§A0 item 2): the catalog lock is a `flock(LOCK_EX)` on the inode of the database, held
+    by process `pid`. Read-only view of `/proc/locks` (never takes a lock): no line on the inode is
+    `False`; exactly one `FLOCK ADVISORY WRITE` line of `pid` is `True`; anything else is an error."""
+    try:
+        lines = Path('/proc/locks').read_text().splitlines()
+    except OSError as err:
+        raise RuntimeError(f'/proc/locks unreadable: {err}') from err
+    ino = Path(env['MAI_DB_PATH']).stat().st_ino
+    found = []
+    for line in lines:
+        fields = line.split()
+        if '->' in fields or len(fields) < 6 or fields[1] != 'FLOCK':
+            continue
+        parts = fields[5].split(':')
+        if len(parts) == 3 and int(parts[2], 10) == ino:
+            found.append(fields)
+    if not found:
         return False
-    with path.open('a+') as handle:
-        try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return True
-        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        return False
+    if len(found) != 1:
+        raise RuntimeError(f'more than one FLOCK on the database inode: {found}')
+    kind, owner = found[0][2:4], found[0][4]
+    if kind != ['ADVISORY', 'WRITE']:
+        raise RuntimeError(f'catalog lock is not an exclusive flock: {found[0]}')
+    if not owner.isdigit() or int(owner) <= 0:
+        raise RuntimeError(f'catalog lock without a valid pid: {found[0]}')
+    if int(owner) != pid:
+        raise RuntimeError(f'catalog lock held by pid {owner}, not {pid}')
+    return True
 
 
 def test_mai_import_refuses_live_api_owner_then_runs_alone(server):
@@ -149,7 +166,7 @@ def test_mai_import_refuses_live_api_owner_then_runs_alone(server):
     with server() as (_client, env, _):
         result = run_cli('mai-import', [env['MAI_UPLOAD_DIR']], env)
         assert result.returncode != 0
-        assert b'worker_lock_held' in result.stderr
+        assert b'db_locked' in result.stderr
     # API gone: the same command now runs.
     result = run_cli('mai-import', [env['MAI_UPLOAD_DIR']], env)
     assert result.returncode == 0, result.stderr
@@ -165,15 +182,16 @@ def test_mai_import_watch_owner_excludes_mai_organize_apply_and_vice_versa(serve
                             cwd=Path(env['MAI_DB_PATH']).parent, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(100):
-            if _lock_is_held(env) or proc.poll() is not None:
+            if _lock_is_held(env, proc.pid) or proc.poll() is not None:
                 break
             time.sleep(0.05)
-        assert proc.poll() is None and _lock_is_held(env), 'mai-import --watch must own the lock'
+        assert proc.poll() is None and _lock_is_held(env, proc.pid), 'mai-import --watch must own the lock'
+        assert not (Path(env['MAI_DB_PATH']).parent / '.mai-worker.lock').exists()
         for args in (['apply', str(mid)], ['rollback', str(mid)]):
             result = run_cli('mai-organize', args, env)
-            assert result.returncode != 0 and b'worker_lock_held' in result.stderr
+            assert result.returncode != 0 and b'db_locked' in result.stderr
         second = run_cli('mai-import', [env['MAI_UPLOAD_DIR']], env)
-        assert second.returncode != 0 and b'worker_lock_held' in second.stderr
+        assert second.returncode != 0 and b'db_locked' in second.stderr
         with sqlite3.connect(env['MAI_DB_PATH']) as db:
             assert db.execute('SELECT status FROM organize_manifest WHERE id=?', (mid,)).fetchone() == ('preview',)
     finally:
@@ -184,11 +202,12 @@ def test_mai_import_watch_owner_excludes_mai_organize_apply_and_vice_versa(serve
 
 
 def test_mai_api_second_instance_emits_worker_lock_held(server):
-    """Two real mai-api processes on one DB: the second one exits with `worker_lock_held`."""
+    """Two real mai-api processes on one DB: the second one is refused by the catalog lock of the
+    A0 (`db_locked`)."""
     with server() as (_client, env, run):
         log = run / 'second.log'
         with log.open('w') as out:
             proc = subprocess.run([str(BIN), '--host', '127.0.0.1', '--port', '0'], env=env, cwd=run,
                                   stdout=out, stderr=out, timeout=20, check=False)
         assert proc.returncode != 0
-        assert 'worker_lock_held' in log.read_text()
+        assert 'db_locked' in log.read_text()

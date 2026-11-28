@@ -35,6 +35,7 @@ class BookRow:
     added_at: str | None
     file_path: str | None
     cover_url: str | None = None
+    read_status: str = "unread"
 
 
 @dataclass
@@ -252,10 +253,18 @@ class LibraryService:
         limit: int = 500,
         collection_id: int | None = None,
         unfiled_only: bool = False,
+        read_status: str | None = None,
+        fmt: str | None = None,
     ) -> List[BookRow]:
         with session_scope() as session:
             stmt = select(models.Edition).join(models.Work)
             params: dict[str, object] = {}
+
+            if read_status:
+                stmt = stmt.where(models.Edition.read_status == read_status)
+
+            if fmt:
+                stmt = stmt.where(func.lower(models.Edition.format) == fmt.strip().lower())
 
             if collection_id is not None:
                 stmt = stmt.join(models.CollectionItem).where(
@@ -310,6 +319,7 @@ class LibraryService:
                         added_at=edition.created_at.isoformat() if edition.created_at else None,
                         file_path=file_path,
                         cover_url=cover_url,
+                        read_status=edition.read_status or "unread",
                     )
                 )
             return rows

@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,7 +14,7 @@ use tokio::task::JoinHandle;
 use crate::error::RuntimeError;
 use crate::fs_anchored::AuthorizedRoots;
 use crate::ingest::{ingest_file_blocking, scan_directory_in_roots};
-use crate::lock::{InstanceFlock, OperationLock};
+use crate::lock::OperationLock;
 use crate::organizer::{apply_manifest, boot_reconcile, rollback_manifest};
 use crate::watcher::WatcherManager;
 
@@ -41,7 +41,38 @@ impl Default for TaskQueueConfig {
     }
 }
 
+/// A0 (DECISAO.md r5, §3.3 T5 and §5 1b): at most ONE task queue per database in this process,
+/// keyed by the `dev`/`ino` of the database's `CatalogLock` (the catalog lock already excludes
+/// other processes). The guard is shared by the runtime struct, its worker loop and every
+/// `spawn_blocking` job (claim and execution); the entry is released only when the last holder is
+/// gone, so it survives `shutdown`/`stop` while a task still runs (`TaskQueue.tla`: one owner).
+static RUNNING_QUEUES: std::sync::Mutex<Vec<(u64, u64)>> = std::sync::Mutex::new(Vec::new());
+
+struct QueueGuard {
+    key: (u64, u64),
+}
+
+impl QueueGuard {
+    fn acquire(pool: &DbPool) -> Result<Arc<Self>, RuntimeError> {
+        let key = pool.catalog_lock().dev_ino();
+        let mut running = RUNNING_QUEUES.lock().unwrap_or_else(|p| p.into_inner());
+        if running.contains(&key) {
+            return Err(RuntimeError::QueueAlreadyRunning);
+        }
+        running.push(key);
+        Ok(Arc::new(Self { key }))
+    }
+}
+
+impl Drop for QueueGuard {
+    fn drop(&mut self) {
+        let mut running = RUNNING_QUEUES.lock().unwrap_or_else(|p| p.into_inner());
+        running.retain(|k| *k != self.key);
+    }
+}
+
 pub struct TaskQueueRuntime {
+    guard: Arc<QueueGuard>,
     pool: Arc<DbPool>,
     roots: AuthorizedRoots,
     op_lock: OperationLock,
@@ -50,7 +81,6 @@ pub struct TaskQueueRuntime {
     providers: Vec<Arc<dyn MetadataProvider>>,
     status_tx: broadcast::Sender<RuntimeStatusSnapshot>,
     notify: Arc<Notify>,
-    _flock: InstanceFlock,
     worker_handle: Option<JoinHandle<()>>,
     heartbeat_handle: Option<JoinHandle<()>>,
 }
@@ -78,13 +108,13 @@ impl TaskQueueRuntime {
         providers: Vec<Arc<dyn MetadataProvider>>,
         cfg: TaskQueueConfig,
     ) -> Result<Self, RuntimeError> {
-        let lock_path = pool
-            .db_path()
-            .parent()
-            .map(|p| p.join(".mai-worker.lock"))
-            .unwrap_or_else(|| PathBuf::from(".mai-worker.lock"));
-        let flock = InstanceFlock::try_acquire(&lock_path)?;
-
+        // A0 (§A0 item 2; NUC-2): one owner per database is now the `flock` on the database file
+        // itself, held by `mai_runtime::catalog` for the whole life of `pool` (it replaces the old
+        // `<db_dir>/.mai-worker.lock`, which created a file in the user's folder). `TaskQueue.tla`'s
+        // single-owner assumption is unchanged: only the locked object changed.
+        // One queue per database in this process: taken BEFORE `boot_recover` and the
+        // reconciliation, so a refused second start changes nothing (DECISAO.md r5, T5 (a)).
+        let guard = QueueGuard::acquire(&pool)?;
         // Boot recovery for tasks and organizer manifests before starting worker loop
         let store = SqliteTaskStore::new(&pool);
         store.boot_recover(cfg.max_attempts)?;
@@ -94,6 +124,7 @@ impl TaskQueueRuntime {
         let notify = Arc::new(Notify::new());
 
         let mut rt = Self {
+            guard,
             pool: Arc::clone(&pool),
             roots,
             op_lock,
@@ -102,7 +133,6 @@ impl TaskQueueRuntime {
             providers,
             status_tx,
             notify,
-            _flock: flock,
             worker_handle: None,
             heartbeat_handle: None,
         };
@@ -183,11 +213,14 @@ impl TaskQueueRuntime {
         let providers = self.providers.clone();
         let stx = self.status_tx.clone();
         let notify = Arc::clone(&self.notify);
+        let guard = Arc::clone(&self.guard);
 
         self.worker_handle = Some(tokio::spawn(async move {
             loop {
                 let pool_c = Arc::clone(&pool);
+                let guard_claim = Arc::clone(&guard);
                 let claimed = tokio::task::spawn_blocking(move || {
+                    let _guard = guard_claim;
                     let store = SqliteTaskStore::new(&pool_c);
                     store.claim_next()
                 })
@@ -202,8 +235,10 @@ impl TaskQueueRuntime {
                         let ext_exec = Arc::clone(&extractor);
                         let prov_exec = providers.clone();
                         let stx_exec = stx.clone();
+                        let guard_exec = Arc::clone(&guard);
 
                         let _ = tokio::task::spawn_blocking(move || {
+                            let _guard = guard_exec;
                             execute_claimed_task(
                                 &pool_exec,
                                 &roots_exec,
@@ -233,6 +268,20 @@ impl TaskQueueRuntime {
     /// next start (TaskQueue.tla `Crash` + `BootRecover`), and the flock dies with the process.
     /// Aborting the handle does not interrupt a running `spawn_blocking` job; the flock is
     /// released when the runtime is dropped.
+    /// Stops the worker loop and the heartbeat and WAITS until both are gone (the restart of the
+    /// interface services, UI-F9). A task already running in `spawn_blocking` is not waited for:
+    /// it keeps the queue guard, so another `start` on this database is refused
+    /// (`QueueAlreadyRunning`) until that task ends.
+    pub async fn stop(mut self) {
+        let handles = [self.worker_handle.take(), self.heartbeat_handle.take()];
+        for h in handles.iter().flatten() {
+            h.abort();
+        }
+        for h in handles.into_iter().flatten() {
+            let _ = h.await;
+        }
+    }
+
     pub fn shutdown(mut self) {
         if let Some(h) = self.worker_handle.take() {
             h.abort();

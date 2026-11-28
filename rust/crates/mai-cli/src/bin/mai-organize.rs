@@ -74,7 +74,6 @@ fn run() -> Result<(), mai_cli::Error> {
             manifest_id,
             status,
         } => {
-            let _flock = mai_cli::exclusive_worker_lock(&pool)?;
             mai_runtime::organizer::boot_reconcile(&pool, &roots, None)?;
             let refs = status
                 .as_ref()
@@ -92,7 +91,6 @@ fn run() -> Result<(), mai_cli::Error> {
             );
         }
         Command::Rollback { manifest_id } => {
-            let _flock = mai_cli::exclusive_worker_lock(&pool)?;
             mai_runtime::organizer::boot_reconcile(&pool, &roots, None)?;
             println!(
                 "{:?}",

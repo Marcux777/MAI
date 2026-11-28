@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 import httpx
-from conftest import BIN, TOKEN
+from conftest import BIN, TOKEN, create_db
 
 
 def _env(run: Path) -> dict:
@@ -48,6 +48,7 @@ def _start(run: Path, port: int = 0, name: str = 'api.log'):
     """Starts `mai-api --host 127.0.0.1 --port <port>` (argv of MB3) with stderr to a file and
     waits for `api_listening`; returns (process, event, log path)."""
     log = run / name
+    create_db(_env(run), run)
     with log.open('w') as fh:
         proc = subprocess.Popen([str(BIN), '--host', '127.0.0.1', '--port', str(port)],
                                 env=_env(run), cwd=run, stdout=subprocess.DEVNULL, stderr=fh)
@@ -138,5 +139,6 @@ def test_sigint_shuts_down_cleanly_without_orphans(tmp_path):
             assert c.get('/health').status_code == 200
         boot = [e.get('event') for e in _events(log2)]
         assert 'worker_lock_held' not in boot and 'uploads_disabled_staging_unavailable' not in boot, boot
+        assert 'db_locked' not in boot, boot
     finally:
         assert _stop(proc2) == 0
