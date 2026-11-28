@@ -174,7 +174,7 @@ pub(crate) fn statistics(snapshot: &Snapshot) -> gtk::Widget {
 
     let year = panel("Seu ano em livros");
     year.append(&label(
-        "Uma imagem no formato de story para guardar ou postar onde quiser. Nada é enviado pelo app.",
+        "Uma imagem no formato de story para guardar ou postar onde quiser. A imagem não é enviada pelo app.",
         &["muted"],
     ));
     year.append(&widgets::unavailable(&["Imagem do ano (PNG)", "Tempo lendo"]));

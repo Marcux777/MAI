@@ -258,7 +258,7 @@ CH="${CARGO_HOME:-$HOME/.cargo}"; RH="${RUSTUP_HOME:-$HOME/.rustup}"   # guardad
 T=$(mktemp -d /var/tmp/mai-widget.XXXXXX); mkdir -p "$T"/{home,cfg,data,cache,state,run,tmp}
 env -i PATH="$PATH" LANG=C.UTF-8 HOME="$T/home" XDG_CONFIG_HOME="$T/cfg" XDG_DATA_HOME="$T/data" \
   XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/state" XDG_RUNTIME_DIR="$T/run" TMPDIR="$T/tmp" CARGO_HOME="$CH" RUSTUP_HOME="$RH" \
-  dbus-run-session -- sh -c 'gtk4-broadwayd :7 & B=$!; GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 cargo test --offline --locked -p mai-desktop -- --test-threads=1; r=$?; kill $B; exit $r'
+  dbus-run-session -- sh -c 'gtk4-broadwayd -u "$XDG_RUNTIME_DIR/http.sock" :7 & B=$!; GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 cargo test --offline --locked -p mai-desktop -- --test-threads=1; r=$?; kill $B; exit $r'
 echo "exit=$?"
 ```
 
