@@ -22,7 +22,9 @@ export HOME="$dir/h" XDG_RUNTIME_DIR="$dir/r" XDG_CONFIG_HOME="$dir/cfg" XDG_DAT
   XDG_CACHE_HOME="$dir/cache" XDG_STATE_HOME="$dir/state"
 unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS MAI_DB_PATH MAI_GOOGLE_BOOKS_KEY
 display=$((20 + $$ % 400))
-"$server" ":$display" >"$dir/broadwayd.log" 2>&1 &
+# Sem `-u` o gtk4-broadwayd serve a tela por HTTP, sem senha, em TODAS as interfaces de rede (GTK 4.22):
+# quem alcançasse a porta controlaria o app. Com um soquete local na pasta privada, nenhuma porta é aberta.
+"$server" -u "$XDG_RUNTIME_DIR/http.sock" ":$display" >"$dir/broadwayd.log" 2>&1 &
 broadway=$!
 socket="$XDG_RUNTIME_DIR/broadway$((display + 1)).socket"
 for _ in $(seq 1 100); do
