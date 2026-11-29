@@ -61,3 +61,22 @@ jobs:
           path: .vsdd/evidence/
           include-hidden-files: true
           if-no-files-found: ignore
+
+  # Avisos de segurança, origem e licenças das dependências (rust/deny.toml). Precisa de rede para a
+  # base de avisos, por isso fica fora do verify-project.
+  deny:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-deny
+        run: |
+          rustup toolchain install --profile minimal
+          cargo install cargo-deny --version 0.22.1 --locked
+
+      - name: Check dependencies
+        run: cargo deny --manifest-path rust/Cargo.toml check advisories sources licenses
