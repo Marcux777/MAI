@@ -52,3 +52,13 @@ unicode-normalization = "0.1"
 uuid = { version = "1.11", features = ["v4"] }
 wiremock = "0.6"
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
+
+# Compilação de desenvolvimento e teste (o perfil `test` herda do `dev`): menos arquivos acumulados no target.
+# Panics e backtraces continuam com arquivo e linha. Para depurar com variáveis (gdb/lldb), só naquela vez:
+# `CARGO_PROFILE_DEV_DEBUG=full cargo build`.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
