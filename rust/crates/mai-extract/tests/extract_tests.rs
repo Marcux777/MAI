@@ -327,3 +327,73 @@ fn epub_ignores_dc_date_for_python_parity_and_rejects_zip_bomb() {
     let res = extractor.extract(bomb_epub.to_str().unwrap());
     assert!(matches!(res, Err(PortError::InvalidInput(_))));
 }
+
+/// EPUB with one content document; one counted character per estimated page, so `pages` is the
+/// number of alphanumeric characters found in the document.
+fn extract_one_document_epub(opf_metadata: &str, body: &str) -> mai_core::domain::ExtractedMetadata {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("book.epub");
+    let mut zip = ZipWriter::new(fs::File::create(&path).unwrap());
+    let opts = SimpleFileOptions::default();
+    zip.start_file("META-INF/container.xml", opts).unwrap();
+    zip.write_all(
+        br#"<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OPS/book&amp;info.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>"#,
+    )
+    .unwrap();
+    zip.start_file("OPS/book&info.opf", opts).unwrap();
+    write!(
+        zip,
+        r#"<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">{opf_metadata}</metadata>
+  <manifest><item id="c&amp;1" href="cap&#49;.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine><itemref idref="c&amp;1"/></spine>
+</package>"#
+    )
+    .unwrap();
+    zip.start_file("OPS/cap1.xhtml", opts).unwrap();
+    write!(zip, "<html><body>{body}</body></html>").unwrap();
+    zip.finish().unwrap();
+
+    let config = ExtractConfig {
+        ebook_chars_per_page: 1,
+        ..ExtractConfig::default()
+    };
+    LocalFileExtractor::new(config)
+        .extract(path.to_str().unwrap())
+        .unwrap()
+}
+
+#[test]
+fn epub_entities_and_cdata_are_decoded_in_metadata_manifest_and_page_count() {
+    let meta = extract_one_document_epub(
+        r#"
+    <dc:title>Tom &amp; Jerry &#233;&#x41; &lt;x&gt; &quot;q&quot; &apos;a&apos;</dc:title>
+    <dc:creator><![CDATA[Ana & Bia]]></dc:creator>
+    <dc:creator>Jos&#233; &amp; <![CDATA[Co.]]></dc:creator>
+    <dc:identifier>urn:isbn:978&#45;0306406157</dc:identifier>
+    <dc:language>pt&#45;BR</dc:language>"#,
+        "<p>ab &amp; cd&#233;f<![CDATA[gh]]></p><p>&#x41;&lt;</p>",
+    );
+    assert_eq!(meta.title.as_deref(), Some("Tom & Jerry éA <x> \"q\" 'a'"));
+    assert_eq!(meta.authors, vec!["Ana & Bia", "José & Co."]);
+    assert_eq!(meta.identifiers, vec!["urn:isbn:978-0306406157"]);
+    assert_eq!(meta.language.as_deref(), Some("pt-BR"));
+    // a b c d é f g h A
+    assert_eq!(meta.pages, Some(9));
+}
+
+/// An entity that XML does not define (`&nbsp;` is common in XHTML).
+#[test]
+fn epub_unknown_entity_in_title_and_page_count() {
+    let meta = extract_one_document_epub(
+        "<dc:title>Duas&nbsp;Cidades &foo; Fim</dc:title>",
+        "<p>abc&nbsp;def</p><p>gh</p>",
+    );
+    // quick-xml 0.37 (measured on 995550b): the whole text piece is dropped.
+    assert_eq!(meta.title, None);
+    assert_eq!(meta.pages, Some(2));
+}
