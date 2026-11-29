@@ -12,8 +12,7 @@ fn main() -> glib::ExitCode {
     // Antes de qualquer thread. A chave sai do ambiente para não ir a processos auxiliares.
     let google_key = std::env::var("MAI_GOOGLE_BOOKS_KEY").ok().filter(|k| !k.is_empty());
     std::env::remove_var("MAI_GOOGLE_BOOKS_KEY");
-    // O processo não inspecionável não é identificado pelos portais: diálogos do próprio GTK.
-    std::env::set_var("GDK_DEBUG", "no-portals");
+    mai_desktop::use_gtk_dialogs();
     if mai_runtime::protection::protect_process().is_err() {
         eprintln!("mai-desktop: não foi possível proteger o processo");
         return glib::ExitCode::FAILURE;

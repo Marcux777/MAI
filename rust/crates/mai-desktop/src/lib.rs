@@ -3,10 +3,12 @@
 compile_error!("mai-desktop is Linux-only in this stage (MP-1)");
 
 mod app;
+mod launch;
 mod screens;
 mod theme;
 mod widgets;
 
 pub use app::{App, Environment};
+pub use launch::use_gtk_dialogs;
 #[cfg(feature = "shots")]
 pub use app::capture;

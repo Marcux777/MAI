@@ -527,7 +527,8 @@ impl App {
     /// Abre no app do sistema, por URI (sem shell).
     pub(crate) fn launch(self: &Rc<Self>, path: &std::path::Path) {
         let uri = gio::File::for_path(path).uri();
-        if gio::AppInfo::launch_default_for_uri(&uri, gio::AppLaunchContext::NONE).is_err() {
+        let context = crate::launch::context();
+        if gio::AppInfo::launch_default_for_uri(&uri, Some(&context)).is_err() {
             self.fail("Nenhum aplicativo do sistema abriu esse item.".into());
         }
     }
