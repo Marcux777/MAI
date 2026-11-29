@@ -13,6 +13,7 @@ use mai_extract::LocalFileExtractor;
 use mai_providers::ProviderConfig;
 use mai_runtime::fs_anchored::{lock_staging_dir_and_clean, StagingDirLock};
 use mai_runtime::ingest::ingest_file_blocking;
+use mai_runtime::names::upload_file_name;
 use mai_runtime::watcher::SUPPORTED_EXTENSIONS;
 
 use crate::{AppError, Library};
@@ -53,26 +54,6 @@ pub fn online_providers(google_key: Option<String>) -> Vec<Box<dyn MetadataProvi
     ]
 }
 
-/// Mesmo saneamento do envio pela API.
-fn sanitize_filename(raw: &str) -> String {
-    let replaced: String = raw
-        .trim()
-        .replace('\0', "")
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let trimmed = replaced.trim_matches(|c| c == '.' || c == '_');
-    if trimmed.is_empty() {
-        return "upload.bin".to_string();
-    }
-    trimmed.chars().take(180).collect()
-}
 
 impl Library {
     /// Antes da primeira importação: repara organizações interrompidas e trava a pasta de importação.
@@ -137,7 +118,7 @@ impl Library {
             return Err(not_regular());
         }
         let name = source.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let final_name = format!("{}_{}", uuid::Uuid::new_v4().simple(), sanitize_filename(name));
+        let final_name = format!("{}_{}", uuid::Uuid::new_v4().simple(), upload_file_name(name));
 
         let staging = self.prepare_import().map_err(|e| e.message())?;
         let failed = |code: &str| match code {

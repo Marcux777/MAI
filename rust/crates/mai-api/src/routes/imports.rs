@@ -53,32 +53,13 @@ pub struct UploadResponse {
     pub path: String,
 }
 
-/// Parity with `src/mai/api/routes/imports.py:38-44`.
+/// Only the last path component of the client name, sanitized as every imported name.
 pub fn sanitize_filename(raw: Option<&str>) -> String {
     let name = raw
         .and_then(|s| Path::new(s.trim()).file_name())
         .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .trim();
-    if name.is_empty() {
-        return "upload.bin".to_string();
-    }
-    let no_nul = name.replace('\0', "");
-    let replaced: String = no_nul
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let trimmed = replaced.trim_matches(|c| c == '.' || c == '_');
-    if trimmed.is_empty() {
-        return "upload.bin".to_string();
-    }
-    trimmed.chars().take(180).collect()
+        .unwrap_or("");
+    mai_runtime::names::upload_file_name(name)
 }
 
 /// Blocking (`stat`/`open`): always call through `spawn_blocking` (S-G).

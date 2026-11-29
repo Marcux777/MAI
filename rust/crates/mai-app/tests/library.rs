@@ -276,6 +276,17 @@ fn import_copies_into_the_import_folder_and_keeps_the_original() {
 }
 
 #[test]
+fn import_keeps_the_extension_of_a_name_without_latin_letters() {
+    let h = home();
+    let library = new_library(&h);
+    let source = book_file(&h.root, "книга.pdf", "três");
+    let result = library.import_file(&source, &Plain, &[]);
+    assert_eq!(result.status, ImportStatus::Added, "{result:?}");
+    let copies = entries(&h.dirs.default_uploads());
+    assert!(copies[0].ends_with("_upload.pdf"), "{copies:?}");
+}
+
+#[test]
 fn import_refuses_links_other_formats_and_removes_a_copy_that_was_not_catalogued() {
     let h = home();
     let library = new_library(&h);
