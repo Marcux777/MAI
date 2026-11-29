@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
@@ -5,8 +6,10 @@ use std::path::Path;
 
 use mai_core::domain::ExtractedMetadata;
 use mai_core::ports::PortError;
-use quick_xml::events::Event;
-use quick_xml::Reader;
+use quick_xml::escape::resolve_predefined_entity;
+use quick_xml::events::attributes::Attribute;
+use quick_xml::events::{BytesRef, Event};
+use quick_xml::{Reader, XmlVersion};
 use zip::ZipArchive;
 
 pub const MAX_EPUB_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
@@ -122,8 +125,10 @@ fn detect_drm(archive: &mut ZipArchive<File>, budget: &mut DecompressBudget) -> 
     let mut enc_name = None;
     for i in 0..archive.len() {
         if let Ok(entry) = archive.by_index(i) {
-            if entry.name().eq_ignore_ascii_case("META-INF/encryption.xml") {
-                enc_name = Some(entry.name().to_string());
+            // a name that cannot be decoded is never the encryption manifest
+            let Ok(name) = entry.name() else { continue };
+            if name.eq_ignore_ascii_case("META-INF/encryption.xml") {
+                enc_name = Some(name.to_string());
                 break;
             }
         }
@@ -150,7 +155,7 @@ fn find_opf_path(archive: &mut ZipArchive<File>, budget: &mut DecompressBudget) 
                     if local.as_ref() == b"rootfile" {
                         for attr in e.attributes().flatten() {
                             if attr.key.as_ref() == b"full-path" {
-                                if let Ok(val) = attr.unescape_value() {
+                                if let Ok(val) = attribute_value(&attr) {
                                     let s = val.trim().to_string();
                                     if !s.is_empty() {
                                         return Ok(s);
@@ -170,8 +175,9 @@ fn find_opf_path(archive: &mut ZipArchive<File>, budget: &mut DecompressBudget) 
 
     for i in 0..archive.len() {
         if let Ok(entry) = archive.by_index(i) {
-            if entry.name().to_ascii_lowercase().ends_with(".opf") {
-                return Ok(entry.name().to_string());
+            let Ok(name) = entry.name() else { continue };
+            if name.to_ascii_lowercase().ends_with(".opf") {
+                return Ok(name.to_string());
             }
         }
     }
@@ -195,6 +201,7 @@ fn parse_opf(xml: &str) -> Result<OpfData, PortError> {
     let mut data = OpfData::default();
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
+    reader.config_mut().allow_dangling_amp = true;
 
     let mut buf = Vec::new();
     let mut current_tag: Option<String> = None;
@@ -226,8 +233,21 @@ fn parse_opf(xml: &str) -> Result<OpfData, PortError> {
             }
             Ok(Event::Text(e)) => {
                 if current_tag.is_some() {
-                    if let Ok(t) = e.unescape() {
+                    if let Ok(t) = e.decode() {
                         current_text.push_str(&t);
+                    }
+                }
+            }
+            Ok(Event::GeneralRef(e)) => {
+                if current_tag.is_some() {
+                    match resolve_reference(&e) {
+                        Some(text) => current_text.push_str(&text),
+                        // unknown entity: kept as written, nothing is lost
+                        None => {
+                            if let Ok(name) = e.decode() {
+                                current_text.push_str(&format!("&{name};"));
+                            }
+                        }
                     }
                 }
             }
@@ -271,13 +291,30 @@ fn parse_opf(xml: &str) -> Result<OpfData, PortError> {
     Ok(data)
 }
 
+fn attribute_value<'a>(attr: &Attribute<'a>) -> quick_xml::Result<Cow<'a, str>> {
+    attr.normalized_value(XmlVersion::Implicit1_0)
+}
+
+/// The text an XML reference stands for: numeric, the five predefined ones, and `&nbsp;` (not
+/// XML, but common in XHTML) as a plain space.
+fn resolve_reference(reference: &BytesRef<'_>) -> Option<String> {
+    if let Ok(Some(ch)) = reference.resolve_char_ref() {
+        return Some(ch.to_string());
+    }
+    let name = reference.decode().ok()?;
+    if name == "nbsp" {
+        return Some(" ".to_string());
+    }
+    resolve_predefined_entity(&name).map(str::to_string)
+}
+
 fn record_manifest_item(e: &quick_xml::events::BytesStart<'_>, data: &mut OpfData) {
     let mut id = None;
     let mut href = None;
     let mut media_type = String::new();
     for attr in e.attributes().flatten() {
         let k = attr.key.as_ref();
-        if let Ok(v) = attr.unescape_value() {
+        if let Ok(v) = attribute_value(&attr) {
             match k {
                 b"id" => id = Some(v.to_string()),
                 b"href" => href = Some(v.to_string()),
@@ -294,7 +331,7 @@ fn record_manifest_item(e: &quick_xml::events::BytesStart<'_>, data: &mut OpfDat
 fn record_spine_item(e: &quick_xml::events::BytesStart<'_>, data: &mut OpfData) {
     for attr in e.attributes().flatten() {
         if attr.key.as_ref() == b"idref" {
-            if let Ok(v) = attr.unescape_value() {
+            if let Ok(v) = attribute_value(&attr) {
                 data.spine_ids.push(v.to_string());
             }
         }
@@ -332,12 +369,18 @@ fn resolve_relative_zip_path(base_dir: &str, href: &str) -> String {
 fn count_html_alnum(html: &str) -> usize {
     let mut reader = Reader::from_str(html);
     reader.config_mut().trim_text(false);
+    reader.config_mut().allow_dangling_amp = true;
     let mut buf = Vec::new();
     let mut count = 0usize;
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Text(e)) => {
-                if let Ok(t) = e.unescape() {
+                if let Ok(t) = e.decode() {
+                    count += t.chars().filter(|c| c.is_alphanumeric()).count();
+                }
+            }
+            Ok(Event::GeneralRef(e)) => {
+                if let Some(t) = resolve_reference(&e) {
                     count += t.chars().filter(|c| c.is_alphanumeric()).count();
                 }
             }

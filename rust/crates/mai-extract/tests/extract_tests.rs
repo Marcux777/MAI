@@ -393,9 +393,11 @@ fn epub_unknown_entity_in_title_and_page_count() {
         "<dc:title>Duas&nbsp;Cidades &foo; Fim</dc:title>",
         "<p>abc&nbsp;def</p><p>gh</p>",
     );
-    // quick-xml 0.37 (measured on 995550b): the whole text piece is dropped.
-    assert_eq!(meta.title, None);
-    assert_eq!(meta.pages, Some(2));
+    // Only the unknown name stays as written. With quick-xml 0.37 (measured on 995550b) the whole
+    // text piece was dropped: no title, 2 characters.
+    assert_eq!(meta.title.as_deref(), Some("Duas Cidades &foo; Fim"));
+    // abc def gh
+    assert_eq!(meta.pages, Some(8));
 }
 
 /// A bare `&` (not well-formed XML, but found in real files) must not make the book unreadable.
@@ -406,7 +408,9 @@ fn epub_bare_ampersand_does_not_fail_the_book() {
         "<p>ab & cd</p><p>ef</p>",
     );
     assert_eq!(meta.authors, vec!["Ze"]);
-    // quick-xml 0.37 (measured on 995550b): the whole text piece is dropped.
-    assert_eq!(meta.title, None);
-    assert_eq!(meta.pages, Some(2));
+    // With quick-xml 0.37 (measured on 995550b) the whole text piece was dropped: no title,
+    // 2 characters.
+    assert_eq!(meta.title.as_deref(), Some("Pao & Cafe"));
+    // ab cd ef
+    assert_eq!(meta.pages, Some(6));
 }
