@@ -1,0 +1,38 @@
+# Ambiente Docker Linux de desenvolvimento e teste da MAI (o mesmo da CI: Ubuntu 24.04).
+# Use pelo scripts/docker-dev, que passa o seu UID/GID (arquivos gerados ficam seus).
+#
+# Proteção dos bancos reais: só o repositório entra no contêiner (/work), só para leitura. Nada de $HOME,
+# ~/.local ou pastas de livros; nenhuma porta publicada. O ponto de entrada recusa (exit 3) uma árvore com
+# banco, .env ou chave: por isso o contêiner não sobe num clone que tenha var/data/mai.db real.
+name: mai-dev
+
+services:
+  linux:
+    build:
+      context: docker
+      dockerfile: linux.Dockerfile
+    image: mai-dev-linux:local
+    command: ["sleep", "infinity"]
+    user: "${MAI_UID:-1000}:${MAI_GID:-1000}"
+    working_dir: /work
+    environment:
+      HOME: /tmp
+    # Sem rede por padrão; o scripts/docker-dev só liga a rede (MAI_NETWORK=bridge) no fetch.
+    network_mode: "${MAI_NETWORK:-none}"
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    volumes:
+      # Código só para leitura. Graváveis: .vsdd (evidência e rascunho do verify-project), Cargo e target.
+      - .:/work:ro
+      - ./.vsdd:/work/.vsdd
+      - ./.vsdd/.gitignore:/work/.vsdd/.gitignore:ro
+      - ./.vsdd/calibration.yaml:/work/.vsdd/calibration.yaml:ro
+      - ./.vsdd/toolchain.yaml:/work/.vsdd/toolchain.yaml:ro
+      - cargo-linux:/cargo
+      - target-linux:/target
+
+volumes:
+  cargo-linux:
+  target-linux:

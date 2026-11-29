@@ -51,6 +51,7 @@ A interface gráfica é GTK4 (`mai-desktop`; SPEC-UI-1, etapa 1).
 - Importar: `mai-import <pasta>`; `mai-import --watch <pasta>`.
 - Organizar: `mai-organize preview --root <destino>` → `mai-organize apply <id>`; desfazer com `mai-organize rollback <id>`.
 - Verificação completa: `./scripts/check-architecture` e `./scripts/verify-project`.
+- Docker Linux (Ubuntu 24.04, igual à CI): `scripts/docker-dev build`, `fetch`, `up`, `shell`, `verify`, `down`. Código só para leitura, sem rede fora do `fetch`; o contêiner recusa subir numa árvore com banco, `.env` ou chave (por isso não roda em `~/p/MAI`, que tem `var/data/mai.db`).
 
 ## Coding Style & Naming Conventions
 - Rust: edition 2021, dependências pelo `[workspace.dependencies]`; `unsafe` só nos arquivos auditados (D4).

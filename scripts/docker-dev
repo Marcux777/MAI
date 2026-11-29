@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Desenvolvimento e teste da MAI num contêiner Linux (Ubuntu 24.04, igual à CI).
+#
+#   scripts/docker-dev build            monta a imagem
+#   scripts/docker-dev fetch            baixa as dependências do Cargo.lock (única etapa com rede)
+#   scripts/docker-dev up | down        liga ou desliga o contêiner de desenvolvimento
+#   scripts/docker-dev shell            terminal dentro do contêiner (liga se preciso)
+#   scripts/docker-dev verify           check-architecture + verify-project, sem rede (igual à CI)
+#
+# Saídas: 0 = passou; outro código = o do comando que falhou. Bancos reais e $HOME não entram no contêiner.
+set -euo pipefail
+root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
+cd "$root"
+
+export MAI_UID="${MAI_UID:-$(id -u)}" MAI_GID="${MAI_GID:-$(id -g)}"
+manifest=(--manifest-path rust/Cargo.toml)
+
+compose() { docker compose -f "$root/compose.yaml" "$@"; }
+# Sem rede (network_mode do compose.yaml): depois do fetch, nada sai para a rede.
+offline() { MAI_NETWORK=none compose run --rm linux "$@"; }
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  build)
+    compose build "$@" ;;
+  fetch)
+    MAI_NETWORK=bridge compose run --rm linux cargo fetch --locked "${manifest[@]}" ;;
+  up)
+    MAI_NETWORK=none compose up -d linux ;;
+  down)
+    compose stop linux ;;
+  shell)
+    MAI_NETWORK=none compose up -d linux
+    compose exec linux bash ;;
+  verify)
+    mission="docker-$(date -u +%Y%m%dT%H%M%SZ)"
+    offline bash -c '
+      set -e
+      ./scripts/vsdd/verify-evidence-check.sh
+      ./scripts/check-architecture
+      export VSDD_MISSION_ID="$1" VSDD_EVIDENCE_DIR="/work/.vsdd/evidence/$1"
+      ./scripts/verify-project
+    ' _ "$mission"
+    echo "Evidência: .vsdd/evidence/$mission" ;;
+  *)
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    [[ -z $cmd || $cmd == help || $cmd == -h ]] || exit 2 ;;
+esac
