@@ -443,18 +443,21 @@ fn s_a_discard_of_a_published_upload_happens_under_the_operation_lock() {
         target.clone(),
         Arc::clone(&waiting),
     );
-    let concurrent = std::thread::spawn(move || {
-        let ex = ReadingExtractor {
-            before_read: std::sync::Mutex::new(None),
-            read: Default::default(),
-        };
-        w2.store(true, Ordering::SeqCst);
-        ingest_file_blocking(&p2, &r2, &l2, &ex, &[], &t2, None)
-    });
     let _slow_unlink = set_thread_hook("staged_upload_before_unlink", || {
         std::thread::sleep(Duration::from_millis(400));
     });
+    let mut concurrent = None;
     let kept = staged.settle_under_lock(&lock, || {
+        // born with the operation lock already held: it can only catalogue after the release,
+        // whatever the scheduling
+        concurrent = Some(std::thread::spawn(move || {
+            let ex = ReadingExtractor {
+                before_read: std::sync::Mutex::new(None),
+                read: Default::default(),
+            };
+            w2.store(true, Ordering::SeqCst);
+            ingest_file_blocking(&p2, &r2, &l2, &ex, &[], &t2, None)
+        }));
         while !waiting.load(Ordering::SeqCst) {
             std::hint::spin_loop();
         }
@@ -462,7 +465,10 @@ fn s_a_discard_of_a_published_upload_happens_under_the_operation_lock() {
         false // error/dedup branch: not referenced => discard
     });
     assert!(!kept);
-    let ingest = concurrent.join().unwrap();
+    let ingest = concurrent
+        .expect("spawned while the lock was held")
+        .join()
+        .unwrap();
     assert!(!target.exists());
     let paths: Vec<String> = pool
         .read(|c| {
