@@ -99,7 +99,7 @@ O arquivo `.github/labels.yml` define as labels. Para aplicar no GitHub:
 
 ## Checks (CI)
 
-O workflow em `.github/workflows/ci.yml` roda `check-architecture` e `verify-project` em `push` na `main` e em `pull_request`.
+O workflow em `.github/workflows/ci.yml` roda `check-architecture` e `verify-project` em `push` na `main` e em `pull_request`. O job `deny` confere avisos de segurança, origem e licenças das dependências (`rust/deny.toml`); localmente: `cargo deny --manifest-path rust/Cargo.toml check advisories sources licenses`.
 
 Localmente (precisa de `pdftotext`, do pacote `poppler-utils`, e de `gtk4-broadwayd` para o teste de tela):
 
