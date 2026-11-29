@@ -13,8 +13,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      # A compilação e os testes não precisam da credencial de escrita no .git/config;
+      # a publicação recebe o token do próprio passo.
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Use bash as /bin/sh
         run: sudo ln -sf bash /bin/sh
