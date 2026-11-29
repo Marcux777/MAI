@@ -142,6 +142,26 @@ fn folders_never_cover_the_home_or_pass_through_links() {
 }
 
 #[test]
+fn folders_never_cover_the_real_home_behind_a_link() {
+    let h = home();
+    let link = h.root.join("home-link");
+    symlink(&h.dirs.home, &link).unwrap();
+    // a pasta pessoal chega como link: a pasta real e as acima dela continuam recusadas
+    for refused in [h.dirs.home.clone(), h.root.clone()] {
+        assert!(
+            mai_app::validate_folder(&refused, &link).is_err(),
+            "{}",
+            refused.display()
+        );
+    }
+    let inside = h.dirs.home.join("Livros");
+    fs::create_dir(&inside).unwrap();
+    assert!(mai_app::validate_folder(&inside, &link).is_ok());
+    // sem pasta pessoal conferível, nada é autorizado
+    assert!(mai_app::validate_folder(&inside, &h.root.join("ausente")).is_err());
+}
+
+#[test]
 fn candidates_are_listed_by_metadata_only_and_folders_never_come_from_relative_paths() {
     let h = home();
     let old = h.dirs.home.join(".mai/data/mai.db");

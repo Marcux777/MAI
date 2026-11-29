@@ -135,7 +135,10 @@ pub fn validate_folder(dir: &Path, home: &Path) -> Result<(), AppError> {
     {
         return Err(refused("não use `.` ou `..`"));
     }
-    if home.starts_with(dir) {
+    // `dir` não pode passar por link, mas a pasta pessoal pode ser um: compara também o caminho real.
+    let real_home =
+        fs::canonicalize(home).map_err(|_| refused("não foi possível conferir a pasta pessoal"))?;
+    if home.starts_with(dir) || real_home.starts_with(dir) {
         return Err(refused("não pode ser `/`, a pasta pessoal inteira ou uma pasta acima dela"));
     }
     mai_runtime::fs_anchored::open_dir_nofollow_chain(dir)
