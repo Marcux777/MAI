@@ -19,7 +19,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     let words = vbox(4);
     words.set_hexpand(true);
     words.append(&label("Aparência", &["h2"]));
-    words.append(&label("Cores do Brasil nos dois modos.", &["muted", "small"]));
+    words.append(&label("Cores de biblioteca antiga nos dois modos.", &["muted", "small"]));
     look.append(&words);
     let handle = Rc::clone(app);
     look.append(&widgets::segmented(
