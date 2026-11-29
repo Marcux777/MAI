@@ -397,3 +397,16 @@ fn epub_unknown_entity_in_title_and_page_count() {
     assert_eq!(meta.title, None);
     assert_eq!(meta.pages, Some(2));
 }
+
+/// A bare `&` (not well-formed XML, but found in real files) must not make the book unreadable.
+#[test]
+fn epub_bare_ampersand_does_not_fail_the_book() {
+    let meta = extract_one_document_epub(
+        "<dc:title>Pao & Cafe</dc:title><dc:creator>Ze</dc:creator>",
+        "<p>ab & cd</p><p>ef</p>",
+    );
+    assert_eq!(meta.authors, vec!["Ze"]);
+    // quick-xml 0.37 (measured on 995550b): the whole text piece is dropped.
+    assert_eq!(meta.title, None);
+    assert_eq!(meta.pages, Some(2));
+}
