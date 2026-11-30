@@ -69,6 +69,65 @@ impl ReadingStatus {
     }
 }
 
+/// Uma leitura de uma edição (RF-EST-03 e RF-EST-04 do documento de requisitos).
+///
+/// Código puro: as datas e a página são dados que o chamador passa, nunca lidos do
+/// relógio aqui. A data é texto ISO-8601 (`AAAA-MM-DD`) para ordenar como o resto do
+/// domínio (ver `BookRow::added_at`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reading {
+    /// Edição a que esta leitura pertence.
+    pub edition_id: i64,
+    /// Ordem da leitura na mesma edição: 1 = primeira leitura, 2+ = releituras (RN-04).
+    /// Uma edição nunca tem duas leituras com o mesmo número.
+    pub number: i32,
+    pub status: ReadingStatus,
+    /// Data de início (`AAAA-MM-DD`) ou `None` se ainda não começou.
+    pub started_on: Option<String>,
+    /// Data de término (`AAAA-MM-DD`) ou `None` enquanto não terminou.
+    pub finished_on: Option<String>,
+    /// Página onde parou (1-based), útil para `paused`/`abandoned`, ou `None`.
+    pub stopped_at_page: Option<i32>,
+}
+
+impl Reading {
+    /// Leitura ainda em andamento (`reading` ou `paused`, RN-01).
+    pub fn is_in_progress(&self) -> bool {
+        self.status.is_in_progress()
+    }
+}
+
+/// Status do livro a partir das leituras de uma edição: é o status da leitura mais
+/// recente (RN-02). "Mais recente" = a de maior `number`, porque cada nova leitura
+/// (ou releitura) recebe um número maior que todas as anteriores. Sem leituras,
+/// devolve `None` (o chamador trata como "quero ler").
+pub fn book_status(readings: &[Reading]) -> Option<ReadingStatus> {
+    most_recent(readings).map(|r| r.status)
+}
+
+/// A leitura mais recente de uma edição (maior `number`). Em empate de número,
+/// devolve a última do slice. `None` se não há leituras.
+pub fn most_recent(readings: &[Reading]) -> Option<&Reading> {
+    readings.iter().reduce(|best, r| {
+        if r.number >= best.number {
+            r
+        } else {
+            best
+        }
+    })
+}
+
+/// Número a usar numa nova leitura/releitura da edição (RN-04): um a mais que o
+/// maior número já existente, ou 1 se for a primeira leitura.
+pub fn next_reread_number(readings: &[Reading]) -> i32 {
+    readings.iter().map(|r| r.number).max().map_or(1, |n| n + 1)
+}
+
+/// Quantas leituras da edição estão em andamento (RN-01: pode ser mais de uma).
+pub fn in_progress_count(readings: &[Reading]) -> usize {
+    readings.iter().filter(|r| r.is_in_progress()).count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,5 +189,80 @@ mod tests {
             .filter(|s| s.is_in_progress())
             .collect();
         assert_eq!(in_progress, [ReadingStatus::Reading, ReadingStatus::Paused]);
+    }
+
+    fn reading(number: i32, status: ReadingStatus) -> Reading {
+        Reading {
+            edition_id: 1,
+            number,
+            status,
+            started_on: None,
+            finished_on: None,
+            stopped_at_page: None,
+        }
+    }
+
+    #[test]
+    fn no_readings_means_no_status() {
+        assert_eq!(book_status(&[]), None);
+        assert_eq!(most_recent(&[]), None);
+    }
+
+    #[test]
+    fn book_status_follows_the_most_recent_reading() {
+        // Releitura (número 2) em andamento manda sobre a primeira, já lida (RN-02).
+        let readings = [
+            reading(1, ReadingStatus::Read),
+            reading(2, ReadingStatus::Reading),
+        ];
+        assert_eq!(book_status(&readings), Some(ReadingStatus::Reading));
+        assert_eq!(most_recent(&readings).unwrap().number, 2);
+    }
+
+    #[test]
+    fn most_recent_ignores_slice_order() {
+        // A ordem no slice não importa: vale o maior número.
+        let readings = [
+            reading(3, ReadingStatus::Abandoned),
+            reading(1, ReadingStatus::Read),
+            reading(2, ReadingStatus::Paused),
+        ];
+        assert_eq!(book_status(&readings), Some(ReadingStatus::Abandoned));
+    }
+
+    #[test]
+    fn rereads_get_the_next_number() {
+        assert_eq!(next_reread_number(&[]), 1);
+        let readings = [
+            reading(1, ReadingStatus::Read),
+            reading(2, ReadingStatus::Read),
+        ];
+        assert_eq!(next_reread_number(&readings), 3);
+    }
+
+    #[test]
+    fn several_readings_can_be_in_progress_at_once() {
+        // RN-01: sem limite de leituras em andamento (reading + paused contam).
+        let readings = [
+            reading(1, ReadingStatus::Reading),
+            reading(2, ReadingStatus::Paused),
+            reading(3, ReadingStatus::Read),
+        ];
+        assert_eq!(in_progress_count(&readings), 2);
+    }
+
+    #[test]
+    fn reading_round_trips_through_json() {
+        let r = Reading {
+            edition_id: 42,
+            number: 2,
+            status: ReadingStatus::Paused,
+            started_on: Some("2026-11-30".to_string()),
+            finished_on: None,
+            stopped_at_page: Some(118),
+        };
+        let json = serde_json::to_string(&r).unwrap();
+        let back: Reading = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, r);
     }
 }
