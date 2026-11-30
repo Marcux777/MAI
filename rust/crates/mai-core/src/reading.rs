@@ -4,6 +4,36 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Idioma da interface: português (padrão atual do app) ou inglês.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiLanguage {
+    #[default]
+    Pt,
+    En,
+}
+
+impl UiLanguage {
+    pub const ALL: [UiLanguage; 2] = [UiLanguage::Pt, UiLanguage::En];
+
+    /// Código estável para configuração e JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UiLanguage::Pt => "pt",
+            UiLanguage::En => "en",
+        }
+    }
+
+    /// Lê um código de idioma (`pt`, `pt-BR`, `en`, `en-US`). Qualquer outro devolve `None`.
+    pub fn parse(code: &str) -> Option<UiLanguage> {
+        match code {
+            "pt" | "pt-BR" | "pt_BR" => Some(UiLanguage::Pt),
+            "en" | "en-US" | "en_US" => Some(UiLanguage::En),
+            _ => None,
+        }
+    }
+}
+
 /// Os cinco status de leitura. Um valor fora desta lista não compila.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -52,14 +82,23 @@ impl ReadingStatus {
         }
     }
 
-    /// Nome mostrado na interface.
-    pub fn label(self) -> &'static str {
-        match self {
-            ReadingStatus::WantToRead => "Want to read",
-            ReadingStatus::Reading => "Reading",
-            ReadingStatus::Read => "Read",
-            ReadingStatus::Paused => "Paused",
-            ReadingStatus::Abandoned => "Abandoned",
+    /// Nome mostrado na interface no idioma escolhido (`Pt` ou `En`).
+    pub fn label(self, lang: UiLanguage) -> &'static str {
+        match lang {
+            UiLanguage::Pt => match self {
+                ReadingStatus::WantToRead => "Quero ler",
+                ReadingStatus::Reading => "Lendo",
+                ReadingStatus::Read => "Lido",
+                ReadingStatus::Paused => "Pausado",
+                ReadingStatus::Abandoned => "Abandonado",
+            },
+            UiLanguage::En => match self {
+                ReadingStatus::WantToRead => "Want to read",
+                ReadingStatus::Reading => "Reading",
+                ReadingStatus::Read => "Read",
+                ReadingStatus::Paused => "Paused",
+                ReadingStatus::Abandoned => "Abandoned",
+            },
         }
     }
 
@@ -141,11 +180,26 @@ mod tests {
     }
 
     #[test]
-    fn codes_and_labels_are_unique() {
+    fn codes_and_labels_are_unique_in_both_languages() {
         let codes: HashSet<_> = ReadingStatus::ALL.iter().map(|s| s.as_str()).collect();
-        let labels: HashSet<_> = ReadingStatus::ALL.iter().map(|s| s.label()).collect();
         assert_eq!(codes.len(), 5);
-        assert_eq!(labels.len(), 5);
+        for lang in UiLanguage::ALL {
+            let labels: HashSet<_> = ReadingStatus::ALL.iter().map(|s| s.label(lang)).collect();
+            assert_eq!(labels.len(), 5);
+        }
+        assert_eq!(ReadingStatus::WantToRead.label(UiLanguage::Pt), "Quero ler");
+        assert_eq!(ReadingStatus::WantToRead.label(UiLanguage::En), "Want to read");
+    }
+
+    #[test]
+    fn ui_language_round_trips_and_defaults_to_pt() {
+        assert_eq!(UiLanguage::default(), UiLanguage::Pt);
+        for lang in UiLanguage::ALL {
+            assert_eq!(UiLanguage::parse(lang.as_str()), Some(lang));
+        }
+        assert_eq!(UiLanguage::parse("pt-BR"), Some(UiLanguage::Pt));
+        assert_eq!(UiLanguage::parse("en-US"), Some(UiLanguage::En));
+        assert_eq!(UiLanguage::parse("es"), None);
     }
 
     #[test]
