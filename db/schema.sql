@@ -102,6 +102,24 @@ CREATE TABLE IF NOT EXISTS external_rating (
 
 CREATE INDEX IF NOT EXISTS idx_external_rating_edition ON external_rating(edition_id);
 
+-- Leituras de cada edição (RF-EST-03/04). Uma linha por leitura; releituras ganham um número
+-- maior (RN-04). O status do livro é o da leitura mais recente (RN-02). Sem leitura, o livro é
+-- "want_to_read". Aditivo: a coluna antiga edition.read_status continua, só deixa de ser a fonte.
+CREATE TABLE IF NOT EXISTS reading (
+  id              INTEGER PRIMARY KEY,
+  edition_id      INTEGER NOT NULL REFERENCES edition(id) ON DELETE CASCADE,
+  number          INTEGER NOT NULL DEFAULT 1,
+  status          TEXT NOT NULL CHECK (status IN ('want_to_read', 'reading', 'read', 'paused', 'abandoned')),
+  started_on      TEXT,
+  finished_on     TEXT,
+  stopped_at_page INTEGER,
+  created_at      TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at      TEXT,
+  UNIQUE (edition_id, number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_reading_edition ON reading(edition_id);
+
 -- Séries e participação das obras
 CREATE TABLE IF NOT EXISTS series (
   id    INTEGER PRIMARY KEY,

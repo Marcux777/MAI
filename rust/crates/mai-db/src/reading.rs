@@ -1,0 +1,209 @@
+//! Leitura e gravação da tabela `reading` (RF-EST-03/04).
+//!
+//! As regras puras (status do livro = leitura mais recente, numeração de releituras) ficam em
+//! `mai_core::reading`. Aqui só o I/O: converter linhas em `Reading` e aplicar mudanças.
+
+use mai_core::reading::{self, Reading, ReadingStatus};
+use mai_core::ports::PortError;
+use rusqlite::{params, Connection};
+
+fn storage(e: rusqlite::Error) -> PortError {
+    PortError::Storage(e.to_string())
+}
+
+fn row_to_reading(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reading> {
+    let code: String = row.get(2)?;
+    let status = ReadingStatus::parse(&code).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            2,
+            rusqlite::types::Type::Text,
+            format!("status de leitura inválido no banco: {code:?}").into(),
+        )
+    })?;
+    Ok(Reading {
+        edition_id: row.get(0)?,
+        number: row.get(1)?,
+        status,
+        started_on: row.get(3)?,
+        finished_on: row.get(4)?,
+        stopped_at_page: row.get(5)?,
+    })
+}
+
+const SELECT_COLS: &str =
+    "edition_id, number, status, started_on, finished_on, stopped_at_page FROM reading";
+
+/// Todas as leituras de uma edição, da mais antiga para a mais recente (menor número primeiro).
+pub fn readings_for_edition_conn(
+    conn: &Connection,
+    edition_id: i64,
+) -> Result<Vec<Reading>, PortError> {
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT {SELECT_COLS} WHERE edition_id = ?1 ORDER BY number"
+        ))
+        .map_err(storage)?;
+    let rows = stmt
+        .query_map(params![edition_id], row_to_reading)
+        .map_err(storage)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage)?;
+    Ok(rows)
+}
+
+/// Todas as leituras do acervo, ordenadas por edição e número. Útil para a interface montar o
+/// status de cada livro de uma vez só (sem N+1).
+pub fn all_readings_conn(conn: &Connection) -> Result<Vec<Reading>, PortError> {
+    let mut stmt = conn
+        .prepare(&format!("SELECT {SELECT_COLS} ORDER BY edition_id, number"))
+        .map_err(storage)?;
+    let rows = stmt
+        .query_map([], row_to_reading)
+        .map_err(storage)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage)?;
+    Ok(rows)
+}
+
+/// Status do livro: o da leitura mais recente (RN-02), ou `None` se o livro não tem leitura
+/// (a interface trata `None` como "want_to_read").
+pub fn status_for_edition_conn(
+    conn: &Connection,
+    edition_id: i64,
+) -> Result<Option<ReadingStatus>, PortError> {
+    Ok(reading::book_status(&readings_for_edition_conn(conn, edition_id)?))
+}
+
+/// Define o status atual do livro: muda o status da leitura mais recente ou, se não houver
+/// nenhuma, cria a primeira leitura (número 1) com esse status. Devolve o número da leitura
+/// afetada.
+pub fn set_status_conn(
+    conn: &Connection,
+    edition_id: i64,
+    status: ReadingStatus,
+) -> Result<i32, PortError> {
+    let readings = readings_for_edition_conn(conn, edition_id)?;
+    match reading::most_recent(&readings) {
+        Some(latest) => {
+            let number = latest.number;
+            conn.execute(
+                "UPDATE reading SET status = ?1, updated_at = CURRENT_TIMESTAMP
+                   WHERE edition_id = ?2 AND number = ?3",
+                params![status.as_str(), edition_id, number],
+            )
+            .map_err(storage)?;
+            Ok(number)
+        }
+        None => {
+            conn.execute(
+                "INSERT INTO reading (edition_id, number, status) VALUES (?1, 1, ?2)",
+                params![edition_id, status.as_str()],
+            )
+            .map_err(storage)?;
+            Ok(1)
+        }
+    }
+}
+
+/// Começa uma releitura (RN-04): cria uma leitura nova com o próximo número e status `reading`.
+/// Devolve o número da nova leitura.
+pub fn start_reread_conn(conn: &Connection, edition_id: i64) -> Result<i32, PortError> {
+    let number = reading::next_reread_number(&readings_for_edition_conn(conn, edition_id)?);
+    conn.execute(
+        "INSERT INTO reading (edition_id, number, status, started_on)
+         VALUES (?1, ?2, 'reading', NULL)",
+        params![edition_id, number],
+    )
+    .map_err(storage)?;
+    Ok(number)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::{apply_structure, configure_connection};
+
+    /// Banco em memória com todo o schema aplicado (inclui a tabela `reading`).
+    fn fresh_conn() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        configure_connection(&conn).unwrap();
+        apply_structure(&conn).unwrap();
+        conn
+    }
+
+    fn insert_edition(conn: &Connection, read_status: &str) -> i64 {
+        conn.execute("INSERT INTO work (title) VALUES ('W')", []).unwrap();
+        let work_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO edition (work_id, title, read_status) VALUES (?1, 'T', ?2)",
+            params![work_id, read_status],
+        )
+        .unwrap();
+        conn.last_insert_rowid()
+    }
+
+    #[test]
+    fn empty_edition_has_no_status() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        assert_eq!(status_for_edition_conn(&conn, ed).unwrap(), None);
+        assert!(readings_for_edition_conn(&conn, ed).unwrap().is_empty());
+    }
+
+    #[test]
+    fn set_status_creates_then_updates_the_latest_reading() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+
+        // Sem leitura: cria a número 1.
+        assert_eq!(set_status_conn(&conn, ed, ReadingStatus::Reading).unwrap(), 1);
+        assert_eq!(
+            status_for_edition_conn(&conn, ed).unwrap(),
+            Some(ReadingStatus::Reading)
+        );
+
+        // Com leitura: atualiza a mesma, não cria outra.
+        assert_eq!(set_status_conn(&conn, ed, ReadingStatus::Read).unwrap(), 1);
+        assert_eq!(readings_for_edition_conn(&conn, ed).unwrap().len(), 1);
+        assert_eq!(
+            status_for_edition_conn(&conn, ed).unwrap(),
+            Some(ReadingStatus::Read)
+        );
+    }
+
+    #[test]
+    fn reread_adds_a_second_reading_and_drives_the_status() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        set_status_conn(&conn, ed, ReadingStatus::Read).unwrap();
+
+        let n = start_reread_conn(&conn, ed).unwrap();
+        assert_eq!(n, 2);
+        // Status do livro passa a ser o da releitura em andamento (RN-02).
+        assert_eq!(
+            status_for_edition_conn(&conn, ed).unwrap(),
+            Some(ReadingStatus::Reading)
+        );
+        assert_eq!(readings_for_edition_conn(&conn, ed).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn migration_seeds_reading_from_old_read_status() {
+        let conn = fresh_conn();
+        // Duas edições já na árvore antiga: uma 'read', uma 'unread'.
+        let read_ed = insert_edition(&conn, "read");
+        let unread_ed = insert_edition(&conn, "unread");
+
+        // apply_structure migra; roda de novo para provar idempotência.
+        apply_structure(&conn).unwrap();
+        apply_structure(&conn).unwrap();
+
+        assert_eq!(
+            status_for_edition_conn(&conn, read_ed).unwrap(),
+            Some(ReadingStatus::Read)
+        );
+        assert_eq!(status_for_edition_conn(&conn, unread_ed).unwrap(), None);
+        // Idempotente: só uma leitura para a edição migrada.
+        assert_eq!(readings_for_edition_conn(&conn, read_ed).unwrap().len(), 1);
+    }
+}
