@@ -108,11 +108,11 @@ CREATE INDEX IF NOT EXISTS idx_external_rating_edition ON external_rating(editio
 CREATE TABLE IF NOT EXISTS reading (
   id              INTEGER PRIMARY KEY,
   edition_id      INTEGER NOT NULL REFERENCES edition(id) ON DELETE CASCADE,
-  number          INTEGER NOT NULL DEFAULT 1,
+  number          INTEGER NOT NULL DEFAULT 1 CHECK (number >= 1),
   status          TEXT NOT NULL CHECK (status IN ('want_to_read', 'reading', 'read', 'paused', 'abandoned')),
   started_on      TEXT,
   finished_on     TEXT,
-  stopped_at_page INTEGER,
+  stopped_at_page INTEGER CHECK (stopped_at_page IS NULL OR stopped_at_page >= 1),
   created_at      TEXT DEFAULT CURRENT_TIMESTAMP,
   updated_at      TEXT,
   UNIQUE (edition_id, number)

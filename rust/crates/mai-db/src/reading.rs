@@ -74,6 +74,30 @@ pub fn status_for_edition_conn(
     Ok(reading::book_status(&readings_for_edition_conn(conn, edition_id)?))
 }
 
+fn in_immediate_tx<T>(
+    conn: &Connection,
+    f: impl FnOnce() -> Result<T, PortError>,
+) -> Result<T, PortError> {
+    let own_tx = conn.is_autocommit();
+    if own_tx {
+        conn.execute_batch("BEGIN IMMEDIATE;").map_err(storage)?;
+    }
+    let result = f();
+    if !own_tx {
+        return result;
+    }
+    match result {
+        Ok(value) => {
+            conn.execute_batch("COMMIT;").map_err(storage)?;
+            Ok(value)
+        }
+        Err(err) => {
+            let _ = conn.execute_batch("ROLLBACK;");
+            Err(err)
+        }
+    }
+}
+
 /// Define o status atual do livro: muda o status da leitura mais recente ou, se não houver
 /// nenhuma, cria a primeira leitura (número 1) com esse status. Devolve o número da leitura
 /// afetada.
@@ -82,40 +106,44 @@ pub fn set_status_conn(
     edition_id: i64,
     status: ReadingStatus,
 ) -> Result<i32, PortError> {
-    let readings = readings_for_edition_conn(conn, edition_id)?;
-    match reading::most_recent(&readings) {
-        Some(latest) => {
-            let number = latest.number;
-            conn.execute(
-                "UPDATE reading SET status = ?1, updated_at = CURRENT_TIMESTAMP
-                   WHERE edition_id = ?2 AND number = ?3",
-                params![status.as_str(), edition_id, number],
-            )
-            .map_err(storage)?;
-            Ok(number)
+    in_immediate_tx(conn, || {
+        let readings = readings_for_edition_conn(conn, edition_id)?;
+        match reading::most_recent(&readings) {
+            Some(latest) => {
+                let number = latest.number;
+                conn.execute(
+                    "UPDATE reading SET status = ?1, updated_at = CURRENT_TIMESTAMP
+                       WHERE edition_id = ?2 AND number = ?3",
+                    params![status.as_str(), edition_id, number],
+                )
+                .map_err(storage)?;
+                Ok(number)
+            }
+            None => {
+                conn.execute(
+                    "INSERT INTO reading (edition_id, number, status) VALUES (?1, 1, ?2)",
+                    params![edition_id, status.as_str()],
+                )
+                .map_err(storage)?;
+                Ok(1)
+            }
         }
-        None => {
-            conn.execute(
-                "INSERT INTO reading (edition_id, number, status) VALUES (?1, 1, ?2)",
-                params![edition_id, status.as_str()],
-            )
-            .map_err(storage)?;
-            Ok(1)
-        }
-    }
+    })
 }
 
 /// Começa uma releitura (RN-04): cria uma leitura nova com o próximo número e status `reading`.
 /// Devolve o número da nova leitura.
 pub fn start_reread_conn(conn: &Connection, edition_id: i64) -> Result<i32, PortError> {
-    let number = reading::next_reread_number(&readings_for_edition_conn(conn, edition_id)?);
-    conn.execute(
-        "INSERT INTO reading (edition_id, number, status, started_on)
-         VALUES (?1, ?2, 'reading', NULL)",
-        params![edition_id, number],
-    )
-    .map_err(storage)?;
-    Ok(number)
+    in_immediate_tx(conn, || {
+        let number = reading::next_reread_number(&readings_for_edition_conn(conn, edition_id)?);
+        conn.execute(
+            "INSERT INTO reading (edition_id, number, status, started_on)
+             VALUES (?1, ?2, 'reading', NULL)",
+            params![edition_id, number],
+        )
+        .map_err(storage)?;
+        Ok(number)
+    })
 }
 
 #[cfg(test)]
@@ -205,5 +233,46 @@ mod tests {
         assert_eq!(status_for_edition_conn(&conn, unread_ed).unwrap(), None);
         // Idempotente: só uma leitura para a edição migrada.
         assert_eq!(readings_for_edition_conn(&conn, read_ed).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn all_readings_orders_by_edition_and_number() {
+        let conn = fresh_conn();
+        let ed1 = insert_edition(&conn, "unread");
+        let ed2 = insert_edition(&conn, "unread");
+        set_status_conn(&conn, ed2, ReadingStatus::Paused).unwrap();
+        set_status_conn(&conn, ed1, ReadingStatus::Read).unwrap();
+        start_reread_conn(&conn, ed1).unwrap();
+
+        let all = all_readings_conn(&conn).unwrap();
+        let keys: Vec<(i64, i32, ReadingStatus)> =
+            all.into_iter().map(|r| (r.edition_id, r.number, r.status)).collect();
+        assert_eq!(
+            keys,
+            [
+                (ed1, 1, ReadingStatus::Read),
+                (ed1, 2, ReadingStatus::Reading),
+                (ed2, 1, ReadingStatus::Paused),
+            ]
+        );
+    }
+
+    #[test]
+    fn schema_rejects_non_positive_number_and_stopped_page() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        assert!(conn
+            .execute(
+                "INSERT INTO reading (edition_id, number, status) VALUES (?1, 0, 'reading')",
+                params![ed],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO reading (edition_id, number, status, stopped_at_page)
+                 VALUES (?1, 1, 'paused', 0)",
+                params![ed],
+            )
+            .is_err());
     }
 }
