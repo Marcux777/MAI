@@ -354,6 +354,19 @@ mod tests {
     }
 
     #[test]
+    fn failed_commit_rolls_back_and_frees_the_connection() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        // FK adiada: a edição inexistente só é recusada no COMMIT.
+        conn.execute_batch("PRAGMA defer_foreign_keys = ON;").unwrap();
+        assert!(set_status_conn(&conn, ed + 1000, ReadingStatus::Read).is_err());
+        assert!(conn.is_autocommit());
+        assert!(all_readings_conn(&conn).unwrap().is_empty());
+        // A conexão segue usável.
+        assert_eq!(set_status_conn(&conn, ed, ReadingStatus::Read).unwrap(), 1);
+    }
+
+    #[test]
     fn invalid_status_error_does_not_echo_unbounded_text() {
         let conn = fresh_conn();
         let ed = insert_edition(&conn, "unread");
