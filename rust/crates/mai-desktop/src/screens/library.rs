@@ -96,7 +96,9 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
 
     let order_controls = hbox(10);
     let order = app.state.borrow().book_order;
-    order_controls.append(&label("Ordenar por", &["muted"]));
+    let order_label = label("Ordenar por", &["muted"]);
+    order_label.set_wrap(false);
+    order_controls.append(&order_label);
     let order_menu = gtk::DropDown::from_strings(&BookOrder::ALL.map(BookOrder::label));
     order_menu.set_widget_name("library-order");
     order_menu.update_property(&[gtk::accessible::Property::Label("Ordenar livros por")]);
