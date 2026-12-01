@@ -15,7 +15,7 @@ use mai_app::{
     AppDirs, DesktopConfig, ImportResult, ImportStatus, Library, LibraryConfig,
 };
 use mai_core::domain::EditionDetail;
-use mai_desktop_core::{BookOrder, Discover, Filter, Generation, Screen, Snapshot};
+use mai_desktop_core::{Discover, Filter, Generation, Screen, Snapshot};
 
 use crate::widgets::{self, classed, hbox, label, vbox};
 use crate::{screens, theme};
@@ -60,7 +60,7 @@ pub(crate) struct State {
     pub error: Option<String>,
     pub filter: Filter,
     pub full_shelf: bool,
-    pub book_order: BookOrder,
+    pub book_order: mai_desktop_core::BookOrder,
     pub search: String,
     pub found: Option<BTreeSet<i64>>,
     pub discover: Discover,
@@ -164,7 +164,7 @@ impl App {
                 error,
                 filter: Filter::All,
                 full_shelf: false,
-                book_order: BookOrder::default(),
+                book_order: Default::default(),
                 search: String::new(),
                 found: None,
                 discover: Discover::default(),

@@ -1,4 +1,4 @@
-use std::cmp::Reverse;
+use std::{borrow::Borrow, cmp::Reverse};
 
 use mai_core::text::normalize;
 
@@ -28,29 +28,45 @@ impl BookOrder {
     }
 
     /// Recebe livros na ordem do acervo. Calcula as chaves textuais uma vez por livro.
-    pub fn apply(self, books: &mut [&Book]) {
+    pub fn apply(self, books: &mut [impl Borrow<Book>]) {
         match self {
             Self::Recent => {},
-            Self::Title => books.sort_by_cached_key(|b| (normalize(&b.title), b.id)),
-            Self::TitleDescending => books.sort_by_cached_key(|b| (Reverse(normalize(&b.title)), b.id)),
+            Self::Title => books.sort_by_cached_key(|b| {
+                let b = b.borrow();
+                (normalize(&b.title), b.id)
+            }),
+            Self::TitleDescending => books.sort_by_cached_key(|b| {
+                let b = b.borrow();
+                (Reverse(normalize(&b.title)), b.id)
+            }),
             Self::Author => books.sort_by_cached_key(|b| {
+                let b = b.borrow();
                 let author = normalize(&b.authors);
                 (author.is_empty(), author, normalize(&b.title), b.id)
             }),
-            Self::Rating => {
-                let mut keyed: Vec<_> = books.iter().map(|&book| {
-                    let rating = book.rating.filter(|n| n.is_finite() && (0.0..=5.0).contains(n));
-                    (rating.unwrap_or(-1.0), normalize(&book.title), book)
-                }).collect();
-                keyed.sort_unstable_by(|a, b| {
-                    b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.id.cmp(&b.2.id))
-                });
-                for (slot, (_, _, book)) in books.iter_mut().zip(keyed) {
-                    *slot = book;
-                }
-            }
+            Self::Rating => books.sort_by_cached_key(|b| {
+                let b = b.borrow();
+                let rating = b.rating.filter(|n| (0.0..=5.0).contains(n));
+                (Reverse(rating.map(RatingKey)), normalize(&b.title), b.id)
+            }),
         }
     }
+}
+
+struct RatingKey(f64);
+
+impl PartialEq for RatingKey {
+    fn eq(&self, other: &Self) -> bool { self.cmp(other).is_eq() }
+}
+
+impl Eq for RatingKey {}
+
+impl PartialOrd for RatingKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(other)) }
+}
+
+impl Ord for RatingKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering { self.0.total_cmp(&other.0) }
 }
 
 #[cfg(test)]

@@ -3,10 +3,11 @@ use std::rc::Rc;
 
 use gtk4 as gtk;
 use gtk::prelude::*;
-use mai_desktop_core::{self as core, Book, BookOrder, Filter, Shelf, Snapshot};
+use mai_desktop_core::{self as core, Book, Filter, Shelf, Snapshot};
 
 use crate::app::App;
 use crate::widgets::{self, button, classed, hbox, label, page_title, vbox};
+use core::BookOrder;
 
 const TAG_CHIPS: usize = 12;
 
@@ -60,9 +61,9 @@ fn grid(app: &Rc<App>, books: Vec<&Book>) -> gtk::Widget {
 }
 
 pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
-    let (filter, full, found, search, order) = {
+    let (filter, full, found, search) = {
         let state = app.state.borrow();
-        (state.filter.clone(), state.full_shelf, state.found.clone(), state.search.clone(), state.book_order)
+        (state.filter.clone(), state.full_shelf, state.found.clone(), state.search.clone())
     };
     let header = vbox(14);
     let top = hbox(10);
@@ -94,6 +95,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     header.append(&top);
 
     let order_controls = hbox(10);
+    let order = app.state.borrow().book_order;
     order_controls.append(&label("Ordenar por", &["muted"]));
     let order_menu = gtk::DropDown::from_strings(&BookOrder::ALL.map(BookOrder::label));
     order_menu.set_widget_name("library-order");
@@ -132,7 +134,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     header.set_margin_end(36);
     header.set_margin_bottom(16);
 
-    let mut books = core::filtered(snapshot, &filter, found.as_ref());
+    let books = core::filtered(snapshot, &filter, found.as_ref());
     let page = vbox(0);
     page.append(&header);
     if snapshot.books.is_empty() {
@@ -146,19 +148,16 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         column.append(&nothing);
         page.append(&super::scrolled(&column));
     } else if full {
-        order.apply(&mut books);
         page.append(&grid(app, books));
     } else if filter == Filter::All && found.is_none() {
         let column = vbox(26);
-        for shelf in core::library_shelves_ordered(snapshot, order) {
+        for shelf in core::library_shelves(snapshot) {
             column.append(&widgets::shelf(app, snapshot, &shelf));
         }
         page.append(&super::scrolled(&column));
     } else if books.len() > core::SHELF_LIMIT {
-        order.apply(&mut books);
         page.append(&grid(app, books));
     } else {
-        order.apply(&mut books);
         let title = if found.is_some() { format!("Busca: {search}") } else { "Resultado".into() };
         let result = Shelf {
             title,

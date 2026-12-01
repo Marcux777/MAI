@@ -3,8 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use mai_app::{Book, Collection, Snapshot};
-mod order;
-pub use order::BookOrder;
 
 /// Telas da barra superior, na ordem do protótipo. A ficha de um livro é aberta a partir delas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,11 +154,9 @@ pub fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-fn status_shelves(snapshot: &Snapshot, order: BookOrder) -> Vec<Shelf> {
-    let mut to_read = filtered(snapshot, &Filter::ToRead, None);
-    let mut read = filtered(snapshot, &Filter::Read, None);
-    order.apply(&mut to_read);
-    order.apply(&mut read);
+fn status_shelves(snapshot: &Snapshot) -> Vec<Shelf> {
+    let to_read = filtered(snapshot, &Filter::ToRead, None);
+    let read = filtered(snapshot, &Filter::Read, None);
     let mut out = Vec::new();
     out.extend(shelf(
         "Para ler",
@@ -171,13 +167,12 @@ fn status_shelves(snapshot: &Snapshot, order: BookOrder) -> Vec<Shelf> {
     out
 }
 
-fn collection_shelves(snapshot: &Snapshot, order: BookOrder) -> Vec<Shelf> {
+fn collection_shelves(snapshot: &Snapshot) -> Vec<Shelf> {
     snapshot
         .collections
         .iter()
         .filter_map(|c| {
-            let mut books = filtered(snapshot, &Filter::Collection(c.id), None);
-            order.apply(&mut books);
+            let books = filtered(snapshot, &Filter::Collection(c.id), None);
             shelf(&c.name, format!("coleção · {}", plural(books.len(), "livro", "livros")), books)
         })
         .collect()
@@ -191,19 +186,15 @@ pub fn home_shelves(snapshot: &Snapshot) -> Vec<Shelf> {
         "do mais novo para o mais antigo".into(),
         snapshot.books.iter().collect(),
     ));
-    out.extend(status_shelves(snapshot, BookOrder::Recent));
-    out.extend(collection_shelves(snapshot, BookOrder::Recent));
+    out.extend(status_shelves(snapshot));
+    out.extend(collection_shelves(snapshot));
     out
 }
 
 /// Biblioteca em prateleiras: com filtro ou busca, uma só prateleira com o resultado.
 pub fn library_shelves(snapshot: &Snapshot) -> Vec<Shelf> {
-    library_shelves_ordered(snapshot, BookOrder::Recent)
-}
-
-pub fn library_shelves_ordered(snapshot: &Snapshot, order: BookOrder) -> Vec<Shelf> {
-    let mut out = status_shelves(snapshot, order);
-    out.extend(collection_shelves(snapshot, order));
+    let mut out = status_shelves(snapshot);
+    out.extend(collection_shelves(snapshot));
     out
 }
 
@@ -408,6 +399,9 @@ pub fn byline(book: &Book) -> String {
     parts.extend(book.pages.filter(|p| *p > 0).map(|p| format!("{p} páginas")));
     parts.join(" · ")
 }
+
+mod order;
+pub use order::BookOrder;
 
 #[cfg(test)]
 mod presentation_tests {
