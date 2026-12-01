@@ -157,9 +157,13 @@ pub fn most_recent(readings: &[Reading]) -> Option<&Reading> {
 }
 
 /// Número a usar numa nova leitura/releitura da edição (RN-04): um a mais que o
-/// maior número já existente, ou 1 se for a primeira leitura.
-pub fn next_reread_number(readings: &[Reading]) -> i32 {
-    readings.iter().map(|r| r.number).max().map_or(1, |n| n + 1)
+/// maior número já existente, ou 1 se for a primeira leitura. `None` se o maior número
+/// já for `i32::MAX` (só acontece com um banco editado por fora).
+pub fn next_reread_number(readings: &[Reading]) -> Option<i32> {
+    match readings.iter().map(|r| r.number).max() {
+        None => Some(1),
+        Some(n) => n.checked_add(1),
+    }
 }
 
 /// Quantas leituras da edição estão em andamento (RN-01: pode ser mais de uma).
@@ -286,12 +290,18 @@ mod tests {
 
     #[test]
     fn rereads_get_the_next_number() {
-        assert_eq!(next_reread_number(&[]), 1);
+        assert_eq!(next_reread_number(&[]), Some(1));
         let readings = [
             reading(1, ReadingStatus::Read),
             reading(2, ReadingStatus::Read),
         ];
-        assert_eq!(next_reread_number(&readings), 3);
+        assert_eq!(next_reread_number(&readings), Some(3));
+    }
+
+    #[test]
+    fn reread_number_does_not_overflow() {
+        let readings = [reading(i32::MAX, ReadingStatus::Read)];
+        assert_eq!(next_reread_number(&readings), None);
     }
 
     #[test]
