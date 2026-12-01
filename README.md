@@ -96,10 +96,6 @@ se ele precisar de atualização, ela avisa e não altera nada. Arquivos adicion
 importação; os originais não são movidos. Com a interface aberta, os programas de linha de comando não abrem o mesmo
 acervo.
 
-Use **Gerenciar estantes** na Biblioteca para criar, renomear ou excluir estantes personalizadas, inclusive dentro de outra estante.
-Na ficha, **Estantes deste livro** permite escolher várias. Excluir uma estante remove as subestantes e os vínculos,
-enquanto as edições e os arquivos permanecem no acervo.
-
 Ainda não disponíveis (aparecem assim nas telas): progresso e sessões de leitura, fila, metas, desafios, humor,
 resenhas, leitor interno, backup, CSV e organizador pela interface.
 
@@ -117,6 +113,12 @@ rust/target/release/mai-init-db --create         # só este comando cria o banco
 rust/target/release/mai-import <pasta-de-livros>
 rust/target/release/mai-api                      # API em http://127.0.0.1:8000
 ```
+
+### Estantes personalizadas
+
+Use **Gerenciar estantes** na Biblioteca para criar, renomear ou excluir estantes, inclusive dentro de outra estante.
+Na ficha, **Estantes deste livro** permite escolher várias. Excluir uma estante remove as subestantes e os vínculos,
+enquanto as edições e os arquivos permanecem no acervo.
 
 ## OCR (PDF escaneado)
 
