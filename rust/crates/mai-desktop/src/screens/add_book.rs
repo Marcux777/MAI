@@ -82,6 +82,7 @@ pub(crate) fn open(app: &Rc<App>) {
         .modal(true)
         .destroy_with_parent(true)
         .default_width(560)
+        .default_height(580)
         .build();
     window.set_widget_name("add-book-window");
     let content = vbox(14);
@@ -99,10 +100,31 @@ pub(crate) fn open(app: &Rc<App>) {
     content.append(&label("Dados do livro", &["h2"]));
     content.append(&grid);
 
+    let scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
+        .child(&content)
+        .build();
+    let frame = vbox(0);
+    frame.append(&scroll);
+    let footer = vbox(8);
+    footer.set_margin_top(8);
+    footer.set_margin_bottom(14);
+    footer.set_margin_start(20);
+    footer.set_margin_end(20);
+
     let feedback = label("", &["error"]);
     feedback.set_widget_name("catalog-feedback");
     feedback.set_visible(false);
-    content.append(&feedback);
+    footer.append(&feedback);
+    for field in [&form.title, &form.authors, &form.isbn, &form.publisher, &form.year, &form.pages, &form.language] {
+        let weak_feedback = feedback.downgrade();
+        field.connect_changed(move |_| {
+            if let Some(feedback) = weak_feedback.upgrade() {
+                feedback.set_visible(false);
+            }
+        });
+    }
     let actions = hbox(8);
     let weak_window = window.downgrade();
     let weak_app = Rc::downgrade(app);
@@ -116,12 +138,12 @@ pub(crate) fn open(app: &Rc<App>) {
     let save = gtk::Button::with_label("Salvar livro");
     save.add_css_class("suggested-action");
     save.set_widget_name("catalog-save");
-    let (weak_app, weak_window, weak_content) = (Rc::downgrade(app), window.downgrade(), content.downgrade());
+    let (weak_app, weak_window, weak_frame) = (Rc::downgrade(app), window.downgrade(), frame.downgrade());
     let weak_feedback = feedback.downgrade();
     let title_entry = form.title.clone();
     save.connect_clicked(move |_| {
-        let (Some(app), Some(window), Some(content), Some(feedback)) =
-            (weak_app.upgrade(), weak_window.upgrade(), weak_content.upgrade(), weak_feedback.upgrade()) else { return };
+        let (Some(app), Some(window), Some(frame), Some(feedback)) =
+            (weak_app.upgrade(), weak_window.upgrade(), weak_frame.upgrade(), weak_feedback.upgrade()) else { return };
         let draft = match form.draft() {
             Ok(draft) => draft,
             Err(message) => {
@@ -130,7 +152,8 @@ pub(crate) fn open(app: &Rc<App>) {
                 return;
             }
         };
-        content.set_sensitive(false);
+        gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+        frame.set_sensitive(false);
         window.set_deletable(false);
         feedback.set_visible(false);
         let (library, finished_app) = (library.clone(), Rc::clone(&app));
@@ -149,14 +172,15 @@ pub(crate) fn open(app: &Rc<App>) {
             };
             feedback.set_text(&message);
             feedback.set_visible(true);
-            content.set_sensitive(true);
+            frame.set_sensitive(true);
             window.set_deletable(true);
         });
     });
     actions.append(&save);
     actions.set_halign(gtk::Align::End);
-    content.append(&actions);
-    window.set_child(Some(&content));
+    footer.append(&actions);
+    frame.append(&footer);
+    window.set_child(Some(&frame));
     window.present();
     title_entry.grab_focus();
 }
