@@ -15,7 +15,8 @@ use mai_app::{
     AppDirs, DesktopConfig, ImportResult, ImportStatus, Library, LibraryConfig,
 };
 use mai_core::domain::EditionDetail;
-use mai_desktop_core::{Discover, Filter, Generation, Screen, Snapshot};
+use mai_desktop_core::{self as core, Book, Discover, Filter, Generation, ReadingStatuses, Screen, Snapshot};
+use mai_core::reading::ReadingStatus;
 
 use crate::widgets::{self, classed, hbox, label, vbox};
 use crate::{screens, theme};
@@ -54,6 +55,7 @@ pub(crate) struct State {
     pub config_broken: bool,
     pub library: Option<Arc<Library>>,
     pub snapshot: Option<Rc<Snapshot>>,
+    pub reading_statuses: Rc<ReadingStatuses>,
     pub screen: Screen,
     pub chooser: Chooser,
     pub busy: bool,
@@ -162,6 +164,7 @@ impl App {
                 busy: false,
                 error,
                 filter: Filter::All,
+                reading_statuses: Rc::default(),
                 full_shelf: false,
                 search: String::new(),
                 found: None,
@@ -274,6 +277,10 @@ impl App {
         self.render();
     }
 
+    pub(crate) fn reading_status(&self, book: &Book) -> ReadingStatus {
+        core::current_status(book, &self.state.borrow().reading_statuses)
+    }
+
     /// Abre o acervo já escolhido antes, se houver. Nada é escolhido sozinho.
     pub fn start(self: &Rc<Self>) {
         let configured = self.state.borrow().config.library.clone();
@@ -368,17 +375,19 @@ impl App {
         self.background(async move {
             let read = gio::spawn_blocking(move || {
                 let found = (!search.is_empty()).then(|| library.search(&search)).transpose()?;
-                Ok::<_, mai_app::AppError>((library.snapshot()?, found))
+                let (snapshot, statuses) = library.snapshot_with_reading_statuses()?;
+                Ok::<_, mai_app::AppError>((snapshot, statuses, found))
             })
             .await;
             if !app.load.borrow().is_current(ticket) {
                 return;
             }
             match read {
-                Ok(Ok((snapshot, found))) => {
+                Ok(Ok((snapshot, statuses, found))) => {
                     {
                         let mut state = app.state.borrow_mut();
                         state.snapshot = Some(Rc::new(snapshot));
+                        state.reading_statuses = Rc::new(statuses);
                         if !state.search.is_empty() && found.is_some() {
                             state.found = found;
                         }

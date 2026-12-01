@@ -85,7 +85,8 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     top.append(&side);
     column.append(&top);
 
-    for shelf in core::home_shelves(snapshot) {
+    let statuses = Rc::clone(&app.state.borrow().reading_statuses);
+    for shelf in core::home_shelves_with_statuses(snapshot, &statuses) {
         column.append(&widgets::shelf(app, snapshot, &shelf));
     }
 

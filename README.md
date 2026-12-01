@@ -96,7 +96,10 @@ se ele precisar de atualização, ela avisa e não altera nada. Arquivos adicion
 importação; os originais não são movidos. Com a interface aberta, os programas de linha de comando não abrem o mesmo
 acervo.
 
-Ainda não disponíveis (aparecem assim nas telas): progresso e sessões de leitura, fila, metas, desafios, humor,
+A ficha permite editar o status atual da edição, e a biblioteca oferece filtros e estantes para os cinco estados.
+O status segue o registro de leitura mais recente. Os nomes dos estados são exibidos em inglês.
+
+Ainda não disponíveis (aparecem assim nas telas): histórico de releituras, progresso e sessões de leitura, fila, metas, desafios, humor,
 resenhas, leitor interno, backup, CSV e organizador pela interface.
 
 ### Linha de comando e API

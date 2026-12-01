@@ -1,10 +1,11 @@
-//! Leituras e as duas gravações simples (nota e lido) usadas pelas telas.
+//! Consultas e gravações de nota e status de leitura usadas pelas telas.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use mai_core::domain::{BookFilter, BookPatch, EditionDetail, LibraryStats};
 use mai_core::ports::{BookRepository, TaskStore};
+use mai_core::reading::ReadingStatus;
 use mai_db::fts::FtsIndexer;
 use mai_db::tasks::SqliteTaskStore;
 use mai_db::SqliteBookRepository;
@@ -56,6 +57,9 @@ pub struct Snapshot {
     pub db_bytes: u64,
 }
 
+/// Estado atual por edição, separado do contrato binário de `Snapshot`.
+pub type ReadingStatuses = HashMap<i64, ReadingStatus>;
+
 fn split_tags(raw: &str) -> Vec<String> {
     raw.split(',')
         .map(str::trim)
@@ -85,6 +89,10 @@ fn isbn_digits(text: &str) -> Option<String> {
 
 impl Library {
     pub fn snapshot(&self) -> Result<Snapshot, AppError> {
+        self.snapshot_with_reading_statuses().map(|(snapshot, _)| snapshot)
+    }
+
+    pub fn snapshot_with_reading_statuses(&self) -> Result<(Snapshot, ReadingStatuses), AppError> {
         let repo = SqliteBookRepository::new(self.pool());
         let mut rows = Vec::new();
         loop {
@@ -99,20 +107,26 @@ impl Library {
                 break;
             }
         }
-        let (extras, pairs) = self.pool().read(|conn| {
+        let (extras, pairs, readings) = self.pool().read(|conn| {
             Ok((
                 mai_db::shelf::shelf_extras_conn(conn)?,
                 mai_db::shelf::collection_pairs_conn(conn)?,
+                mai_db::reading::all_readings_conn(conn)?,
             ))
         })?;
         let extras: HashMap<i64, (Option<f64>, Option<String>)> = extras
             .into_iter()
             .map(|(id, rating, cover)| (id, (rating, cover)))
             .collect();
+        // A consulta ordena por edição e número: a última entrada de cada edição prevalece.
+        let mut statuses: ReadingStatuses = readings.into_iter().map(|r| (r.edition_id, r.status)).collect();
         let books = rows
             .into_iter()
             .map(|row| {
                 let (rating, cover_path) = extras.get(&row.edition_id).cloned().unwrap_or_default();
+                let status = *statuses.entry(row.edition_id).or_insert_with(|| {
+                    ReadingStatus::from_legacy(&row.read_status).unwrap_or(ReadingStatus::WantToRead)
+                });
                 Book {
                     id: row.edition_id,
                     title: row.title,
@@ -121,7 +135,7 @@ impl Library {
                     pages: row.pages,
                     language: row.language,
                     tags: split_tags(&row.tags),
-                    read: row.read_status == "read",
+                    read: status == ReadingStatus::Read,
                     rating,
                     cover_path,
                     has_file: row.file_path.is_some(),
@@ -161,14 +175,15 @@ impl Library {
             .filter_map(|p| std::fs::symlink_metadata(p).ok())
             .map(|m| m.len())
             .sum();
-        Ok(Snapshot {
+        let snapshot = Snapshot {
             books,
             collections,
             stats: repo.get_library_stats(PAGES_PER_HOUR)?,
             tasks,
             db_path,
             db_bytes,
-        })
+        };
+        Ok((snapshot, statuses))
     }
 
     pub fn detail(&self, edition_id: i64) -> Result<EditionDetail, AppError> {
@@ -205,11 +220,13 @@ impl Library {
     }
 
     pub fn set_read(&self, edition_id: i64, read: bool) -> Result<(), AppError> {
-        let status = if read { "read" } else { "unread" };
-        self.patch(
-            edition_id,
-            BookPatch { read_status: Some(status.to_string()), ..Default::default() },
-        )
+        let status = if read { ReadingStatus::Read } else { ReadingStatus::WantToRead };
+        self.set_reading_status(edition_id, status)
+    }
+
+    pub fn set_reading_status(&self, edition_id: i64, status: ReadingStatus) -> Result<(), AppError> {
+        self.pool().write_immediate(|conn| mai_db::reading::set_catalog_status_tx(conn, edition_id, status))?;
+        Ok(())
     }
 
     fn patch(&self, edition_id: i64, patch: BookPatch) -> Result<(), AppError> {

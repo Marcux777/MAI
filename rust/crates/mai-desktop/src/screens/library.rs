@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use gtk4 as gtk;
 use gtk::prelude::*;
+use mai_core::reading::ReadingStatus;
 use mai_desktop_core::{self as core, Book, Filter, Shelf, Snapshot};
 
 use crate::app::App;
@@ -40,7 +41,8 @@ fn grid(app: &Rc<App>, books: Vec<&Book>) -> gtk::Widget {
         let cell = vbox(6);
         cell.set_halign(gtk::Align::Center);
         cell.append(&widgets::card(&app, book));
-        let caption = label(&core::caption(book), &["muted", "small", "strong"]);
+        let text = core::caption_with_fallback(book, app.reading_status(book).label());
+        let caption = label(&text, &["muted", "small", "strong"]);
         caption.set_max_width_chars(1);
         cell.append(&caption);
         item.set_child(Some(&cell));
@@ -60,9 +62,9 @@ fn grid(app: &Rc<App>, books: Vec<&Book>) -> gtk::Widget {
 }
 
 pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
-    let (filter, full, found, search) = {
+    let (filter, full, found, search, statuses) = {
         let state = app.state.borrow();
-        (state.filter.clone(), state.full_shelf, state.found.clone(), state.search.clone())
+        (state.filter.clone(), state.full_shelf, state.found.clone(), state.search.clone(), Rc::clone(&state.reading_statuses))
     };
     let header = vbox(14);
     let top = hbox(10);
@@ -94,9 +96,11 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     header.append(&top);
 
     let chips = widgets::flow(8);
-    let count = |f: &Filter| core::filtered(snapshot, f, None).len();
-    for (name, wanted) in [("Tudo", Filter::All), ("Para ler", Filter::ToRead), ("Lidos", Filter::Read)] {
-        let text = format!("{name} {}", count(&wanted));
+    chips.append(&chip(app, format!("Tudo {}", snapshot.books.len()), Filter::All, &filter));
+    for status in ReadingStatus::ALL {
+        let wanted = Filter::ReadingStatus(status);
+        let count = core::filtered_with_statuses(snapshot, &wanted, None, &statuses).len();
+        let text = format!("{} {count}", status.label());
         chips.append(&chip(app, text, wanted, &filter));
     }
     for collection in &snapshot.collections {
@@ -108,7 +112,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     }
     header.append(&chips);
     header.append(&label(
-        "Ainda não disponível: Lendo, Pausados, Abandonados, Relidos e a fila de leitura.",
+        "Ainda não disponível: histórico de releituras e fila de leitura.",
         &["muted", "small"],
     ));
     header.set_margin_top(24);
@@ -116,7 +120,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     header.set_margin_end(36);
     header.set_margin_bottom(16);
 
-    let books = core::filtered(snapshot, &filter, found.as_ref());
+    let books = core::filtered_with_statuses(snapshot, &filter, found.as_ref(), &statuses);
     let page = vbox(0);
     page.append(&header);
     if snapshot.books.is_empty() {
@@ -133,7 +137,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         page.append(&grid(app, books));
     } else if filter == Filter::All && found.is_none() {
         let column = vbox(26);
-        for shelf in core::library_shelves(snapshot) {
+        for shelf in core::library_shelves_with_statuses(snapshot, &statuses) {
             column.append(&widgets::shelf(app, snapshot, &shelf));
         }
         page.append(&super::scrolled(&column));

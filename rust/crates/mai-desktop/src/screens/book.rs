@@ -3,6 +3,7 @@ use std::rc::Rc;
 use gtk4 as gtk;
 use gtk::prelude::*;
 use mai_core::domain::EditionDetail;
+use mai_core::reading::ReadingStatus;
 use mai_desktop_core::{self as core, Screen, Shelf, Snapshot};
 
 use crate::app::App;
@@ -38,8 +39,8 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     let words = vbox(10);
     words.set_valign(gtk::Align::Center);
     words.set_hexpand(true);
-    let read = detail.read_status == "read";
-    words.append(&label(&core::shelf_status(book).to_uppercase(), &["eyebrow"]));
+    let current = app.reading_status(book);
+    words.append(&label(&current.label().to_uppercase(), &["eyebrow"]));
     let title = label(&detail.title, &["hero-title"]);
     title.set_widget_name("book-title");
     words.append(&title);
@@ -60,17 +61,22 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         actions.append(&label("Sem arquivo no acervo", &["muted"]));
     }
     actions.append(&widgets::tag("Estante", &["muted", "small"]));
-    let status = gtk::DropDown::from_strings(&["Para ler", "Lido"]);
+    // Mantém as posições das duas opções que a ficha já oferecia.
+    const STATUSES: [ReadingStatus; 5] = [
+        ReadingStatus::WantToRead, ReadingStatus::Read, ReadingStatus::Reading,
+        ReadingStatus::Paused, ReadingStatus::Abandoned,
+    ];
+    let status = gtk::DropDown::from_strings(&STATUSES.map(ReadingStatus::label));
     status.set_widget_name("read-status");
-    status.set_selected(u32::from(read));
+    status.update_property(&[gtk::accessible::Property::Label("Reading status")]);
+    status.set_selected(STATUSES.iter().position(|&s| s == current).unwrap_or_default() as u32);
     status.set_valign(gtk::Align::Center);
     let weak = Rc::downgrade(app);
     status.connect_selected_notify(move |dropdown| {
-        let wanted = dropdown.selected() == 1;
-        if let Some(app) = weak.upgrade() {
-            if wanted != read {
-                app.write(move |library| library.set_read(id, wanted));
-            }
+        let Some(&wanted) = STATUSES.get(dropdown.selected() as usize) else { return };
+        if let Some(app) = weak.upgrade().filter(|_| wanted != current) {
+            dropdown.set_sensitive(false);
+            app.write(move |library| library.set_reading_status(id, wanted));
         }
     });
     actions.append(&status);

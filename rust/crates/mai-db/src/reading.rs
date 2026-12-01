@@ -105,6 +105,25 @@ pub fn set_status_conn(
     }
 }
 
+/// Grava o status atual e mantém a projeção binária usada pela API e pelas métricas.
+/// O chamador deve usar a mesma transação para as duas gravações.
+pub fn set_catalog_status_tx(
+    conn: &Connection,
+    edition_id: i64,
+    status: ReadingStatus,
+) -> Result<(), PortError> {
+    let legacy = if status == ReadingStatus::Read { "read" } else { "unread" };
+    let changed = conn.execute(
+        "UPDATE edition SET read_status = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
+        params![legacy, edition_id],
+    ).map_err(storage)?;
+    if changed == 0 {
+        return Err(PortError::NotFound(format!("Edição {edition_id} não encontrada")));
+    }
+    set_status_conn(conn, edition_id, status)?;
+    Ok(())
+}
+
 /// Começa uma releitura (RN-04): cria uma leitura nova com o próximo número e status `reading`.
 /// Devolve o número da nova leitura.
 pub fn start_reread_conn(conn: &Connection, edition_id: i64) -> Result<i32, PortError> {
@@ -185,6 +204,24 @@ mod tests {
             Some(ReadingStatus::Reading)
         );
         assert_eq!(readings_for_edition_conn(&conn, ed).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn desktop_and_legacy_writes_share_the_current_status() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        for status in ReadingStatus::ALL {
+            set_catalog_status_tx(&conn, ed, status).unwrap();
+            assert_eq!(status_for_edition_conn(&conn, ed).unwrap(), Some(status));
+            let detail = crate::books::get_detail_conn(&conn, ed).unwrap().unwrap();
+            assert_eq!(detail.read_status, if status == ReadingStatus::Read { "read" } else { "unread" });
+        }
+        crate::books::update_edition_tx(&conn, ed, &mai_core::domain::BookPatch {
+            read_status: Some("read".into()), ..Default::default()
+        }).unwrap();
+        assert_eq!(status_for_edition_conn(&conn, ed).unwrap(), Some(ReadingStatus::Read));
+        assert_eq!(readings_for_edition_conn(&conn, ed).unwrap().len(), 1);
+        assert!(matches!(set_catalog_status_tx(&conn, -1, ReadingStatus::Read), Err(PortError::NotFound(_))));
     }
 
     #[test]

@@ -2,7 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use mai_app::{Book, Collection, Snapshot};
+pub use mai_app::{Book, Collection, ReadingStatuses, Snapshot};
+use mai_core::reading::ReadingStatus;
 
 /// Telas da barra superior, na ordem do protótipo. A ficha de um livro é aberta a partir delas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +71,7 @@ pub enum Filter {
     All,
     ToRead,
     Read,
+    ReadingStatus(ReadingStatus),
     Collection(i64),
     Tag(String),
 }
@@ -83,6 +85,23 @@ pub fn filtered<'a>(
     snapshot: &'a Snapshot,
     filter: &Filter,
     found: Option<&BTreeSet<i64>>,
+) -> Vec<&'a Book> {
+    filtered_with_statuses(snapshot, filter, found, &ReadingStatuses::new())
+}
+
+pub fn current_status(book: &Book, statuses: &ReadingStatuses) -> ReadingStatus {
+    statuses.get(&book.id).copied().unwrap_or(if book.read {
+        ReadingStatus::Read
+    } else {
+        ReadingStatus::WantToRead
+    })
+}
+
+pub fn filtered_with_statuses<'a>(
+    snapshot: &'a Snapshot,
+    filter: &Filter,
+    found: Option<&BTreeSet<i64>>,
+    statuses: &ReadingStatuses,
 ) -> Vec<&'a Book> {
     let members: Option<BTreeSet<i64>> = match filter {
         Filter::Collection(id) => Some(
@@ -103,6 +122,7 @@ pub fn filtered<'a>(
             Filter::All => true,
             Filter::ToRead => !b.read,
             Filter::Read => b.read,
+            Filter::ReadingStatus(status) => current_status(b, statuses) == *status,
             Filter::Collection(_) => members.as_ref().is_some_and(|m| m.contains(&b.id)),
             Filter::Tag(tag) => b.tags.iter().any(|t| t == tag),
         })
@@ -180,20 +200,36 @@ fn collection_shelves(snapshot: &Snapshot) -> Vec<Shelf> {
 
 /// Início: adicionados recentemente, para ler, lidos e coleções.
 pub fn home_shelves(snapshot: &Snapshot) -> Vec<Shelf> {
+    home_shelves_from(snapshot, library_shelves(snapshot))
+}
+
+pub fn home_shelves_with_statuses(snapshot: &Snapshot, statuses: &ReadingStatuses) -> Vec<Shelf> {
+    home_shelves_from(snapshot, library_shelves_with_statuses(snapshot, statuses))
+}
+
+fn home_shelves_from(snapshot: &Snapshot, shelves: Vec<Shelf>) -> Vec<Shelf> {
     let mut out = Vec::new();
     out.extend(shelf(
         "Adicionados recentemente",
         "do mais novo para o mais antigo".into(),
         snapshot.books.iter().collect(),
     ));
-    out.extend(status_shelves(snapshot));
-    out.extend(collection_shelves(snapshot));
+    out.extend(shelves);
     out
 }
 
 /// Biblioteca em prateleiras: com filtro ou busca, uma só prateleira com o resultado.
 pub fn library_shelves(snapshot: &Snapshot) -> Vec<Shelf> {
     let mut out = status_shelves(snapshot);
+    out.extend(collection_shelves(snapshot));
+    out
+}
+
+pub fn library_shelves_with_statuses(snapshot: &Snapshot, statuses: &ReadingStatuses) -> Vec<Shelf> {
+    let mut out: Vec<_> = ReadingStatus::ALL.iter().filter_map(|&status| {
+        let books = filtered_with_statuses(snapshot, &Filter::ReadingStatus(status), None, statuses);
+        shelf(status.label(), plural(books.len(), "livro", "livros"), books)
+    }).collect();
     out.extend(collection_shelves(snapshot));
     out
 }
@@ -343,13 +379,16 @@ pub fn file_size(bytes: u64) -> String {
 
 /// Texto sob a capa numa prateleira.
 pub fn caption(book: &Book) -> String {
+    caption_with_fallback(book, if book.read { "lido" } else { "para ler" })
+}
+
+pub fn caption_with_fallback(book: &Book, fallback: &str) -> String {
     if let Some(rating) = book.rating {
         return format!("★ {}", decimal(rating));
     }
     match book.pages.filter(|p| *p > 0) {
         Some(pages) => format!("{pages} p."),
-        None if book.read => "lido".into(),
-        None => "para ler".into(),
+        None => fallback.into(),
     }
 }
 
@@ -431,6 +470,34 @@ mod presentation_tests {
         assert_eq!(cover_height(Some(5000)), 214);
         assert_eq!(cover_height(Some(i32::MAX)), 214);
         assert!(cover_height(Some(200)) < cover_height(Some(400)));
+    }
+
+    #[test]
+    fn paused_books_have_their_own_shelf_and_respect_search_results() {
+        let mut other = book(None);
+        other.id = 2;
+        let snapshot = Snapshot {
+            books: vec![book(None), other],
+            collections: vec![],
+            stats: mai_core::domain::LibraryStats {
+                work_count: 0, edition_count: 2, file_count: 0, author_count: 0, format_count: 0,
+                read_count: 0, unread_count: 2, total_pages: 0, pages_with_count: 0,
+                avg_pages: None, max_pages: None, max_pages_title: None, reading_hours: None,
+                pages_per_hour: 40.0, total_file_bytes: 0, avg_file_bytes: None,
+                year_min: None, year_max: None, top_authors: vec![], top_series: vec![],
+                series_without_gaps: 0, series_with_gaps: 0, series_unknown: 0,
+                tag_counts: vec![], format_counts: vec![], year_counts: vec![], missing_year_count: 0,
+            },
+            tasks: vec![],
+            db_path: Default::default(),
+            db_bytes: 0,
+        };
+        let statuses = ReadingStatuses::from([(1, ReadingStatus::Paused), (2, ReadingStatus::WantToRead)]);
+        let shelves = library_shelves_with_statuses(&snapshot, &statuses);
+        assert_eq!(shelves.iter().find(|s| s.title == "Paused").unwrap().books, [1]);
+        assert_eq!(shelves.iter().find(|s| s.title == "Want to read").unwrap().books, [2]);
+        let paused = Filter::ReadingStatus(ReadingStatus::Paused);
+        assert!(filtered_with_statuses(&snapshot, &paused, Some(&BTreeSet::from([2])), &statuses).is_empty());
     }
 
     #[test]
