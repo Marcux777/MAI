@@ -5,7 +5,7 @@
 
 use mai_core::reading::{self, Reading, ReadingStatus};
 use mai_core::ports::PortError;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 fn storage(e: rusqlite::Error) -> PortError {
     PortError::Storage(e.to_string())
@@ -161,6 +161,43 @@ pub fn set_catalog_status_tx(
             return Err(PortError::NotFound(format!("Edição {edition_id} não encontrada")));
         }
         set_status_conn(conn, edition_id, status)?;
+        Ok(())
+    })
+}
+
+/// Aplica um status do contrato antigo (`read`/`unread`, API e lote) sem apagar os estados
+/// intermediários: `read` marca como lido; `unread` só muda um livro que está lido (para
+/// "quero ler"). "Não lido" num livro Lendo, Pausado ou Abandonado mantém o status e só
+/// confirma a coluna antiga.
+pub fn apply_legacy_read_status_tx(
+    conn: &Connection,
+    edition_id: i64,
+    legacy: &str,
+) -> Result<(), PortError> {
+    in_immediate_tx(conn, || {
+        let column: Option<String> = conn
+            .query_row(
+                "SELECT read_status FROM edition WHERE id = ?1",
+                params![edition_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(storage)?
+            .ok_or_else(|| PortError::NotFound(format!("Edição {edition_id} não encontrada")))?;
+        let current = status_for_edition_conn(conn, edition_id)?
+            .or_else(|| column.as_deref().and_then(ReadingStatus::from_legacy))
+            .unwrap_or(ReadingStatus::WantToRead);
+        if legacy == "read" {
+            return set_catalog_status_tx(conn, edition_id, ReadingStatus::Read);
+        }
+        if current == ReadingStatus::Read {
+            return set_catalog_status_tx(conn, edition_id, ReadingStatus::WantToRead);
+        }
+        conn.execute(
+            "UPDATE edition SET read_status = 'unread', updated_at = CURRENT_TIMESTAMP WHERE id = ?1",
+            params![edition_id],
+        )
+        .map_err(storage)?;
         Ok(())
     })
 }
@@ -324,6 +361,50 @@ mod tests {
         assert_eq!(legacy, "unread");
         crate::social::sync_goodreads_conn(&conn, &[row("read")], &opts).unwrap();
         assert_eq!(status_for_edition_conn(&conn, gr).unwrap(), Some(ReadingStatus::Read));
+    }
+
+    #[test]
+    fn legacy_unread_keeps_in_between_statuses() {
+        use mai_core::domain::{BookPatch, BulkUpdate};
+        let conn = fresh_conn();
+        let paused = insert_edition(&conn, "unread");
+        let abandoned = insert_edition(&conn, "unread");
+        let read = insert_edition(&conn, "unread");
+        set_catalog_status_tx(&conn, paused, ReadingStatus::Paused).unwrap();
+        set_catalog_status_tx(&conn, abandoned, ReadingStatus::Abandoned).unwrap();
+        set_catalog_status_tx(&conn, read, ReadingStatus::Read).unwrap();
+
+        // API, um livro: "não lido" num Pausado não muda nada.
+        let unread = BookPatch { read_status: Some("unread".into()), ..Default::default() };
+        crate::books::update_edition_tx(&conn, paused, &unread).unwrap();
+        assert_eq!(status_for_edition_conn(&conn, paused).unwrap(), Some(ReadingStatus::Paused));
+
+        // API em lote: Abandonado fica; Lido vira "quero ler".
+        let bulk = BulkUpdate {
+            edition_ids: vec![abandoned, read],
+            tags: None,
+            merge_tags: false,
+            read_status: Some("unread".into()),
+            rating: None,
+            rating_set: false,
+        };
+        crate::books::update_editions_bulk_tx(&conn, &bulk).unwrap();
+        assert_eq!(
+            status_for_edition_conn(&conn, abandoned).unwrap(),
+            Some(ReadingStatus::Abandoned)
+        );
+        assert_eq!(status_for_edition_conn(&conn, read).unwrap(), Some(ReadingStatus::WantToRead));
+        for ed in [paused, abandoned, read] {
+            let col: String = conn
+                .query_row("SELECT read_status FROM edition WHERE id = ?1", params![ed], |r| r.get(0))
+                .unwrap();
+            assert_eq!(col, "unread");
+        }
+
+        // "Lido" continua valendo para qualquer status.
+        let read_patch = BookPatch { read_status: Some("read".into()), ..Default::default() };
+        crate::books::update_edition_tx(&conn, paused, &read_patch).unwrap();
+        assert_eq!(status_for_edition_conn(&conn, paused).unwrap(), Some(ReadingStatus::Read));
     }
 
     #[test]
