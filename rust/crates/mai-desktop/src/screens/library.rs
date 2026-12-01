@@ -90,8 +90,9 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     }
     let add = {
         let app = Rc::clone(app);
-        button("+ Adicionar livro", &["yellow"], move || app.pick_files())
+        button("+ Adicionar livro", &["yellow"], move || super::add_book::open(&app))
     };
+    add.set_widget_name("add-book");
     top.append(&add);
     header.append(&top);
 

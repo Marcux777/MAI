@@ -7,6 +7,7 @@ use mai_core::ports::{MetadataProvider, PortError};
 use serde_json::Value;
 
 use crate::http::{get_json_with_retry, HttpRetryConfig};
+use crate::CatalogField;
 use crate::parsing::{
     add_identifier_str, as_string_list, coerce_float, coerce_int, extract_isbn_from_list,
     extract_series, infer_series_from_title, merge_categories, normalize_openlibrary_key,
@@ -49,9 +50,21 @@ impl OpenLibraryProvider {
     }
 
     pub fn search_query(&self, query_text: &str) -> Result<Vec<Candidate>, PortError> {
+        self.search_parameter("q", query_text)
+    }
+
+    pub fn search_catalog(&self, field: CatalogField, text: &str) -> Result<Vec<Candidate>, PortError> {
+        match field {
+            CatalogField::Title => self.search_parameter("title", text),
+            CatalogField::Author => self.search_parameter("author", text),
+            CatalogField::Isbn => Ok(self.get_by_isbn(text)?.into_iter().collect()),
+        }
+    }
+
+    fn search_parameter(&self, key: &str, query_text: &str) -> Result<Vec<Candidate>, PortError> {
         let url = format!("{}/search.json", self.base_url);
         let query = vec![
-            ("q".to_string(), query_text.to_string()),
+            (key.to_string(), query_text.to_string()),
             ("limit".to_string(), "5".to_string()),
         ];
         let Some(data) = get_json_with_retry(url, query, self.retry_config.clone())? else {

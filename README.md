@@ -99,6 +99,10 @@ acervo.
 A ficha permite editar o status atual da edição, e a biblioteca oferece filtros e estantes para os cinco estados.
 O status segue o registro de leitura mais recente. Os nomes dos estados são exibidos em inglês.
 
+Em **Adicionar livro**, preencha o título e os dados que souber para cadastrar um livro físico ou emprestado.
+A busca por título, autor ou ISBN em Open Library e Google Books é opcional. Escolha um resultado e confira
+os dados da edição antes de salvar. **Importar ebook** continua disponível no mesmo diálogo.
+
 Ainda não disponíveis (aparecem assim nas telas): histórico de releituras, progresso e sessões de leitura, fila, metas, desafios, humor,
 resenhas, leitor interno, backup, CSV e organizador pela interface.
 

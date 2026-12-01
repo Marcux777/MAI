@@ -11,6 +11,7 @@ use mai_db::tasks::SqliteTaskStore;
 use mai_db::SqliteBookRepository;
 
 use crate::{AppError, Library};
+use crate::catalog_entry::{catalogue_isbn, legacy_isbn10};
 
 const PAGE: usize = 5_000;
 /// Mesmo padrão da API (`MAI_READING_PAGES_PER_HOUR`); a interface não usa o tempo estimado.
@@ -203,6 +204,13 @@ impl Library {
             }
             if let Some(isbn) = &isbn {
                 found.extend(mai_db::shelf::edition_ids_by_isbn_conn(conn, isbn)?);
+                if let Some(canonical) = catalogue_isbn(isbn) {
+                    if canonical != *isbn {
+                        found.extend(mai_db::shelf::edition_ids_by_isbn_conn(conn, &canonical)?);
+                    } else if let Some(legacy) = legacy_isbn10(&canonical) {
+                        found.extend(mai_db::shelf::edition_ids_by_isbn_conn(conn, &legacy)?);
+                    }
+                }
             }
             Ok(())
         })?;

@@ -196,7 +196,7 @@ impl App {
     }
 
     /// Todo trabalho assíncrono passa por aqui, para a tela saber se já assentou.
-    fn background(self: &Rc<Self>, work: impl Future<Output = ()> + 'static) {
+    pub(crate) fn background(self: &Rc<Self>, work: impl Future<Output = ()> + 'static) {
         self.jobs.set(self.jobs.get() + 1);
         let app = Rc::clone(self);
         glib::spawn_future_local(async move {
