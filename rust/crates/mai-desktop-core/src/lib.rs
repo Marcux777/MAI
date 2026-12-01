@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use mai_app::{Book, Collection, ReadingStatuses, Snapshot};
-use mai_core::reading::ReadingStatus;
+use mai_core::reading::{ReadingStatus, UiLanguage};
 
 /// Telas da barra superior, na ordem do protótipo. A ficha de um livro é aberta a partir delas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +87,20 @@ pub fn filtered<'a>(
     found: Option<&BTreeSet<i64>>,
 ) -> Vec<&'a Book> {
     filtered_with_statuses(snapshot, filter, found, &ReadingStatuses::new())
+}
+
+/// Idioma da interface pelo locale do sistema (`LC_ALL`, depois `LC_MESSAGES`, depois `LANG`,
+/// como no POSIX). Só `en…` dá inglês; vazio, `C`, `POSIX` ou outro idioma dão português.
+pub fn language_from_locale(lookup: impl Fn(&str) -> Option<String>) -> UiLanguage {
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .filter_map(&lookup)
+        .find(|value| !value.is_empty())
+        .and_then(|value| {
+            let code = value.split(['_', '-', '.', '@']).next().unwrap_or_default().to_string();
+            UiLanguage::parse(&code)
+        })
+        .unwrap_or_default()
 }
 
 pub fn current_status(book: &Book, statuses: &ReadingStatuses) -> ReadingStatus {
@@ -203,8 +217,12 @@ pub fn home_shelves(snapshot: &Snapshot) -> Vec<Shelf> {
     home_shelves_from(snapshot, library_shelves(snapshot))
 }
 
-pub fn home_shelves_with_statuses(snapshot: &Snapshot, statuses: &ReadingStatuses) -> Vec<Shelf> {
-    home_shelves_from(snapshot, library_shelves_with_statuses(snapshot, statuses))
+pub fn home_shelves_with_statuses(
+    snapshot: &Snapshot,
+    statuses: &ReadingStatuses,
+    lang: UiLanguage,
+) -> Vec<Shelf> {
+    home_shelves_from(snapshot, library_shelves_with_statuses(snapshot, statuses, lang))
 }
 
 fn home_shelves_from(snapshot: &Snapshot, shelves: Vec<Shelf>) -> Vec<Shelf> {
@@ -225,10 +243,14 @@ pub fn library_shelves(snapshot: &Snapshot) -> Vec<Shelf> {
     out
 }
 
-pub fn library_shelves_with_statuses(snapshot: &Snapshot, statuses: &ReadingStatuses) -> Vec<Shelf> {
+pub fn library_shelves_with_statuses(
+    snapshot: &Snapshot,
+    statuses: &ReadingStatuses,
+    lang: UiLanguage,
+) -> Vec<Shelf> {
     let mut out: Vec<_> = ReadingStatus::ALL.iter().filter_map(|&status| {
         let books = filtered_with_statuses(snapshot, &Filter::ReadingStatus(status), None, statuses);
-        shelf(status.label(), plural(books.len(), "livro", "livros"), books)
+        shelf(status.label(lang), plural(books.len(), "livro", "livros"), books)
     }).collect();
     out.extend(collection_shelves(snapshot));
     out
@@ -473,6 +495,23 @@ mod presentation_tests {
     }
 
     #[test]
+    fn language_follows_the_system_locale_with_portuguese_as_default() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |key: &str| pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| v.to_string())
+        };
+        assert_eq!(language_from_locale(env(&[])), UiLanguage::Pt);
+        assert_eq!(language_from_locale(env(&[("LANG", "pt_BR.UTF-8")])), UiLanguage::Pt);
+        assert_eq!(language_from_locale(env(&[("LANG", "en_US.UTF-8")])), UiLanguage::En);
+        assert_eq!(language_from_locale(env(&[("LANG", "C.UTF-8")])), UiLanguage::Pt);
+        assert_eq!(language_from_locale(env(&[("LANG", "de_DE")])), UiLanguage::Pt);
+        // LC_ALL vence LANG; valor vazio é ignorado.
+        let both = env(&[("LC_ALL", "en_GB"), ("LANG", "pt_BR")]);
+        assert_eq!(language_from_locale(both), UiLanguage::En);
+        let empty = env(&[("LC_ALL", ""), ("LANG", "en_US")]);
+        assert_eq!(language_from_locale(empty), UiLanguage::En);
+    }
+
+    #[test]
     fn paused_books_have_their_own_shelf_and_respect_search_results() {
         let mut other = book(None);
         other.id = 2;
@@ -493,9 +532,11 @@ mod presentation_tests {
             db_bytes: 0,
         };
         let statuses = ReadingStatuses::from([(1, ReadingStatus::Paused), (2, ReadingStatus::WantToRead)]);
-        let shelves = library_shelves_with_statuses(&snapshot, &statuses);
+        let shelves = library_shelves_with_statuses(&snapshot, &statuses, UiLanguage::Pt);
+        assert_eq!(shelves.iter().find(|s| s.title == "Pausado").unwrap().books, [1]);
+        assert_eq!(shelves.iter().find(|s| s.title == "Quero ler").unwrap().books, [2]);
+        let shelves = library_shelves_with_statuses(&snapshot, &statuses, UiLanguage::En);
         assert_eq!(shelves.iter().find(|s| s.title == "Paused").unwrap().books, [1]);
-        assert_eq!(shelves.iter().find(|s| s.title == "Want to read").unwrap().books, [2]);
         let paused = Filter::ReadingStatus(ReadingStatus::Paused);
         assert!(filtered_with_statuses(&snapshot, &paused, Some(&BTreeSet::from([2])), &statuses).is_empty());
     }

@@ -97,7 +97,7 @@ importação; os originais não são movidos. Com a interface aberta, os program
 acervo.
 
 A ficha permite editar o status atual da edição, e a biblioteca oferece filtros e estantes para os cinco estados.
-O status segue o registro de leitura mais recente. Os nomes dos estados são exibidos em inglês.
+O status segue o registro de leitura mais recente. Os nomes dos estados seguem o idioma do sistema: inglês com `LANG=en_…`, português nos demais casos.
 
 Ainda não disponíveis (aparecem assim nas telas): histórico de releituras, progresso e sessões de leitura, fila, metas, desafios, humor,
 resenhas, leitor interno, backup, CSV e organizador pela interface.

@@ -41,7 +41,7 @@ fn grid(app: &Rc<App>, books: Vec<&Book>) -> gtk::Widget {
         let cell = vbox(6);
         cell.set_halign(gtk::Align::Center);
         cell.append(&widgets::card(&app, book));
-        let text = core::caption_with_fallback(book, app.reading_status(book).label());
+        let text = core::caption_with_fallback(book, app.status_label(book));
         let caption = label(&text, &["muted", "small", "strong"]);
         caption.set_max_width_chars(1);
         cell.append(&caption);
@@ -97,10 +97,11 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
 
     let chips = widgets::flow(8);
     chips.append(&chip(app, format!("Tudo {}", snapshot.books.len()), Filter::All, &filter));
+    let lang = app.language();
     for status in ReadingStatus::ALL {
         let wanted = Filter::ReadingStatus(status);
         let count = core::filtered_with_statuses(snapshot, &wanted, None, &statuses).len();
-        let text = format!("{} {count}", status.label());
+        let text = format!("{} {count}", status.label(lang));
         chips.append(&chip(app, text, wanted, &filter));
     }
     for collection in &snapshot.collections {
@@ -137,7 +138,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         page.append(&grid(app, books));
     } else if filter == Filter::All && found.is_none() {
         let column = vbox(26);
-        for shelf in core::library_shelves_with_statuses(snapshot, &statuses) {
+        for shelf in core::library_shelves_with_statuses(snapshot, &statuses, lang) {
             column.append(&widgets::shelf(app, snapshot, &shelf));
         }
         page.append(&super::scrolled(&column));

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gtk4 as gtk;
 use gtk::prelude::*;
 use mai_core::domain::EditionDetail;
-use mai_core::reading::ReadingStatus;
+use mai_core::reading::{ReadingStatus, UiLanguage};
 use mai_desktop_core::{self as core, Screen, Shelf, Snapshot};
 
 use crate::app::App;
@@ -40,7 +40,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     words.set_valign(gtk::Align::Center);
     words.set_hexpand(true);
     let current = app.reading_status(book);
-    words.append(&label(&current.label().to_uppercase(), &["eyebrow"]));
+    words.append(&label(&current.label(app.language()).to_uppercase(), &["eyebrow"]));
     let title = label(&detail.title, &["hero-title"]);
     title.set_widget_name("book-title");
     words.append(&title);
@@ -66,9 +66,13 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         ReadingStatus::WantToRead, ReadingStatus::Read, ReadingStatus::Reading,
         ReadingStatus::Paused, ReadingStatus::Abandoned,
     ];
-    let status = gtk::DropDown::from_strings(&STATUSES.map(ReadingStatus::label));
+    let status = gtk::DropDown::from_strings(&STATUSES.map(|s| s.label(app.language())));
     status.set_widget_name("read-status");
-    status.update_property(&[gtk::accessible::Property::Label("Reading status")]);
+    let a11y = match app.language() {
+        UiLanguage::Pt => "Status de leitura",
+        UiLanguage::En => "Reading status",
+    };
+    status.update_property(&[gtk::accessible::Property::Label(a11y)]);
     status.set_selected(STATUSES.iter().position(|&s| s == current).unwrap_or_default() as u32);
     status.set_valign(gtk::Align::Center);
     let weak = Rc::downgrade(app);

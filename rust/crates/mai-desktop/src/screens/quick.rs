@@ -52,7 +52,7 @@ pub(crate) fn build(app: &Rc<App>, book: &Book) -> (gtk::Widget, gtk::Widget) {
     top.append(&cover);
     let words = vbox(10);
     words.set_hexpand(true);
-    words.append(&label(&app.reading_status(book).label().to_uppercase(), &["eyebrow"]));
+    words.append(&label(&app.status_label(book).to_uppercase(), &["eyebrow"]));
     let title = label(&book.title, &["h1"]);
     title.set_widget_name("quick-title");
     words.append(&title);
