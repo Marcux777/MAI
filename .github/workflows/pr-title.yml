@@ -13,12 +13,13 @@ jobs:
     steps:
       - name: Validate PR title (Conventional Commits)
         shell: bash
+        env:
+          # O título vem por variável de ambiente, nunca interpolado no script.
+          TITLE: ${{ github.event.pull_request.title }}
         run: |
-          title="${{ github.event.pull_request.title }}"
-          echo "PR title: ${title}"
-          regex='^(feat|fix|docs|chore|refactor|perf|test|ci|build|revert)(\\([a-z0-9-]+\\))?(!)?: .+'
-          if [[ ! "${title}" =~ ${regex} ]]; then
+          echo "PR title: ${TITLE}"
+          regex='^(feat|fix|docs|chore|refactor|perf|test|ci|build|revert)(\([a-z0-9-]+\))?(!)?: .+'
+          if [[ ! "${TITLE}" =~ ${regex} ]]; then
             echo "::error title=Invalid PR title::Use Conventional Commits: type(scope): description (ex.: feat(api): add endpoint)"
             exit 1
           fi
-
