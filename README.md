@@ -137,3 +137,4 @@ Os testes precisam de `pdftotext` (pacote `poppler-utils`); o teste de tela prec
 Para detalhes de implementação veja `db/schema.sql` (DDL completo) e o workspace `rust/`.
 
 - Pré-visualize a organização com `mai-organize preview --root <destino>` ou `POST /organize/preview`, aplique com `mai-organize apply <manifesto>` / `POST /organize/apply/{id}` e reverta com `mai-organize rollback <manifesto>` / `POST /organize/rollback/{id}`.
+- Na tela de dados do desktop, **File organizer → Preview changes** compara caminhos atuais e sugeridos em uma pasta de organização já configurada. A prévia do desktop apenas consulta o acervo. Aplicar e desfazer continuam disponíveis pela CLI e pela API.

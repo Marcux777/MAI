@@ -165,6 +165,10 @@ fn parse_template(template: &str) -> Result<Vec<Vec<Token>>, TemplateError> {
     Ok(segments)
 }
 
+pub fn validate_template_syntax(template: &str) -> Result<(), TemplateError> {
+    parse_template(template).map(|_| ())
+}
+
 fn parse_segment(seg: &str) -> Result<Vec<Token>, TemplateError> {
     let mut tokens = Vec::new();
     let mut lit = String::new();

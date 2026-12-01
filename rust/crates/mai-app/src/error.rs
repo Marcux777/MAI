@@ -14,6 +14,7 @@ pub enum AppError {
     Storage,
     Io,
     Reconcile(&'static str),
+    PreviewTemplate(String),
 }
 
 impl From<CatalogError> for AppError {
@@ -65,6 +66,7 @@ impl AppError {
                 "Há uma organização de arquivos interrompida que não pôde ser reparada ({code}). \
                  A importação ficou bloqueada."
             ),
+            Self::PreviewTemplate(detail) => format!("Invalid filename pattern. {detail}"),
         }
     }
 }

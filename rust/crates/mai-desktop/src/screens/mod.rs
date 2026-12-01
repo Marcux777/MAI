@@ -7,6 +7,7 @@ mod discover;
 mod home;
 mod insights;
 mod library;
+mod organize_preview;
 mod quick;
 
 use std::rc::Rc;
