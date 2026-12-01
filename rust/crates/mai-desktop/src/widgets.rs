@@ -228,7 +228,8 @@ pub fn shelf(app: &Rc<App>, snapshot: &Snapshot, shelf: &Shelf) -> gtk::Box {
     for id in &shelf.books {
         let Some(book) = core::find(snapshot, *id) else { continue };
         books.append(&card(app, book));
-        let caption = label(&core::caption(book), &["muted", "small", "strong"]);
+        let text = core::caption_with_fallback(book, app.status_label(book));
+        let caption = label(&text, &["muted", "small", "strong"]);
         caption.set_size_request(SHELF_WIDTH, -1);
         caption.set_max_width_chars(1);
         caption.set_ellipsize(pango::EllipsizeMode::End);

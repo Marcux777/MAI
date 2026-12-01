@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use mai_core::ports::PortError;
+use mai_core::reading::ReadingStatus;
 use mai_core::social::{
     build_tags, dedupe_authors, desired_read_status, merge_tags, GoodreadsRow, GoodreadsSyncOptions,
     GoodreadsSyncResult,
@@ -270,11 +271,7 @@ fn apply_updates(
                     updated = true;
                     result.read_status_updates += 1;
                     if !opts.dry_run {
-                        conn.execute(
-                            "UPDATE edition SET read_status = 'read' WHERE id = ?1",
-                            params![edition_id],
-                        )
-                        .map_err(|e| PortError::Storage(e.to_string()))?;
+                        crate::reading::set_catalog_status_tx(conn, edition_id, ReadingStatus::Read)?;
                     }
                 }
             } else if (opts.force_read_status || current_status != "read")
@@ -283,11 +280,7 @@ fn apply_updates(
                 updated = true;
                 result.read_status_updates += 1;
                 if !opts.dry_run {
-                    conn.execute(
-                        "UPDATE edition SET read_status = 'unread' WHERE id = ?1",
-                        params![edition_id],
-                    )
-                    .map_err(|e| PortError::Storage(e.to_string()))?;
+                    crate::reading::set_catalog_status_tx(conn, edition_id, ReadingStatus::WantToRead)?;
                 }
             }
         }

@@ -1,0 +1,480 @@
+//! Leitura e gravação da tabela `reading` (RF-EST-03/04).
+//!
+//! As regras puras (status do livro = leitura mais recente, numeração de releituras) ficam em
+//! `mai_core::reading`. Aqui só o I/O: converter linhas em `Reading` e aplicar mudanças.
+
+use mai_core::reading::{self, Reading, ReadingStatus};
+use mai_core::ports::PortError;
+use rusqlite::{params, Connection};
+
+fn storage(e: rusqlite::Error) -> PortError {
+    PortError::Storage(e.to_string())
+}
+
+/// Quantos caracteres do código inválido entram na mensagem de erro (o texto vem do banco).
+const MAX_CODE_IN_ERROR: usize = 40;
+
+fn row_to_reading(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reading> {
+    let code: String = row.get(2)?;
+    let status = ReadingStatus::parse(&code).ok_or_else(|| {
+        let shown: String = code.chars().take(MAX_CODE_IN_ERROR).collect();
+        let cut = if code.chars().count() > MAX_CODE_IN_ERROR { "…" } else { "" };
+        rusqlite::Error::FromSqlConversionFailure(
+            2,
+            rusqlite::types::Type::Text,
+            format!("status de leitura inválido no banco: {shown:?}{cut}").into(),
+        )
+    })?;
+    Ok(Reading {
+        edition_id: row.get(0)?,
+        number: row.get(1)?,
+        status,
+        started_on: row.get(3)?,
+        finished_on: row.get(4)?,
+        stopped_at_page: row.get(5)?,
+    })
+}
+
+const SELECT_COLS: &str =
+    "edition_id, number, status, started_on, finished_on, stopped_at_page FROM reading";
+
+/// Todas as leituras de uma edição, da mais antiga para a mais recente (menor número primeiro).
+pub fn readings_for_edition_conn(
+    conn: &Connection,
+    edition_id: i64,
+) -> Result<Vec<Reading>, PortError> {
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT {SELECT_COLS} WHERE edition_id = ?1 ORDER BY number"
+        ))
+        .map_err(storage)?;
+    let rows = stmt
+        .query_map(params![edition_id], row_to_reading)
+        .map_err(storage)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage)?;
+    Ok(rows)
+}
+
+/// Todas as leituras do acervo, ordenadas por edição e número. Útil para a interface montar o
+/// status de cada livro de uma vez só (sem N+1).
+pub fn all_readings_conn(conn: &Connection) -> Result<Vec<Reading>, PortError> {
+    let mut stmt = conn
+        .prepare(&format!("SELECT {SELECT_COLS} ORDER BY edition_id, number"))
+        .map_err(storage)?;
+    let rows = stmt
+        .query_map([], row_to_reading)
+        .map_err(storage)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage)?;
+    Ok(rows)
+}
+
+/// Status do livro: o da leitura mais recente (RN-02), ou `None` se o livro não tem leitura
+/// (a interface trata `None` como "want_to_read").
+pub fn status_for_edition_conn(
+    conn: &Connection,
+    edition_id: i64,
+) -> Result<Option<ReadingStatus>, PortError> {
+    Ok(reading::book_status(&readings_for_edition_conn(conn, edition_id)?))
+}
+
+/// Roda `f` numa transação de escrita. Se a conexão já está numa transação, usa a do chamador
+/// (sem `COMMIT` nem `ROLLBACK` aqui); quem chama deve tê-la aberto com `BEGIN IMMEDIATE`.
+/// Se o `COMMIT` falhar, desfaz a transação para não deixar a conexão presa nela.
+fn in_immediate_tx<T>(
+    conn: &Connection,
+    f: impl FnOnce() -> Result<T, PortError>,
+) -> Result<T, PortError> {
+    let own_tx = conn.is_autocommit();
+    if own_tx {
+        conn.execute_batch("BEGIN IMMEDIATE;").map_err(storage)?;
+    }
+    let result = f();
+    if !own_tx {
+        return result;
+    }
+    match result {
+        Ok(value) => match conn.execute_batch("COMMIT;") {
+            Ok(()) => Ok(value),
+            Err(err) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                Err(storage(err))
+            }
+        },
+        Err(err) => {
+            let _ = conn.execute_batch("ROLLBACK;");
+            Err(err)
+        }
+    }
+}
+
+/// Define o status atual do livro: muda o status da leitura mais recente ou, se não houver
+/// nenhuma, cria a primeira leitura (número 1) com esse status. Devolve o número da leitura
+/// afetada.
+pub fn set_status_conn(
+    conn: &Connection,
+    edition_id: i64,
+    status: ReadingStatus,
+) -> Result<i32, PortError> {
+    in_immediate_tx(conn, || {
+        let readings = readings_for_edition_conn(conn, edition_id)?;
+        match reading::most_recent(&readings) {
+            Some(latest) => {
+                let number = latest.number;
+                conn.execute(
+                    "UPDATE reading SET status = ?1, updated_at = CURRENT_TIMESTAMP
+                       WHERE edition_id = ?2 AND number = ?3",
+                    params![status.as_str(), edition_id, number],
+                )
+                .map_err(storage)?;
+                Ok(number)
+            }
+            None => {
+                conn.execute(
+                    "INSERT INTO reading (edition_id, number, status) VALUES (?1, 1, ?2)",
+                    params![edition_id, status.as_str()],
+                )
+                .map_err(storage)?;
+                Ok(1)
+            }
+        }
+    })
+}
+
+/// Grava o status atual e mantém a projeção binária usada pela API e pelas métricas.
+/// As duas gravações vão numa transação só: a do chamador ou, sem ela, uma própria.
+pub fn set_catalog_status_tx(
+    conn: &Connection,
+    edition_id: i64,
+    status: ReadingStatus,
+) -> Result<(), PortError> {
+    in_immediate_tx(conn, || {
+        let legacy = if status == ReadingStatus::Read { "read" } else { "unread" };
+        let changed = conn
+            .execute(
+                "UPDATE edition SET read_status = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
+                params![legacy, edition_id],
+            )
+            .map_err(storage)?;
+        if changed == 0 {
+            return Err(PortError::NotFound(format!("Edição {edition_id} não encontrada")));
+        }
+        set_status_conn(conn, edition_id, status)?;
+        Ok(())
+    })
+}
+
+/// Começa uma releitura (RN-04): cria uma leitura nova com o próximo número e status `reading`.
+/// Devolve o número da nova leitura.
+pub fn start_reread_conn(conn: &Connection, edition_id: i64) -> Result<i32, PortError> {
+    in_immediate_tx(conn, || {
+        let number = reading::next_reread_number(&readings_for_edition_conn(conn, edition_id)?)
+            .ok_or_else(|| {
+                PortError::Conflict(format!(
+                    "edição {edition_id}: número de leitura no limite, não cabe outra releitura"
+                ))
+            })?;
+        conn.execute(
+            "INSERT INTO reading (edition_id, number, status, started_on)
+             VALUES (?1, ?2, 'reading', NULL)",
+            params![edition_id, number],
+        )
+        .map_err(storage)?;
+        Ok(number)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::{apply_structure, configure_connection};
+
+    /// Banco em memória com todo o schema aplicado (inclui a tabela `reading`).
+    fn fresh_conn() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        configure_connection(&conn).unwrap();
+        apply_structure(&conn).unwrap();
+        conn
+    }
+
+    fn insert_edition(conn: &Connection, read_status: &str) -> i64 {
+        conn.execute("INSERT INTO work (title) VALUES ('W')", []).unwrap();
+        let work_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO edition (work_id, title, read_status) VALUES (?1, 'T', ?2)",
+            params![work_id, read_status],
+        )
+        .unwrap();
+        conn.last_insert_rowid()
+    }
+
+    #[test]
+    fn empty_edition_has_no_status() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        assert_eq!(status_for_edition_conn(&conn, ed).unwrap(), None);
+        assert!(readings_for_edition_conn(&conn, ed).unwrap().is_empty());
+    }
+
+    #[test]
+    fn set_status_creates_then_updates_the_latest_reading() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+
+        // Sem leitura: cria a número 1.
+        assert_eq!(set_status_conn(&conn, ed, ReadingStatus::Reading).unwrap(), 1);
+        assert_eq!(
+            status_for_edition_conn(&conn, ed).unwrap(),
+            Some(ReadingStatus::Reading)
+        );
+
+        // Com leitura: atualiza a mesma, não cria outra.
+        assert_eq!(set_status_conn(&conn, ed, ReadingStatus::Read).unwrap(), 1);
+        assert_eq!(readings_for_edition_conn(&conn, ed).unwrap().len(), 1);
+        assert_eq!(
+            status_for_edition_conn(&conn, ed).unwrap(),
+            Some(ReadingStatus::Read)
+        );
+    }
+
+    #[test]
+    fn reread_adds_a_second_reading_and_drives_the_status() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        set_status_conn(&conn, ed, ReadingStatus::Read).unwrap();
+
+        let n = start_reread_conn(&conn, ed).unwrap();
+        assert_eq!(n, 2);
+        // Status do livro passa a ser o da releitura em andamento (RN-02).
+        assert_eq!(
+            status_for_edition_conn(&conn, ed).unwrap(),
+            Some(ReadingStatus::Reading)
+        );
+        assert_eq!(readings_for_edition_conn(&conn, ed).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn desktop_and_legacy_writes_share_the_current_status() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        for status in ReadingStatus::ALL {
+            set_catalog_status_tx(&conn, ed, status).unwrap();
+            assert_eq!(status_for_edition_conn(&conn, ed).unwrap(), Some(status));
+            let detail = crate::books::get_detail_conn(&conn, ed).unwrap().unwrap();
+            assert_eq!(detail.read_status, if status == ReadingStatus::Read { "read" } else { "unread" });
+        }
+        crate::books::update_edition_tx(&conn, ed, &mai_core::domain::BookPatch {
+            read_status: Some("read".into()), ..Default::default()
+        }).unwrap();
+        assert_eq!(status_for_edition_conn(&conn, ed).unwrap(), Some(ReadingStatus::Read));
+        assert_eq!(readings_for_edition_conn(&conn, ed).unwrap().len(), 1);
+        assert!(matches!(set_catalog_status_tx(&conn, -1, ReadingStatus::Read), Err(PortError::NotFound(_))));
+    }
+
+    #[test]
+    fn bulk_and_goodreads_writes_also_update_reading() {
+        use mai_core::domain::BulkUpdate;
+        use mai_core::social::{GoodreadsRow, GoodreadsSyncOptions};
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        set_status_conn(&conn, ed, ReadingStatus::Paused).unwrap();
+
+        // Atualização em lote (API): grava nas duas pontas.
+        let bulk = BulkUpdate {
+            edition_ids: vec![ed],
+            tags: None,
+            merge_tags: false,
+            read_status: Some("read".into()),
+            rating: None,
+            rating_set: false,
+        };
+        crate::books::update_editions_bulk_tx(&conn, &bulk).unwrap();
+        assert_eq!(status_for_edition_conn(&conn, ed).unwrap(), Some(ReadingStatus::Read));
+
+        // Importador Goodreads: cria lido e depois volta para "quero ler".
+        let row = |shelf: &str| GoodreadsRow {
+            title: "Livro GR".into(),
+            authors: vec!["Autora GR".into()],
+            isbn13: Some("9780306406157".into()),
+            goodreads_id: Some("42".into()),
+            exclusive_shelf: Some(shelf.into()),
+            bookshelves: vec![],
+            rating: None,
+            publisher: None,
+            pub_year: None,
+            pages: None,
+        };
+        let opts = GoodreadsSyncOptions {
+            create_missing: true,
+            apply_read_status: true,
+            force_read_status: true,
+            dry_run: false,
+            ..Default::default()
+        };
+        crate::social::sync_goodreads_conn(&conn, &[row("read")], &opts).unwrap();
+        let gr: i64 = conn
+            .query_row("SELECT id FROM edition WHERE title = 'Livro GR'", [], |r| r.get(0))
+            .unwrap();
+        crate::social::sync_goodreads_conn(&conn, &[row("to-read")], &opts).unwrap();
+        assert_eq!(status_for_edition_conn(&conn, gr).unwrap(), Some(ReadingStatus::WantToRead));
+        let legacy: String = conn
+            .query_row("SELECT read_status FROM edition WHERE id = ?1", params![gr], |r| r.get(0))
+            .unwrap();
+        assert_eq!(legacy, "unread");
+        crate::social::sync_goodreads_conn(&conn, &[row("read")], &opts).unwrap();
+        assert_eq!(status_for_edition_conn(&conn, gr).unwrap(), Some(ReadingStatus::Read));
+    }
+
+    #[test]
+    fn migration_seeds_reading_from_old_read_status() {
+        let conn = fresh_conn();
+        // Duas edições já na árvore antiga: uma 'read', uma 'unread'.
+        let read_ed = insert_edition(&conn, "read");
+        let unread_ed = insert_edition(&conn, "unread");
+
+        // apply_structure migra; roda de novo para provar idempotência.
+        apply_structure(&conn).unwrap();
+        apply_structure(&conn).unwrap();
+
+        assert_eq!(
+            status_for_edition_conn(&conn, read_ed).unwrap(),
+            Some(ReadingStatus::Read)
+        );
+        assert_eq!(status_for_edition_conn(&conn, unread_ed).unwrap(), None);
+        // Idempotente: só uma leitura para a edição migrada.
+        assert_eq!(readings_for_edition_conn(&conn, read_ed).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn all_readings_orders_by_edition_and_number() {
+        let conn = fresh_conn();
+        let ed1 = insert_edition(&conn, "unread");
+        let ed2 = insert_edition(&conn, "unread");
+        set_status_conn(&conn, ed2, ReadingStatus::Paused).unwrap();
+        set_status_conn(&conn, ed1, ReadingStatus::Read).unwrap();
+        start_reread_conn(&conn, ed1).unwrap();
+
+        let all = all_readings_conn(&conn).unwrap();
+        let keys: Vec<(i64, i32, ReadingStatus)> =
+            all.into_iter().map(|r| (r.edition_id, r.number, r.status)).collect();
+        assert_eq!(
+            keys,
+            [
+                (ed1, 1, ReadingStatus::Read),
+                (ed1, 2, ReadingStatus::Reading),
+                (ed2, 1, ReadingStatus::Paused),
+            ]
+        );
+    }
+
+    #[test]
+    fn schema_rejects_non_positive_number_and_stopped_page() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        assert!(conn
+            .execute(
+                "INSERT INTO reading (edition_id, number, status) VALUES (?1, 0, 'reading')",
+                params![ed],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO reading (edition_id, number, status, stopped_at_page)
+                 VALUES (?1, 1, 'paused', 0)",
+                params![ed],
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn schema_rejects_unknown_status_and_duplicate_number() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        assert!(conn
+            .execute(
+                "INSERT INTO reading (edition_id, number, status) VALUES (?1, 1, 'lido')",
+                params![ed],
+            )
+            .is_err());
+        set_status_conn(&conn, ed, ReadingStatus::Read).unwrap();
+        assert!(conn
+            .execute(
+                "INSERT INTO reading (edition_id, number, status) VALUES (?1, 1, 'reading')",
+                params![ed],
+            )
+            .is_err());
+        assert_eq!(readings_for_edition_conn(&conn, ed).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn deleting_the_edition_deletes_its_readings() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        set_status_conn(&conn, ed, ReadingStatus::Read).unwrap();
+        start_reread_conn(&conn, ed).unwrap();
+        conn.execute("DELETE FROM edition WHERE id = ?1", params![ed]).unwrap();
+        assert!(all_readings_conn(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn writes_join_the_caller_transaction_without_committing_it() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        conn.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        set_status_conn(&conn, ed, ReadingStatus::Reading).unwrap();
+        start_reread_conn(&conn, ed).unwrap();
+        // Continua dentro da transação do chamador.
+        assert!(!conn.is_autocommit());
+        conn.execute_batch("ROLLBACK;").unwrap();
+        assert!(readings_for_edition_conn(&conn, ed).unwrap().is_empty());
+    }
+
+    #[test]
+    fn failed_write_rolls_back_and_leaves_no_open_transaction() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        conn.execute(
+            "INSERT INTO reading (edition_id, number, status) VALUES (?1, ?2, 'read')",
+            params![ed, i32::MAX],
+        )
+        .unwrap();
+        let err = start_reread_conn(&conn, ed).unwrap_err();
+        assert!(matches!(err, PortError::Conflict(_)), "{err:?}");
+        assert!(conn.is_autocommit());
+        assert_eq!(readings_for_edition_conn(&conn, ed).unwrap().len(), 1);
+        // Edição inexistente: a FK recusa, e a transação própria é desfeita.
+        assert!(set_status_conn(&conn, ed + 1000, ReadingStatus::Read).is_err());
+        assert!(conn.is_autocommit());
+    }
+
+    #[test]
+    fn failed_commit_rolls_back_and_frees_the_connection() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        // FK adiada: a edição inexistente só é recusada no COMMIT.
+        conn.execute_batch("PRAGMA defer_foreign_keys = ON;").unwrap();
+        assert!(set_status_conn(&conn, ed + 1000, ReadingStatus::Read).is_err());
+        assert!(conn.is_autocommit());
+        assert!(all_readings_conn(&conn).unwrap().is_empty());
+        // A conexão segue usável.
+        assert_eq!(set_status_conn(&conn, ed, ReadingStatus::Read).unwrap(), 1);
+    }
+
+    #[test]
+    fn invalid_status_error_does_not_echo_unbounded_text() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        // Banco editado por fora: tabela sem o CHECK de status.
+        conn.execute_batch("PRAGMA ignore_check_constraints = ON;")
+            .unwrap();
+        let long = "x".repeat(10_000);
+        conn.execute(
+            "INSERT INTO reading (edition_id, number, status) VALUES (?1, 1, ?2)",
+            params![ed, long],
+        )
+        .unwrap();
+        let msg = all_readings_conn(&conn).unwrap_err().to_string();
+        assert!(msg.len() < 300, "mensagem longa demais: {} bytes", msg.len());
+    }
+}

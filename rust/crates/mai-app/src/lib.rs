@@ -20,4 +20,4 @@ pub use error::AppError;
 pub use files::{image_dimensions, FileRefusal, MAX_COVER_BYTES, MAX_COVER_SIDE};
 pub use import::{local_extractor, online_providers, ImportResult, ImportStatus};
 pub use library::{candidates, suggest_folders, Candidate, Library};
-pub use query::{Book, Collection, Snapshot, Task};
+pub use query::{Book, Collection, ReadingStatuses, Snapshot, Task};

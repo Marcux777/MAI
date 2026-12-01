@@ -240,7 +240,31 @@ pub fn apply_structure(conn: &Connection) -> Result<(), PortError> {
         migrate_legacy_fts(conn)?;
     }
     apply_schema_sql(conn)?;
-    ensure_additive_columns(conn)
+    ensure_additive_columns(conn)?;
+    migrate_read_status_to_reading(conn)
+}
+
+/// Popula a tabela `reading` a partir do `edition.read_status` antigo (`unread`/`read`).
+///
+/// Cada edição marcada `read` ganha uma leitura `read` (número 1); `unread` não vira linha nenhuma
+/// (o livro fica "want_to_read" por ausência de leitura, RN-02). Idempotente: só insere onde ainda
+/// não há leitura para a edição, então reabrir o banco não duplica nada. A coluna `read_status`
+/// permanece (mudança aditiva), apenas deixa de ser a fonte da verdade.
+fn migrate_read_status_to_reading(conn: &Connection) -> Result<(), PortError> {
+    // Sem a coluna antiga não há o que migrar (banco já nasceu sem ela).
+    if !table_columns(conn, "edition")?.iter().any(|c| c == "read_status") {
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT INTO reading (edition_id, number, status)
+         SELECT e.id, 1, 'read'
+           FROM edition e
+          WHERE e.read_status = 'read'
+            AND NOT EXISTS (SELECT 1 FROM reading r WHERE r.edition_id = e.id)",
+        [],
+    )
+    .map_err(|e| PortError::Storage(format!("failed to seed reading from read_status: {e}")))?;
+    Ok(())
 }
 
 /// The `search_config` statement of `db/schema.sql`. Once the FTS5 table `search` exists, its
