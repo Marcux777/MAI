@@ -6,6 +6,7 @@
 compile_error!("mai-app is Linux-only: it relies on mai-runtime (MP-1)");
 
 mod config;
+mod shelves;
 mod error;
 mod files;
 mod import;
@@ -21,3 +22,4 @@ pub use files::{image_dimensions, FileRefusal, MAX_COVER_BYTES, MAX_COVER_SIDE};
 pub use import::{local_extractor, online_providers, ImportResult, ImportStatus};
 pub use library::{candidates, suggest_folders, Candidate, Library};
 pub use query::{Book, Collection, Snapshot, Task};
+pub use shelves::ShelfChoice;

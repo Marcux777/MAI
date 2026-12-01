@@ -58,6 +58,14 @@ pub fn list_collections_conn(conn: &Connection) -> Result<CollectionsSummary, Po
     })
 }
 
+pub fn collection_ids_for_book_conn(conn: &Connection, edition_id: i64) -> Result<Vec<i64>, PortError> {
+    let mut stmt = conn.prepare("SELECT collection_id FROM collection_item WHERE edition_id = ?1")
+        .map_err(|e| PortError::Storage(e.to_string()))?;
+    let rows = stmt.query_map(params![edition_id], |row| row.get(0))
+        .map_err(|e| PortError::Storage(e.to_string()))?;
+    rows.collect::<Result<_, _>>().map_err(|e| PortError::Storage(e.to_string()))
+}
+
 pub fn create_collection_tx(
     conn: &Connection,
     name: &str,

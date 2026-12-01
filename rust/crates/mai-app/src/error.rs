@@ -11,6 +11,9 @@ pub enum AppError {
     AlreadyExists(PathBuf),
     InvalidRating,
     NotFound,
+    ShelfNameRequired,
+    ShelfNameTaken,
+    ShelfMissing,
     Storage,
     Io,
     Reconcile(&'static str),
@@ -59,6 +62,9 @@ impl AppError {
             }
             Self::InvalidRating => "Nota inválida: use de 0,5 a 5, em passos de meia estrela.".into(),
             Self::NotFound => "Livro não encontrado.".into(),
+            Self::ShelfNameRequired => "Informe o nome da estante.".into(),
+            Self::ShelfNameTaken => "Já existe uma estante com esse nome neste nível.".into(),
+            Self::ShelfMissing => "Essa estante não existe mais.".into(),
             Self::Storage => "Falha ao ler ou gravar o acervo.".into(),
             Self::Io => "Falha de acesso a arquivo.".into(),
             Self::Reconcile(code) => format!(

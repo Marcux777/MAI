@@ -79,7 +79,16 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     top.append(&hero);
 
     let pages = gtk::Stack::new();
-    pages.add_titled(&overview(&detail), Some("geral"), "Visão geral");
+    let summary = vbox(12);
+    let shelves = {
+        let app = Rc::clone(app);
+        button("Estantes deste livro", &["chip"], move || super::collections::for_book(&app, id))
+    };
+    shelves.set_widget_name("book-shelves");
+    shelves.set_halign(gtk::Align::Start);
+    summary.append(&shelves);
+    summary.append(&overview(&detail));
+    pages.add_titled(&summary, Some("geral"), "Visão geral");
     pages.add_titled(
         &widgets::unavailable(&["Progresso", "Sessões de leitura", "Leitor dentro da MAI"]),
         Some("sessoes"),
