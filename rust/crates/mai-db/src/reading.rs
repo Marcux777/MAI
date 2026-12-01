@@ -143,22 +143,26 @@ pub fn set_status_conn(
 }
 
 /// Grava o status atual e mantém a projeção binária usada pela API e pelas métricas.
-/// O chamador deve usar a mesma transação para as duas gravações.
+/// As duas gravações vão numa transação só: a do chamador ou, sem ela, uma própria.
 pub fn set_catalog_status_tx(
     conn: &Connection,
     edition_id: i64,
     status: ReadingStatus,
 ) -> Result<(), PortError> {
-    let legacy = if status == ReadingStatus::Read { "read" } else { "unread" };
-    let changed = conn.execute(
-        "UPDATE edition SET read_status = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
-        params![legacy, edition_id],
-    ).map_err(storage)?;
-    if changed == 0 {
-        return Err(PortError::NotFound(format!("Edição {edition_id} não encontrada")));
-    }
-    set_status_conn(conn, edition_id, status)?;
-    Ok(())
+    in_immediate_tx(conn, || {
+        let legacy = if status == ReadingStatus::Read { "read" } else { "unread" };
+        let changed = conn
+            .execute(
+                "UPDATE edition SET read_status = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
+                params![legacy, edition_id],
+            )
+            .map_err(storage)?;
+        if changed == 0 {
+            return Err(PortError::NotFound(format!("Edição {edition_id} não encontrada")));
+        }
+        set_status_conn(conn, edition_id, status)?;
+        Ok(())
+    })
 }
 
 /// Começa uma releitura (RN-04): cria uma leitura nova com o próximo número e status `reading`.
@@ -266,6 +270,60 @@ mod tests {
         assert_eq!(status_for_edition_conn(&conn, ed).unwrap(), Some(ReadingStatus::Read));
         assert_eq!(readings_for_edition_conn(&conn, ed).unwrap().len(), 1);
         assert!(matches!(set_catalog_status_tx(&conn, -1, ReadingStatus::Read), Err(PortError::NotFound(_))));
+    }
+
+    #[test]
+    fn bulk_and_goodreads_writes_also_update_reading() {
+        use mai_core::domain::BulkUpdate;
+        use mai_core::social::{GoodreadsRow, GoodreadsSyncOptions};
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        set_status_conn(&conn, ed, ReadingStatus::Paused).unwrap();
+
+        // Atualização em lote (API): grava nas duas pontas.
+        let bulk = BulkUpdate {
+            edition_ids: vec![ed],
+            tags: None,
+            merge_tags: false,
+            read_status: Some("read".into()),
+            rating: None,
+            rating_set: false,
+        };
+        crate::books::update_editions_bulk_tx(&conn, &bulk).unwrap();
+        assert_eq!(status_for_edition_conn(&conn, ed).unwrap(), Some(ReadingStatus::Read));
+
+        // Importador Goodreads: cria lido e depois volta para "quero ler".
+        let row = |shelf: &str| GoodreadsRow {
+            title: "Livro GR".into(),
+            authors: vec!["Autora GR".into()],
+            isbn13: Some("9780306406157".into()),
+            goodreads_id: Some("42".into()),
+            exclusive_shelf: Some(shelf.into()),
+            bookshelves: vec![],
+            rating: None,
+            publisher: None,
+            pub_year: None,
+            pages: None,
+        };
+        let opts = GoodreadsSyncOptions {
+            create_missing: true,
+            apply_read_status: true,
+            force_read_status: true,
+            dry_run: false,
+            ..Default::default()
+        };
+        crate::social::sync_goodreads_conn(&conn, &[row("read")], &opts).unwrap();
+        let gr: i64 = conn
+            .query_row("SELECT id FROM edition WHERE title = 'Livro GR'", [], |r| r.get(0))
+            .unwrap();
+        crate::social::sync_goodreads_conn(&conn, &[row("to-read")], &opts).unwrap();
+        assert_eq!(status_for_edition_conn(&conn, gr).unwrap(), Some(ReadingStatus::WantToRead));
+        let legacy: String = conn
+            .query_row("SELECT read_status FROM edition WHERE id = ?1", params![gr], |r| r.get(0))
+            .unwrap();
+        assert_eq!(legacy, "unread");
+        crate::social::sync_goodreads_conn(&conn, &[row("read")], &opts).unwrap();
+        assert_eq!(status_for_edition_conn(&conn, gr).unwrap(), Some(ReadingStatus::Read));
     }
 
     #[test]
