@@ -18,7 +18,7 @@ mod shelves;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 
-pub use config::{validate_folder, AppDirs, DesktopConfig, LibraryConfig};
+pub use config::{validate_folder, AppDirs, DesktopConfig, LibraryConfig, Privacy};
 pub use catalog_entry::{lookup_books, BookDraft, BookMatch, CatalogField, LookupResults};
 pub use error::AppError;
 pub use files::{image_dimensions, FileRefusal, MAX_COVER_BYTES, MAX_COVER_SIDE};

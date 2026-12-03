@@ -93,9 +93,11 @@ pub(crate) fn open(app: &Rc<App>) {
     let grid = gtk::Grid::builder().row_spacing(8).column_spacing(12).build();
     let form = Form::build(&grid);
 
-    if app.environment.online {
+    if app.online() {
         add_lookup(app, &content, &form);
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    } else if app.environment.online {
+        content.append(&label("A busca online está desligada em Dados › Internet.", &["muted", "small"]));
     }
     content.append(&label("Dados do livro", &["h2"]));
     content.append(&grid);
@@ -198,6 +200,12 @@ fn add_lookup(app: &Rc<App>, content: &gtk::Box, form: &Form) {
     row.append(&term);
     row.append(&search);
     content.append(&row);
+    let destinations = label(
+        "O termo digitado é enviado ao Open Library e ao Google Books. Nada do seu acervo é enviado.",
+        &["muted", "small"],
+    );
+    destinations.set_widget_name("lookup-destinations");
+    content.append(&destinations);
 
     let note = label("", &["muted"]);
     note.set_visible(false);

@@ -37,6 +37,11 @@ impl AppDirs {
         self.config.join("desktop.toml")
     }
 
+    /// Preferências de rede, em arquivo próprio ao lado de `desktop.toml`.
+    pub fn privacy_file(&self) -> PathBuf {
+        self.config.join("privacy.toml")
+    }
+
     pub fn default_db(&self) -> PathBuf {
         self.data.join("data/mai.db")
     }
@@ -84,24 +89,67 @@ impl DesktopConfig {
     /// Grava por arquivo temporário `0600` e `rename`. Nunca substitui uma configuração ilegível.
     pub fn save(&self, path: &Path) -> Result<(), AppError> {
         Self::load(path)?;
-        let dir = path.parent().ok_or(AppError::Io)?;
-        create_private_dir(dir)?;
         let text = toml::to_string_pretty(self).map_err(|_| AppError::Io)?;
-        let tmp = dir.join(format!(".desktop.toml.{}", uuid::Uuid::new_v4().simple()));
-        let written = (|| {
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&tmp)?;
-            file.write_all(text.as_bytes())?;
-            file.sync_all()?;
-            fs::rename(&tmp, path)
-        })();
-        if written.is_err() {
-            let _ = fs::remove_file(&tmp);
+        write_private(path, &text)
+    }
+}
+
+/// Grava `text` em `path` por arquivo temporário `0600` e `rename`, numa pasta privada.
+fn write_private(path: &Path, text: &str) -> Result<(), AppError> {
+    let dir = path.parent().ok_or(AppError::Io)?;
+    let name = path.file_name().and_then(|n| n.to_str()).ok_or(AppError::Io)?;
+    create_private_dir(dir)?;
+    let tmp = dir.join(format!(".{name}.{}", uuid::Uuid::new_v4().simple()));
+    let written = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&tmp, path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written.map_err(|_| AppError::Io)
+}
+
+/// O que a MAI pode consultar na internet. Fica em `privacy.toml`, separado de `desktop.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Privacy {
+    /// Catálogos online: identificação dos arquivos importados e busca no cadastro de livro.
+    pub online_lookups: bool,
+}
+
+impl Default for Privacy {
+    /// Ligado, como a decisão D11 do projeto; a pessoa desliga em Dados.
+    fn default() -> Self {
+        Self { online_lookups: true }
+    }
+}
+
+impl Privacy {
+    /// Ausente é o padrão. Link, tipo estranho ou conteúdo ilegível é erro, e quem chama deve
+    /// tratar o erro como "desligado": na dúvida, nada sai para a rede.
+    pub fn load(path: &Path) -> Result<Self, AppError> {
+        let unreadable = || AppError::ConfigUnreadable(path.to_path_buf());
+        match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(_) => return Err(unreadable()),
+            Ok(m) if !m.is_file() || m.len() > 4 * 1024 => return Err(unreadable()),
+            Ok(_) => {}
         }
-        written.map_err(|_| AppError::Io)
+        let text = fs::read_to_string(path).map_err(|_| unreadable())?;
+        toml::from_str(&text).map_err(|_| unreadable())
+    }
+
+    /// Substitui o arquivo, inclusive um ilegível: a escolha feita na tela passa a valer.
+    pub fn save(&self, path: &Path) -> Result<(), AppError> {
+        let text = toml::to_string_pretty(self).map_err(|_| AppError::Io)?;
+        write_private(path, &text)
     }
 }
 
@@ -144,4 +192,46 @@ pub fn validate_folder(dir: &Path, home: &Path) -> Result<(), AppError> {
     mai_runtime::fs_anchored::open_dir_nofollow_chain(dir)
         .map_err(|_| refused("não existe, não é pasta ou passa por um link"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod privacy_tests {
+    use super::*;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+    fn private_dir() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().canonicalize().unwrap().join("config");
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        (tmp, dir)
+    }
+
+    #[test]
+    fn lookups_default_to_on_and_the_choice_survives_a_private_round_trip() {
+        let (_tmp, dir) = private_dir();
+        let path = dir.join("privacy.toml");
+        assert_eq!(Privacy::load(&path), Ok(Privacy { online_lookups: true }));
+        Privacy { online_lookups: false }.save(&path).unwrap();
+        assert_eq!(Privacy::load(&path), Ok(Privacy { online_lookups: false }));
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "sem temporário esquecido");
+    }
+
+    #[test]
+    fn an_unreadable_file_is_an_error_and_saving_replaces_it() {
+        let (_tmp, dir) = private_dir();
+        let path = dir.join("privacy.toml");
+        for bad in ["online_lookups = \"talvez\"", "outra = 1", "online_lookups = true\nextra = 2"] {
+            fs::write(&path, bad).unwrap();
+            assert_eq!(Privacy::load(&path), Err(AppError::ConfigUnreadable(path.clone())), "{bad}");
+        }
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(dir.join("alvo.toml"), &path).unwrap();
+        assert!(Privacy::load(&path).is_err());
+        Privacy { online_lookups: false }.save(&path).unwrap();
+        // O link foi trocado pelo arquivo novo; o alvo do link não foi criado.
+        assert!(fs::symlink_metadata(&path).unwrap().is_file());
+        assert!(!dir.join("alvo.toml").exists());
+        assert_eq!(Privacy::load(&path), Ok(Privacy { online_lookups: false }));
+    }
 }

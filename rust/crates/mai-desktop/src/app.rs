@@ -12,7 +12,7 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use mai_app::{
-    AppDirs, DesktopConfig, ImportResult, ImportStatus, Library, LibraryConfig,
+    AppDirs, DesktopConfig, ImportResult, ImportStatus, Library, LibraryConfig, Privacy,
 };
 use mai_core::domain::EditionDetail;
 use mai_desktop_core::{self as core, Book, Discover, Filter, Generation, ReadingStatuses, Screen, Snapshot};
@@ -53,6 +53,8 @@ pub(crate) struct State {
     pub config: DesktopConfig,
     /// Configuração ilegível: nada é gravado nesta sessão.
     pub config_broken: bool,
+    /// Escolha da pessoa em Dados: consultar catálogos online ou não.
+    pub online_lookups: bool,
     pub library: Option<Arc<Library>>,
     pub snapshot: Option<Rc<Snapshot>>,
     pub reading_statuses: Rc<ReadingStatuses>,
@@ -105,6 +107,18 @@ impl App {
                 Ok(config) => (config, false, None),
                 Err(e) => (DesktopConfig::default(), true, Some(e.message())),
             };
+        // Preferência de rede ilegível: na dúvida, nada sai para a internet.
+        let (online_lookups, error) = match Privacy::load(&environment.dirs.privacy_file()) {
+            Ok(privacy) => (privacy.online_lookups, error),
+            Err(_) => (
+                false,
+                error.or_else(|| Some(
+                    "As preferências de internet estão ilegíveis. As consultas online ficam desligadas \
+                     até você escolher de novo em Dados."
+                        .into(),
+                )),
+            ),
+        };
         let language = core::language_from_locale(|key| (environment.lookup)(key));
         let css = theme::install();
         theme::apply(&css, config.dark.unwrap_or(true));
@@ -161,6 +175,7 @@ impl App {
             state: RefCell::new(State {
                 config,
                 config_broken,
+                online_lookups,
                 library: None,
                 snapshot: None,
                 screen: Screen::Home,
@@ -258,6 +273,32 @@ impl App {
         self.state.borrow_mut().config.dark = Some(dark);
         theme::apply(&self.css, dark);
         self.save_config();
+        self.render();
+    }
+
+    /// Consultas a catálogos online: só com o ambiente ligado e com a escolha feita em Dados.
+    pub(crate) fn online(&self) -> bool {
+        self.environment.online && self.state.borrow().online_lookups
+    }
+
+    pub(crate) fn online_lookups(&self) -> bool {
+        self.state.borrow().online_lookups
+    }
+
+    /// A escolha vale na hora, mesmo que a gravação falhe (a falha aparece na tela).
+    pub fn set_online_lookups(self: &Rc<Self>, on: bool) {
+        if self.state.borrow().online_lookups == on {
+            return;
+        }
+        self.state.borrow_mut().online_lookups = on;
+        let path = self.environment.dirs.privacy_file();
+        let app = Rc::clone(self);
+        self.background(async move {
+            let saved = gio::spawn_blocking(move || Privacy { online_lookups: on }.save(&path)).await;
+            if !matches!(saved, Ok(Ok(()))) {
+                app.fail("Não foi possível gravar a preferência de internet. Ela vale só até fechar a MAI.".into());
+            }
+        });
         self.render();
     }
 
@@ -587,7 +628,7 @@ impl App {
         self.render_status();
         let Some((path, library)) = next else { return };
         let app = Rc::clone(self);
-        let online = self.environment.online;
+        let online = self.online();
         let key = self.environment.google_key.clone();
         self.background(async move {
             let source = path.clone();

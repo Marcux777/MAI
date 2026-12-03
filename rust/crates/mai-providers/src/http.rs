@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::thread;
 use std::time::Duration;
 
@@ -6,6 +7,10 @@ use rand::Rng;
 use reqwest::blocking::Client;
 use reqwest::StatusCode;
 use serde_json::Value;
+
+/// Maior resposta aceita de um catálogo. As buscas pedem no máximo 5 resultados; o limite só
+/// existe para um servidor que responda sem parar não ocupar a memória.
+pub const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct HttpRetryConfig {
@@ -56,10 +61,7 @@ fn execute_get_json(
                     return Ok(None);
                 }
                 if status.is_success() {
-                    let val = resp
-                        .json::<Value>()
-                        .map_err(|e| PortError::External(format!("invalid JSON from {url}: {e}")))?;
-                    return Ok(Some(val));
+                    return read_json(resp, url).map(Some);
                 }
 
                 let retryable = status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error();
@@ -82,12 +84,32 @@ fn execute_get_json(
                     thread::sleep(delay);
                     continue;
                 }
+                // O texto do erro do reqwest traz o endereço completo, com a consulta e a chave
+                // do Google: fica só o motivo.
                 return Err(PortError::External(format!(
-                    "request failed for {url}: {err}"
+                    "request failed for {url}: {}",
+                    err.without_url()
                 )));
             }
         }
     }
+}
+
+/// Lê o corpo até [`MAX_RESPONSE_BYTES`] e só então interpreta o JSON.
+fn read_json(resp: reqwest::blocking::Response, url: &str) -> Result<Value, PortError> {
+    let too_large = || PortError::External(format!("response too large from {url}"));
+    if resp.content_length().is_some_and(|len| len > MAX_RESPONSE_BYTES) {
+        return Err(too_large());
+    }
+    let mut body = Vec::new();
+    resp.take(MAX_RESPONSE_BYTES + 1)
+        .read_to_end(&mut body)
+        .map_err(|e| PortError::External(format!("failed to read response from {url}: {}", e.kind())))?;
+    if body.len() as u64 > MAX_RESPONSE_BYTES {
+        return Err(too_large());
+    }
+    serde_json::from_slice(&body)
+        .map_err(|e| PortError::External(format!("invalid JSON from {url}: {e}")))
 }
 
 fn retry_delay(attempt: usize, retry_after_header: Option<&str>) -> Duration {
@@ -99,4 +121,72 @@ fn retry_delay(attempt: usize, retry_after_header: Option<&str>) -> Duration {
     let base_ms = 150u64 * (1u64 << attempt.min(4));
     let jitter_ms = rand::thread_rng().gen_range(0..=100);
     Duration::from_millis(base_ms + jitter_ms)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::time::Instant;
+
+    fn once() -> HttpRetryConfig {
+        HttpRetryConfig { timeout: Duration::from_secs(5), max_retries: 0 }
+    }
+
+    /// Servidor local de uma conexão que responde `head` e depois despeja `megabytes` de espaços.
+    fn serve(head: &'static str, megabytes: usize) -> (String, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/volumes", listener.local_addr().unwrap());
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(head.as_bytes());
+            let chunk = vec![b' '; 1 << 20];
+            for _ in 0..megabytes {
+                if stream.write_all(&chunk).is_err() {
+                    break;
+                }
+            }
+        });
+        (url, handle)
+    }
+
+    #[test]
+    fn a_small_response_is_parsed() {
+        let (url, server) = serve("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{\"a\": 1} ", 0);
+        let value = get_json_with_retry(url, vec![], once()).unwrap().unwrap();
+        assert_eq!(value["a"], 1);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_response_without_end_is_cut_at_the_limit_not_at_the_timeout() {
+        // Sem Content-Length: o corpo só acaba quando o servidor fecha.
+        let megabytes = (MAX_RESPONSE_BYTES >> 20) as usize + 64;
+        let (url, server) = serve("HTTP/1.1 200 OK\r\n\r\n[", megabytes);
+        let started = Instant::now();
+        let error = get_json_with_retry(url, vec![], once()).unwrap_err().to_string();
+        assert!(error.contains("response too large"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_declared_size_above_the_limit_is_refused_before_reading() {
+        let (url, server) = serve("HTTP/1.1 200 OK\r\nContent-Length: 999999999\r\n\r\n", 1);
+        let error = get_json_with_retry(url, vec![], once()).unwrap_err().to_string();
+        assert!(error.contains("response too large"), "{error}");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_connection_error_never_carries_the_query_or_the_key() {
+        // Porta 1 em loopback: ninguém escuta.
+        let query = vec![("q".to_string(), "termo-digitado".to_string()), ("key".to_string(), "CHAVE-SECRETA".to_string())];
+        let error = get_json_with_retry("http://127.0.0.1:1/volumes".into(), query, once()).unwrap_err().to_string();
+        assert!(!error.contains("CHAVE-SECRETA") && !error.contains("termo-digitado"), "{error}");
+        assert!(error.contains("request failed for http://127.0.0.1:1/volumes"), "{error}");
+    }
 }

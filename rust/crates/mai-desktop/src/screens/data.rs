@@ -28,6 +28,34 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     ));
     column.append(&look);
 
+    // Internet: o que sai do computador e a chave para desligar.
+    let online = app.online_lookups();
+    let net = classed(hbox(16), &["panel"]);
+    net.set_widget_name("privacy-panel");
+    let words = vbox(4);
+    words.set_hexpand(true);
+    words.append(&label("Internet", &["h2"]));
+    words.append(&label(
+        if online {
+            "Consultas ligadas. Ao importar um arquivo, a MAI envia o ISBN ou o título e o primeiro autor ao \
+             Open Library, ao Google Books e ao BookBrainz. Em Adicionar livro, envia o termo que você buscar \
+             ao Open Library e ao Google Books. Esses serviços veem o seu endereço IP. Nada mais sai do computador."
+        } else {
+            "Consultas desligadas. Nada sai do computador: os arquivos são catalogados só com os dados \
+             que eles trazem, e a busca em Adicionar livro fica indisponível."
+        },
+        &["muted", "small"],
+    ));
+    net.append(&words);
+    let handle = Rc::clone(app);
+    let choice = widgets::segmented(
+        &[("Ligadas", online), ("Desligadas", !online)],
+        move |i| handle.set_online_lookups(i == 0),
+    );
+    choice.set_widget_name("online-lookups");
+    net.append(&choice);
+    column.append(&net);
+
     // Acervo: faixa amarela, caminho em destaque, pastas e ações.
     let library = classed(panel("Seu acervo"), &["yellow-left"]);
     let where_ = classed(hbox(12), &["pathbox"]);
@@ -66,8 +94,13 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     // Duas colunas: o que já funciona hoje.
     let import = panel("Importar arquivos");
     import.append(&label(
-        "EPUB, PDF e MOBI são copiados para a pasta de importação e identificados nas fontes abertas \
-         (Open Library, Google Books, BookBrainz). Os originais não são movidos.",
+        if online {
+            "EPUB, PDF e MOBI são copiados para a pasta de importação e identificados nas fontes abertas \
+             (Open Library, Google Books, BookBrainz). Os originais não são movidos."
+        } else {
+            "EPUB, PDF e MOBI são copiados para a pasta de importação e catalogados com os dados do próprio \
+             arquivo (consultas online desligadas). Os originais não são movidos."
+        },
         &["muted"],
     ));
     let pick = {
