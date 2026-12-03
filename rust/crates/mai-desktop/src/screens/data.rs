@@ -7,6 +7,14 @@ use mai_desktop_core::{self as core, Snapshot};
 use crate::app::App;
 use crate::widgets::{self, button, classed, hbox, label, page_title, panel, vbox};
 
+/// Botão de uma ação sobre o acervo aberto.
+fn action(app: &Rc<App>, name: &str, text: &str, run: impl Fn(&Rc<App>) + 'static) -> gtk::Button {
+    let app = Rc::clone(app);
+    let item = button(text, &[], move || run(&app));
+    item.set_widget_name(name);
+    item
+}
+
 pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     let column = vbox(22);
     column.append(&page_title(
@@ -88,7 +96,22 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         actions.append(&button("Abrir a pasta", &[], move || app.launch(&folder)));
     }
     library.append(&actions);
-    library.append(&label("Backup manual e restauração: ainda não disponível.", &["muted", "small"]));
+    let keep = widgets::flow(8);
+    keep.set_widget_name("safekeeping");
+    keep.append(&action(app, "backup-now", "Fazer cópia de segurança…", super::safekeeping::backup));
+    keep.append(&action(app, "restore-backup", "Restaurar de uma cópia…", super::safekeeping::restore));
+    keep.append(&action(app, "export-json", "Exportar tudo (JSON)…", |app| {
+        super::safekeeping::export(app, mai_app::ExportFormat::Json)
+    }));
+    keep.append(&action(app, "export-csv", "Exportar CSV (Goodreads)…", |app| {
+        super::safekeeping::export(app, mai_app::ExportFormat::GoodreadsCsv)
+    }));
+    library.append(&keep);
+    library.append(&label(
+        "A cópia de segurança é conferida depois de gravada. Restaurar cria um acervo novo a partir da cópia; \
+         o atual não é alterado. Os arquivos exportados só podem ser lidos pela sua conta.",
+        &["muted", "small"],
+    ));
     column.append(&library);
 
     // Duas colunas: o que já funciona hoje.
@@ -137,7 +160,6 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     column.append(&widgets::soon_grid(
         &[
             ("Trazer seu histórico", "CSV do Goodreads ou do Skoob."),
-            ("Exportar", "CSV compatível com Goodreads e JSON completo."),
             ("Quando estiver online", "Lançamentos, recomendações e capas do Open Library."),
             ("Lembretes", "Aviso quando um livro em leitura ficar parado."),
             ("Revisão", "Confirmar identificações com pontuação intermediária."),

@@ -43,6 +43,11 @@ impl From<mai_core::ports::PortError> for AppError {
 }
 
 impl AppError {
+    /// O acervo só abre depois da atualização de estrutura (que a pessoa pede na tela).
+    pub fn needs_upgrade(&self) -> bool {
+        *self == Self::Catalog(catalog::DB_UPGRADE_REQUIRES_AUTHORIZATION.code)
+    }
+
     pub fn message(&self) -> String {
         match self {
             Self::Catalog(code) if *code == catalog::DB_LOCKED.code => {

@@ -18,6 +18,7 @@ pub(crate) fn build(app: &Rc<App>) -> gtk::Widget {
         "Seu acervo",
         "Sua biblioteca é um arquivo no seu computador. Escolha qual usar; nenhum vem marcado.",
     ));
+    upgrade_offer(app, &column);
     let form = app.state.borrow().chooser.form.clone();
     match form {
         Some(config) => column.append(&folders(app, config)),
@@ -35,8 +36,38 @@ fn ask_folders(app: &Rc<App>, db_path: PathBuf) {
             _ => suggest_folders(&app.environment.dirs, &db_path, &app.environment.lookup),
         }
     };
-    app.state.borrow_mut().chooser.form = Some(config);
+    {
+        let mut state = app.state.borrow_mut();
+        state.chooser.form = Some(config);
+        // Outro acervo escolhido: a oferta de atualização do anterior não vale mais.
+        if state.chooser.upgrade_needed.as_ref().is_some_and(|old| old.db_path != db_path) {
+            state.chooser.upgrade_needed = None;
+        }
+    }
     app.render();
+}
+
+/// Oferta de atualização, mostrada só depois de uma abertura parar por causa da estrutura antiga.
+fn upgrade_offer(app: &Rc<App>, column: &gtk::Box) {
+    let Some(config) = app.state.borrow().chooser.upgrade_needed.clone() else { return };
+    let offer = classed(vbox(8), &["notice"]);
+    offer.set_widget_name("upgrade-offer");
+    offer.append(&label(
+        &format!(
+            "{} precisa de uma atualização de estrutura para abrir nesta versão. A MAI faz uma cópia de \
+             segurança conferida antes e pede a sua confirmação.",
+            config.db_path.display()
+        ),
+        &[],
+    ));
+    let app = Rc::clone(app);
+    let start = button("Atualizar este acervo…", &["primary"], move || {
+        super::safekeeping::upgrade(&app, config.clone())
+    });
+    start.set_widget_name("upgrade-library");
+    start.set_halign(gtk::Align::Start);
+    offer.append(&start);
+    column.append(&offer);
 }
 
 fn choices(app: &Rc<App>) -> gtk::Box {
@@ -77,6 +108,20 @@ fn choices(app: &Rc<App>) -> gtk::Box {
     other.set_halign(gtk::Align::Start);
     existing.append(&other);
     column.append(&existing);
+
+    let lost = panel("Recuperar de uma cópia de segurança");
+    lost.append(&label(
+        "Cria um acervo novo a partir de uma cópia feita pela MAI. Nenhum acervo existente é alterado.",
+        &["muted"],
+    ));
+    let restore = {
+        let app = Rc::clone(app);
+        button("Restaurar de uma cópia…", &[], move || super::safekeeping::restore(&app))
+    };
+    restore.set_widget_name("restore-from-chooser");
+    restore.set_halign(gtk::Align::Start);
+    lost.append(&restore);
+    column.append(&lost);
 
     let new = panel("Começar um acervo novo");
     let default = app.environment.dirs.default_db();

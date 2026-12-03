@@ -39,6 +39,8 @@ pub struct Environment {
 pub(crate) struct Chooser {
     /// Acervo cujas pastas o usuário está conferindo.
     pub form: Option<LibraryConfig>,
+    /// A última abertura parou porque o acervo precisa da atualização de estrutura.
+    pub upgrade_needed: Option<LibraryConfig>,
 }
 
 #[derive(Default)]
@@ -349,6 +351,7 @@ impl App {
     /// Abre ou cria fora da thread da interface e passa a usar o resultado.
     fn acquire(
         self: &Rc<Self>,
+        asked: Option<LibraryConfig>,
         work: impl FnOnce(&AppDirs) -> Result<Library, mai_app::AppError> + Send + 'static,
     ) {
         {
@@ -371,18 +374,60 @@ impl App {
             app.state.borrow_mut().busy = false;
             match opened {
                 Ok(Ok(library)) => app.use_library(library),
-                Ok(Err(e)) => app.fail(e.message()),
+                Ok(Err(e)) => {
+                    // A tela de escolha passa a oferecer a atualização deste acervo.
+                    app.state.borrow_mut().chooser.upgrade_needed = asked.filter(|_| e.needs_upgrade());
+                    app.fail(e.message());
+                }
                 Err(_) => app.fail("Falha interna ao abrir o acervo.".into()),
             }
         });
     }
 
     pub(crate) fn open(self: &Rc<Self>, config: LibraryConfig) {
-        self.acquire(move |dirs| Library::open(dirs, config));
+        self.acquire(Some(config.clone()), move |dirs| Library::open(dirs, config));
+    }
+
+    /// Atualiza a estrutura do acervo (com a cópia de segurança antes) e o abre. Só é chamado
+    /// depois da confirmação na tela.
+    pub(crate) fn open_upgrading(self: &Rc<Self>, config: LibraryConfig, plan: mai_app::UpgradePlan) {
+        self.acquire(Some(config.clone()), move |dirs| {
+            Library::open_upgrading(dirs, config, &plan, &dirs.default_backups()).map(|(library, _)| library)
+        });
+    }
+
+    /// Cria um acervo novo a partir de uma cópia de segurança e passa a usá-lo. Sem acervo aberto,
+    /// leva à conferência das pastas antes de abrir.
+    pub(crate) fn restore(self: &Rc<Self>, backup: PathBuf) {
+        if let Some(current) = self.library().map(|library| library.config().clone()) {
+            self.acquire(None, move |dirs| {
+                let db_path = mai_app::restore_as_new(dirs, &backup)?;
+                Library::open(dirs, LibraryConfig { db_path, ..current })
+            });
+            return;
+        }
+        let dirs = self.environment.dirs.clone();
+        let app = Rc::clone(self);
+        self.background(async move {
+            match gio::spawn_blocking(move || mai_app::restore_as_new(&dirs, &backup)).await {
+                Ok(Ok(db_path)) => {
+                    let config =
+                        mai_app::suggest_folders(&app.environment.dirs, &db_path, &app.environment.lookup);
+                    {
+                        let mut state = app.state.borrow_mut();
+                        state.chooser = Chooser { form: Some(config), upgrade_needed: None };
+                        state.error = None;
+                    }
+                    app.render();
+                }
+                Ok(Err(e)) => app.fail(e.message()),
+                Err(_) => app.fail("Falha interna ao restaurar.".into()),
+            }
+        });
     }
 
     pub(crate) fn create(self: &Rc<Self>, db_path: PathBuf) {
-        self.acquire(move |dirs| Library::create(dirs, db_path));
+        self.acquire(None, move |dirs| Library::create(dirs, db_path));
     }
 
     pub fn use_library(self: &Rc<Self>, library: Library) {

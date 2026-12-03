@@ -11,6 +11,7 @@ mod insights;
 mod library;
 mod organize_preview;
 mod quick;
+mod safekeeping;
 
 use std::rc::Rc;
 

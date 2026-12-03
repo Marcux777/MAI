@@ -94,10 +94,25 @@ Na Biblioteca, **Ordenar por** muda a ordem dos livros nas prateleiras, na grade
 Escolha os mais recentes, título, autor ou maior nota.
 
 Na primeira vez, a tela "Seu acervo" pede para criar um acervo novo (`~/.local/share/MAI/data/mai.db`) ou escolher
-um banco existente e conferir as pastas. Nada é aberto sozinho. A interface **não** migra a estrutura de um banco:
-se ele precisar de atualização, ela avisa e não altera nada. Arquivos adicionados são copiados para a pasta de
-importação; os originais não são movidos. Com a interface aberta, os programas de linha de comando não abrem o mesmo
-acervo.
+um banco existente e conferir as pastas. Nada é aberto sozinho. A interface **não** migra a estrutura de um banco
+por conta própria: se ele precisar de atualização, ela avisa, não altera nada e oferece **Atualizar este acervo**.
+A atualização só começa depois da sua confirmação e de uma cópia de segurança gravada e conferida em
+`~/.local/share/MAI/backups`. Arquivos adicionados são copiados para a pasta de importação; os originais não são
+movidos. Com a interface aberta, os programas de linha de comando não abrem o mesmo acervo.
+
+Em **Dados**:
+
+- **Fazer cópia de segurança** grava uma cópia conferida do acervo (arquivo novo, só da sua conta) na pasta que
+  você escolher, fora da pasta do acervo.
+- **Restaurar de uma cópia** cria um acervo **novo** a partir da cópia e passa a usá-lo. O acervo atual e a cópia
+  não são alterados; para voltar, use **Trocar de acervo**. A mesma opção existe na tela "Seu acervo".
+- **Exportar** grava um JSON com tudo o que o acervo guarda (formato `mai-export/1`) ou um CSV nas colunas do
+  Goodreads. No CSV, os cinco status viram as três estantes do Goodreads (Pausado e Abandonado ficam também como
+  estante comum).
+- **Internet** liga ou desliga as consultas online. Ligadas (padrão), a importação envia o ISBN ou o título e o
+  primeiro autor ao Open Library, ao Google Books e ao BookBrainz, e a busca de **Adicionar livro** envia o termo
+  digitado ao Open Library e ao Google Books. Desligadas, nada sai do computador. A escolha fica em
+  `~/.config/MAI/privacy.toml`.
 
 A ficha permite editar o status atual da edição, e a biblioteca oferece filtros e estantes para os cinco estados.
 O status segue o registro de leitura mais recente. Os nomes dos estados seguem o idioma do sistema: inglês com `LANG=en_…`, português nos demais casos.
@@ -107,7 +122,7 @@ A busca por título, autor ou ISBN em Open Library e Google Books é opcional. E
 os dados da edição antes de salvar. **Importar ebook** continua disponível no mesmo diálogo.
 
 Ainda não disponíveis (aparecem assim nas telas): histórico de releituras, progresso e sessões de leitura, fila, metas, desafios, humor,
-resenhas, leitor interno, backup, CSV e aplicar a organização pela interface.
+resenhas, leitor interno, importar CSV e aplicar a organização pela interface.
 
 ### Linha de comando e API
 

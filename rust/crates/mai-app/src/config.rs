@@ -54,6 +54,13 @@ impl AppDirs {
     pub fn default_backups(&self) -> PathBuf {
         self.data.join("backups")
     }
+
+    /// Cria (privada) a pasta padrão das cópias, se faltar, e a devolve.
+    pub fn ensure_default_backups(&self) -> Result<PathBuf, AppError> {
+        let dir = self.default_backups();
+        create_private_dir(&dir)?;
+        Ok(dir)
+    }
 }
 
 /// Um acervo escolhido e as pastas em que a interface pode ler e importar.
