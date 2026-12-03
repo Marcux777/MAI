@@ -1,5 +1,6 @@
 //! Uma função por tela. Cada reconstrução parte só do estado.
 
+mod add_book;
 mod book;
 mod chooser;
 mod data;

@@ -10,6 +10,9 @@ pub enum AppError {
     Folder(PathBuf, &'static str),
     AlreadyExists(PathBuf),
     InvalidRating,
+    BookInput(&'static str),
+    DuplicateIsbn,
+    CatalogLookup,
     NotFound,
     Storage,
     Io,
@@ -58,6 +61,9 @@ impl AppError {
                 format!("Já existe um arquivo em {}. Escolha outro caminho.", path.display())
             }
             Self::InvalidRating => "Nota inválida: use de 0,5 a 5, em passos de meia estrela.".into(),
+            Self::BookInput(message) => (*message).into(),
+            Self::DuplicateIsbn => "Já existe uma edição com esse ISBN no seu acervo.".into(),
+            Self::CatalogLookup => "A busca online está indisponível. Você pode cadastrar manualmente.".into(),
             Self::NotFound => "Livro não encontrado.".into(),
             Self::Storage => "Falha ao ler ou gravar o acervo.".into(),
             Self::Io => "Falha de acesso a arquivo.".into(),

@@ -890,6 +890,24 @@ pub fn update_edition_tx(
         .ok_or_else(|| PortError::NotFound(format!("Edição {edition_id} não encontrada")))
 }
 
+/// Registra uma obra e sua edição sem exigir um arquivo. O chamador controla a transação.
+pub fn register_edition_tx(conn: &Connection, title: &str, metadata: &BookPatch) -> Result<i64, PortError> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(PortError::InvalidInput("título obrigatório".into()));
+    }
+    conn.execute(
+        "INSERT INTO work(title, sort_title) VALUES (?1, ?2)",
+        params![title, normalize(title)],
+    ).map_err(|e| PortError::Storage(e.to_string()))?;
+    let work_id = conn.last_insert_rowid();
+    conn.execute("INSERT INTO edition(work_id, title) VALUES (?1, ?2)", params![work_id, title])
+        .map_err(|e| PortError::Storage(e.to_string()))?;
+    let edition_id = conn.last_insert_rowid();
+    update_edition_tx(conn, edition_id, metadata)?;
+    Ok(edition_id)
+}
+
 pub fn update_editions_bulk_tx(conn: &Connection, bulk: &BulkUpdate) -> Result<usize, PortError> {
     if bulk.rating_set {
         validate_rating(bulk.rating)?;

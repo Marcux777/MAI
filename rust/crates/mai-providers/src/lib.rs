@@ -10,6 +10,14 @@ pub use bookbrainz::BookBrainzProvider;
 pub use google_books::GoogleBooksProvider;
 pub use openlibrary::OpenLibraryProvider;
 
+/// Campos de busca no catálogo online, sem misturar título, autor e ISBN.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CatalogField {
+    Title,
+    Author,
+    Isbn,
+}
+
 #[derive(Debug, Clone)]
 pub struct ProviderConfig {
     pub timeout: Duration,
@@ -80,5 +88,40 @@ impl ProviderConfig {
 
     pub fn bookbrainz(&self) -> BookBrainzProvider {
         BookBrainzProvider::new(self.bookbrainz_base_url.clone(), self.timeout)
+    }
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn catalog_search_routes_each_field_to_the_expected_provider_query() {
+        let server = MockServer::start().await;
+        let config = ProviderConfig {
+            openlibrary_base_url: server.uri(),
+            google_books_base_url: format!("{}/volumes", server.uri()),
+            ..Default::default()
+        };
+        for (field, term, open_key, open_value, google_value) in [
+            (CatalogField::Title, "Dom Casmurro", "title", "Dom Casmurro", "intitle:\"Dom Casmurro\""),
+            (CatalogField::Author, "Machado de Assis", "author", "Machado de Assis", "inauthor:\"Machado de Assis\""),
+            (CatalogField::Isbn, "9780441569595", "q", "isbn:9780441569595", "isbn:9780441569595"),
+        ] {
+            Mock::given(method("GET")).and(path("/search.json")).and(query_param(open_key, open_value))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"docs":[{"title":"Open Library"}]})))
+                .expect(1).mount(&server).await;
+            Mock::given(method("GET")).and(path("/volumes")).and(query_param("q", google_value))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"items":[{"volumeInfo":{"title":"Google Books"}}]})))
+                .expect(1).mount(&server).await;
+            let (open, google) = (config.openlibrary(), config.google_books());
+            let (open, google) = tokio::task::spawn_blocking(move || (
+                open.search_catalog(field, term).unwrap(), google.search_catalog(field, term).unwrap(),
+            )).await.unwrap();
+            assert_eq!(open[0].title.as_deref(), Some("Open Library"));
+            assert_eq!(google[0].title.as_deref(), Some("Google Books"));
+        }
     }
 }

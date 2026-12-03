@@ -7,6 +7,7 @@ use mai_core::ports::{MetadataProvider, PortError};
 use serde_json::Value;
 
 use crate::http::{get_json_with_retry, HttpRetryConfig};
+use crate::CatalogField;
 use crate::parsing::{
     add_identifier, add_identifier_str, as_string_list, extract_series, infer_series_from_title,
     parse_page_count, year_from_date,
@@ -74,6 +75,16 @@ impl GoogleBooksProvider {
             .take(5)
             .map(|item| item_to_candidate(item, None))
             .collect())
+    }
+
+    pub fn search_catalog(&self, field: CatalogField, text: &str) -> Result<Vec<Candidate>, PortError> {
+        let prefix = match field {
+            CatalogField::Title => "intitle",
+            CatalogField::Author => "inauthor",
+            CatalogField::Isbn => return Ok(self.get_by_isbn(text)?.into_iter().collect()),
+        };
+        let phrase = text.replace('"', " ");
+        self.search_query(&format!("{prefix}:\"{phrase}\""))
     }
 }
 
