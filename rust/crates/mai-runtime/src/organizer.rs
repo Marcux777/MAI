@@ -53,18 +53,47 @@ pub fn preview_manifest(
     ),
     RuntimeError,
 > {
+    let norm_root = open_preview_root(roots, root, true)?;
+    let effective_template = template.filter(|t| !t.is_empty()).unwrap_or(SAFE_TEMPLATE);
+    let ops = compute_preview(pool, &norm_root, effective_template, edition_ids)?;
+    let planned = ops.iter().filter(|op| op.status == "planned").count();
+    let skipped = ops.len() - planned;
+    let root_str = norm_root.to_string_lossy();
+    let store = SqliteOrganizeStore::new(pool);
+    let (manifest, created_ops) = store.create_manifest_with_ops(effective_template, &root_str, &ops)?;
+    let summary = PreviewSummary { manifest_id: manifest.id, planned, skipped };
+    Ok((manifest, created_ops, summary))
+}
+
+/// Calcula a mesma prévia do manifesto, sem criar diretório nem gravar no catálogo.
+pub fn preview_paths(
+    pool: &DbPool,
+    roots: &AuthorizedRoots,
+    root: &Path,
+    template: &str,
+) -> Result<Vec<NewOrganizeOp>, RuntimeError> {
+    let norm_root = open_preview_root(roots, root, false)?;
+    compute_preview(pool, &norm_root, template, None)
+}
+
+fn open_preview_root(roots: &AuthorizedRoots, root: &Path, create: bool) -> Result<PathBuf, RuntimeError> {
     let norm_root = lexical_normalize(root);
     let (auth_root, rel_root) = roots.validate_organizer_path(&norm_root)?;
-    let _ = open_dir_anchored(auth_root, &rel_root, true)?;
+    let _ = open_dir_anchored(auth_root, &rel_root, create)?;
+    Ok(norm_root)
+}
 
-    let effective_template = template.filter(|t| !t.is_empty()).unwrap_or(SAFE_TEMPLATE);
+fn compute_preview(
+    pool: &DbPool,
+    norm_root: &Path,
+    effective_template: &str,
+    edition_ids: Option<&[i64]>,
+) -> Result<Vec<NewOrganizeOp>, RuntimeError> {
     let store = SqliteOrganizeStore::new(pool);
     let files = store.list_files_for_preview(edition_ids)?;
 
     let mut ops = Vec::with_capacity(files.len());
     let mut planned_dsts: HashSet<PathBuf> = HashSet::new();
-    let mut planned_cnt = 0usize;
-    let mut skipped_cnt = 0usize;
 
     for file in files {
         let src_path = PathBuf::from(&file.path);
@@ -109,12 +138,6 @@ pub fn preview_manifest(
             }
         };
 
-        if status == "planned" {
-            planned_cnt += 1;
-        } else {
-            skipped_cnt += 1;
-        }
-
         ops.push(NewOrganizeOp {
             edition_id: file.edition_id,
             src_path: file.path,
@@ -125,15 +148,7 @@ pub fn preview_manifest(
         });
     }
 
-    let root_str = norm_root.to_string_lossy().into_owned();
-    let (manifest, created_ops) =
-        store.create_manifest_with_ops(effective_template, &root_str, &ops)?;
-    let summary = PreviewSummary {
-        manifest_id: manifest.id,
-        planned: planned_cnt,
-        skipped: skipped_cnt,
-    };
-    Ok((manifest, created_ops, summary))
+    Ok(ops)
 }
 
 fn split_parent_and_name(path: &Path) -> Result<(PathBuf, String), RuntimeError> {

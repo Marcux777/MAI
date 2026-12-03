@@ -5,6 +5,7 @@
 #[cfg(not(target_os = "linux"))]
 compile_error!("mai-app is Linux-only: it relies on mai-runtime (MP-1)");
 
+mod organize_preview;
 mod config;
 mod catalog_entry;
 mod error;
@@ -21,6 +22,7 @@ pub use config::{validate_folder, AppDirs, DesktopConfig, LibraryConfig};
 pub use catalog_entry::{lookup_books, BookDraft, BookMatch, CatalogField, LookupResults};
 pub use error::AppError;
 pub use files::{image_dimensions, FileRefusal, MAX_COVER_BYTES, MAX_COVER_SIDE};
+pub use organize_preview::{OrganizationPreview, ProposedPath, ProposedStatus, DEFAULT_ORGANIZE_TEMPLATE};
 pub use import::{local_extractor, online_providers, ImportResult, ImportStatus};
 pub use shelves::ShelfChoice;
 pub use library::{candidates, suggest_folders, Candidate, Library};

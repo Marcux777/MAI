@@ -91,6 +91,15 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     }
     column.append(&widgets::columns(20, &[import.upcast_ref(), tasks.upcast_ref()]));
 
+    let organize = panel("Organizador de arquivos");
+    organize.append(&label("Veja os nomes e destinos sugeridos para os ebooks do acervo, sem mover nada.", &["muted"]));
+    let handle = Rc::clone(app);
+    let preview = button("Ver prévia", &["primary"], move || super::organize_preview::open(&handle));
+    preview.set_widget_name("open-organize-preview");
+    preview.set_halign(gtk::Align::Start);
+    organize.append(&preview);
+    column.append(&organize);
+
     column.append(&label("Próximas etapas", &["h2"]));
     column.append(&widgets::soon_grid(
         &[
@@ -99,7 +108,6 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
             ("Quando estiver online", "Lançamentos, recomendações e capas do Open Library."),
             ("Lembretes", "Aviso quando um livro em leitura ficar parado."),
             ("Revisão", "Confirmar identificações com pontuação intermediária."),
-            ("Organizador", "Renomear e mover arquivos, com prévia e desfazer."),
         ],
         3,
     ));
