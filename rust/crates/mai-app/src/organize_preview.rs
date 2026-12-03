@@ -29,11 +29,11 @@ pub enum ProposedStatus {
 
 fn template_error(error: TemplateError) -> AppError {
     let detail = match error {
-        TemplateError::AbsolutePathNotAllowed => "Start with a folder name or a field rather than a slash.",
-        TemplateError::RelativeTraversalNotAllowed => "Remove standalone . and .. path segments.",
-        TemplateError::EscapedBracesNotAllowed | TemplateError::UnmatchedBrace => "Use one pair of braces around each field.",
-        TemplateError::InvalidKey(_) => "Use supported fields such as {title}, {author_last}, {year}, and {ext}.",
-        TemplateError::EmptyDestination => "Enter a pattern that produces a filename.",
+        TemplateError::AbsolutePathNotAllowed => "Comece com o nome de uma pasta ou um campo, não com uma barra.",
+        TemplateError::RelativeTraversalNotAllowed => "Remova os trechos . e .. do caminho.",
+        TemplateError::EscapedBracesNotAllowed | TemplateError::UnmatchedBrace => "Use um par de chaves em volta de cada campo.",
+        TemplateError::InvalidKey(_) => "Use campos aceitos, como {title}, {author_last}, {year} e {ext}.",
+        TemplateError::EmptyDestination => "Informe um padrão que gere um nome de arquivo.",
     };
     AppError::PreviewTemplate(detail.into())
 }
@@ -46,7 +46,7 @@ impl Library {
         }
         let template = template.trim();
         if template.len() > 512 || template.chars().any(char::is_control) {
-            return Err(AppError::PreviewTemplate("Use a single line of up to 512 bytes.".into()));
+            return Err(AppError::PreviewTemplate("Use uma única linha de até 512 bytes.".into()));
         }
         namer::validate_template_syntax(template).map_err(template_error)?;
         let paths = preview_paths(self.pool(), &self.roots, destination, template)

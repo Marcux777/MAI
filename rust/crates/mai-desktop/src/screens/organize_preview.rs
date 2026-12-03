@@ -11,7 +11,7 @@ use crate::widgets::{button, hbox, label, vbox};
 pub(super) fn open(app: &Rc<App>) {
     let Some(library) = app.library() else { return };
     let roots = library.config().library_dirs.clone();
-    let window = gtk::Window::builder().title("Organizer preview").transient_for(app.window()).modal(true)
+    let window = gtk::Window::builder().title("Prévia do organizador").transient_for(app.window()).modal(true)
         .destroy_with_parent(true).default_width(740).default_height(530).build();
     window.add_css_class("mai");
     window.set_widget_name("organize-preview");
@@ -21,12 +21,12 @@ pub(super) fn open(app: &Rc<App>) {
     page.set_margin_start(20);
     page.set_margin_end(20);
     window.set_child(Some(&page));
-    page.append(&label("Preview ebook organization", &["h2"]));
+    page.append(&label("Prévia da organização dos ebooks", &["h2"]));
 
     if roots.is_empty() {
-        page.append(&label("Choose an organization folder in your library settings before generating a preview.", &["muted"]));
+        page.append(&label("Escolha uma pasta de organização nas configurações do acervo antes de gerar a prévia.", &["muted"]));
         let (weak_app, weak_window) = (Rc::downgrade(app), window.downgrade());
-        let configure = button("Library settings", &["primary"], move || {
+        let configure = button("Configurações do acervo", &["primary"], move || {
             if let (Some(app), Some(window)) = (weak_app.upgrade(), weak_window.upgrade()) {
                 window.close();
                 app.choose_again();
@@ -42,24 +42,24 @@ pub(super) fn open(app: &Rc<App>) {
     let names: Vec<_> = root_labels.iter().map(|p| p.as_ref()).collect();
     let destination = gtk::DropDown::from_strings(&names);
     destination.set_widget_name("organize-destination");
-    destination.update_property(&[gtk::accessible::Property::Label("Destination folder")]);
-    page.append(&label("Destination folder", &["strong"]));
+    destination.update_property(&[gtk::accessible::Property::Label("Pasta de destino")]);
+    page.append(&label("Pasta de destino", &["strong"]));
     page.append(&destination);
 
     let template = gtk::Entry::builder().hexpand(true).max_length(512).text(DEFAULT_ORGANIZE_TEMPLATE).build();
     template.set_widget_name("organize-template");
-    template.update_property(&[gtk::accessible::Property::Label("Filename pattern")]);
-    page.append(&label("Filename pattern", &["strong"]));
+    template.update_property(&[gtk::accessible::Property::Label("Padrão de nome")]);
+    page.append(&label("Padrão de nome", &["strong"]));
     let controls = hbox(8);
     controls.append(&template);
-    let generate = gtk::Button::with_label("Generate preview");
+    let generate = gtk::Button::with_label("Gerar prévia");
     generate.add_css_class("primary");
     generate.set_widget_name("generate-organize-preview");
     controls.append(&generate);
     page.append(&controls);
-    page.append(&label("For example, {author_last}/{title}.{ext}. Use / between folders.", &["muted", "small"]));
+    page.append(&label("Por exemplo, {author_last}/{title}.{ext}. Use / entre as pastas.", &["muted", "small"]));
 
-    let note = label("The preview leaves files and folders as they are.", &["muted"]);
+    let note = label("A prévia não mexe em arquivos nem pastas.", &["muted"]);
     note.set_widget_name("organize-preview-summary");
     page.append(&note);
     let model = gtk::StringList::new(&[]);
@@ -69,7 +69,7 @@ pub(super) fn open(app: &Rc<App>) {
         let (model, note) = (model.clone(), note.clone());
         move || {
             model.splice(0, model.n_items(), &[]);
-            note.set_text("Generate a preview for the selected folder and filename pattern.");
+            note.set_text("Gere a prévia para a pasta e o padrão de nome escolhidos.");
         }
     };
     let on_template_change = refresh_hint.clone();
@@ -89,7 +89,7 @@ pub(super) fn open(app: &Rc<App>) {
         let Some(root) = roots.get(destination.selected() as usize).cloned() else { return };
         let pattern = template.text().to_string();
         model.splice(0, model.n_items(), &[]);
-        note.set_text("Generating preview…");
+        note.set_text("Gerando a prévia…");
         button.set_sensitive(false);
         destination.set_sensitive(false);
         template.set_sensitive(false);
@@ -106,13 +106,13 @@ pub(super) fn open(app: &Rc<App>) {
                 Ok(Ok(preview)) => update_results(&note, &model, preview),
                 Ok(Err(error)) => {
                     let message = match error {
-                        AppError::Folder(..) => "The destination must be an existing, authorized organization folder.".into(),
+                        AppError::Folder(..) => "O destino precisa ser uma pasta de organização existente e autorizada.".into(),
                         AppError::PreviewTemplate(_) => error.message(),
-                        _ => "Could not generate the preview. Check access to your library and try again.".into(),
+                        _ => "Não foi possível gerar a prévia. Confira o acesso ao acervo e tente de novo.".into(),
                     };
                     note.set_text(&message);
                 }
-                Err(_) => note.set_text("Could not generate the preview. Try again."),
+                Err(_) => note.set_text("Não foi possível gerar a prévia. Tente de novo."),
             }
         });
     });
@@ -144,18 +144,18 @@ fn results(model: &gtk::StringList) -> gtk::ScrolledWindow {
 
 fn update_results(note: &gtk::Label, model: &gtk::StringList, preview: OrganizationPreview) {
     if preview.paths.is_empty() {
-        note.set_text("There are no ebook files to organize in this library.");
+        note.set_text("Não há arquivos de ebook para organizar neste acervo.");
         return;
     }
-    note.set_text(&format!("{} suggested · {} skipped", preview.planned, preview.paths.len() - preview.planned));
+    note.set_text(&format!("{} sugeridos · {} ignorados", preview.planned, preview.paths.len() - preview.planned));
     let rows: Vec<String> = preview.paths.into_iter().map(|path| {
         let status = match path.status {
-            ProposedStatus::Planned => "Suggested change",
-            ProposedStatus::AlreadyInPlace => "Skipped · already at the destination",
-            ProposedStatus::DuplicateDestination => "Skipped · another ebook has the same suggested destination",
-            ProposedStatus::UnavailablePath => "Skipped · the pattern could not produce a destination for this ebook",
+            ProposedStatus::Planned => "Mudança sugerida",
+            ProposedStatus::AlreadyInPlace => "Ignorado · já está no destino",
+            ProposedStatus::DuplicateDestination => "Ignorado · outro ebook tem o mesmo destino sugerido",
+            ProposedStatus::UnavailablePath => "Ignorado · o padrão não gerou um destino para este ebook",
         };
-        format!("{status}\nFrom: {}\nTo: {}", path.from, path.to)
+        format!("{status}\nDe: {}\nPara: {}", path.from, path.to)
     }).collect();
     let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
     model.splice(0, model.n_items(), &refs);

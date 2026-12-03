@@ -66,7 +66,7 @@ impl AppError {
                 "Há uma organização de arquivos interrompida que não pôde ser reparada ({code}). \
                  A importação ficou bloqueada."
             ),
-            Self::PreviewTemplate(detail) => format!("Invalid filename pattern. {detail}"),
+            Self::PreviewTemplate(detail) => format!("Padrão de nome inválido. {detail}"),
         }
     }
 }

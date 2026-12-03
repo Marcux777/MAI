@@ -91,10 +91,10 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     }
     column.append(&widgets::columns(20, &[import.upcast_ref(), tasks.upcast_ref()]));
 
-    let organize = panel("File organizer");
-    organize.append(&label("Preview suggested filenames and destinations for the ebooks in your library.", &["muted"]));
+    let organize = panel("Organizador de arquivos");
+    organize.append(&label("Veja os nomes e destinos sugeridos para os ebooks do acervo, sem mover nada.", &["muted"]));
     let handle = Rc::clone(app);
-    let preview = button("Preview changes", &["primary"], move || super::organize_preview::open(&handle));
+    let preview = button("Ver prévia", &["primary"], move || super::organize_preview::open(&handle));
     preview.set_widget_name("open-organize-preview");
     preview.set_halign(gtk::Align::Start);
     organize.append(&preview);

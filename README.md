@@ -100,7 +100,7 @@ A ficha permite editar o status atual da edição, e a biblioteca oferece filtro
 O status segue o registro de leitura mais recente. Os nomes dos estados seguem o idioma do sistema: inglês com `LANG=en_…`, português nos demais casos.
 
 Ainda não disponíveis (aparecem assim nas telas): histórico de releituras, progresso e sessões de leitura, fila, metas, desafios, humor,
-resenhas, leitor interno, backup, CSV e organizador pela interface.
+resenhas, leitor interno, backup, CSV e aplicar a organização pela interface.
 
 ### Linha de comando e API
 
@@ -140,4 +140,4 @@ Os testes precisam de `pdftotext` (pacote `poppler-utils`); o teste de tela prec
 Para detalhes de implementação veja `db/schema.sql` (DDL completo) e o workspace `rust/`.
 
 - Pré-visualize a organização com `mai-organize preview --root <destino>` ou `POST /organize/preview`, aplique com `mai-organize apply <manifesto>` / `POST /organize/apply/{id}` e reverta com `mai-organize rollback <manifesto>` / `POST /organize/rollback/{id}`.
-- Na tela de dados do desktop, **File organizer → Preview changes** compara caminhos atuais e sugeridos em uma pasta de organização já configurada. A prévia do desktop apenas consulta o acervo. Aplicar e desfazer continuam disponíveis pela CLI e pela API.
+- Na tela Dados do desktop, **Organizador de arquivos → Ver prévia** compara os caminhos atuais com os sugeridos numa pasta de organização já configurada. A prévia do desktop só consulta o acervo. Aplicar e desfazer continuam disponíveis pela CLI e pela API.
