@@ -122,7 +122,9 @@ pub fn extract_pdf_meta_pinned(
         year,
         pages,
         format: Some("PDF".to_string()),
-        drm: doc.is_encrypted(),
+        // A lopdf 0.42 decifra sozinha o PDF de senha vazia e tira `Encrypt` do trailer:
+        // `was_encrypted` guarda que o arquivo veio protegido.
+        drm: doc.is_encrypted() || doc.was_encrypted(),
     })
 }
 
@@ -597,4 +599,35 @@ fn dedupe_preserve_order(items: Vec<String>) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn extract(bytes: &[u8]) -> Result<ExtractedMetadata, PortError> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("livro.pdf");
+        std::fs::write(&path, bytes).unwrap();
+        let config = ExtractConfig { pdftotext_enabled: false, ..ExtractConfig::default() };
+        extract_pdf_meta(&path, &config)
+    }
+
+    /// PDF com restrições de uso e senha de abertura vazia: a biblioteca o decifra sozinha ao
+    /// carregar, mas o arquivo continua protegido e a ficha precisa dizer isso.
+    #[test]
+    fn a_pdf_encrypted_with_an_empty_user_password_is_still_flagged_as_protected() {
+        let meta = extract(include_bytes!("testdata/cifrado-sem-senha.pdf")).unwrap();
+        assert!(meta.drm);
+        assert_eq!(meta.pages, Some(1));
+    }
+
+    /// PDF que só abre com senha: nada é lido, e ele entra marcado como protegido ou é recusado.
+    #[test]
+    fn a_pdf_that_needs_a_password_is_flagged_or_refused() {
+        match extract(include_bytes!("testdata/cifrado-com-senha.pdf")) {
+            Ok(meta) => assert!(meta.drm),
+            Err(error) => assert!(matches!(error, PortError::InvalidInput(_)), "{error:?}"),
+        }
+    }
 }
