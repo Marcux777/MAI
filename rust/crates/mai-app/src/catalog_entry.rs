@@ -59,6 +59,16 @@ impl Library {
         if title.is_empty() {
             return Err(AppError::BookInput("Informe o título do livro."));
         }
+        // Os mesmos limites dos campos da tela, para quem chama o serviço por outro caminho.
+        let fits = |text: &str, max: usize| text.chars().count() <= max && !text.chars().any(char::is_control);
+        if !fits(title, 400)
+            || !fits(draft.publisher.trim(), 200)
+            || !fits(draft.language.trim(), 32)
+            || draft.authors.len() > 50
+            || draft.authors.iter().any(|name| !fits(name.trim(), 400))
+        {
+            return Err(AppError::BookInput("Um dos campos é longo demais ou tem caracteres de controle."));
+        }
         if draft.year.is_some_and(|year| !(1..=9999).contains(&year)) {
             return Err(AppError::BookInput("Informe um ano entre 1 e 9999 ou deixe o campo em branco."));
         }
@@ -189,6 +199,15 @@ mod tests {
         assert!(matches!(library.register_book(BookDraft {
             title: "Outro livro".into(), isbn: "texto0441569595".into(), ..Default::default()
         }), Err(AppError::BookInput(_))));
+        for bad in [
+            BookDraft { title: "t".repeat(401), ..Default::default() },
+            BookDraft { title: "linha\nnova".into(), ..Default::default() },
+            BookDraft { title: "nulo\0".into(), ..Default::default() },
+            BookDraft { title: "Ok".into(), authors: vec!["a".repeat(401)], ..Default::default() },
+            BookDraft { title: "Ok".into(), publisher: "p".repeat(201), ..Default::default() },
+        ] {
+            assert!(matches!(library.register_book(bad), Err(AppError::BookInput(_))));
+        }
         let (snapshot, statuses) = library.snapshot_with_reading_statuses().unwrap();
         assert_eq!(snapshot.books.len(), 1);
         assert_eq!(snapshot.stats.work_count, 1);
