@@ -4,6 +4,7 @@ pub mod collections;
 pub mod fts;
 pub mod organize;
 pub mod pool;
+pub mod reading;
 pub mod repo;
 pub mod schema;
 pub mod shelf;

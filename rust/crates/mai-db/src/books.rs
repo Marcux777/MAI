@@ -5,6 +5,7 @@ use mai_core::domain::{
     HistoryRow, IdentifierRow, ProviderRow, ReviewItem,
 };
 use mai_core::ports::PortError;
+use mai_core::reading::ReadingStatus;
 use mai_core::text::normalize;
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
@@ -833,11 +834,8 @@ pub fn update_edition_tx(
         .map_err(|e| PortError::Storage(e.to_string()))?;
     }
     if let Some(ref rs) = patch.read_status {
-        conn.execute(
-            "UPDATE edition SET read_status = ?1, updated_at = ?2 WHERE id = ?3",
-            params![rs, &now, edition_id],
-        )
-        .map_err(|e| PortError::Storage(e.to_string()))?;
+        let status = if rs == "read" { ReadingStatus::Read } else { ReadingStatus::WantToRead };
+        crate::reading::set_catalog_status_tx(conn, edition_id, status)?;
     }
     if let Some(ref authors) = patch.authors {
         set_work_authors_tx(conn, work_id, authors)?;
@@ -934,11 +932,8 @@ pub fn update_editions_bulk_tx(conn: &Connection, bulk: &BulkUpdate) -> Result<u
         }
 
         if let Some(ref rs) = bulk.read_status {
-            conn.execute(
-                "UPDATE edition SET read_status = ?1, updated_at = ?2 WHERE id = ?3",
-                params![rs, &now, edition_id],
-            )
-            .map_err(|e| PortError::Storage(e.to_string()))?;
+            let status = if rs == "read" { ReadingStatus::Read } else { ReadingStatus::WantToRead };
+            crate::reading::set_catalog_status_tx(conn, edition_id, status)?;
         }
 
         if bulk.rating_set {
