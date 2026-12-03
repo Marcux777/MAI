@@ -87,7 +87,19 @@ pub(crate) fn build(app: &Rc<App>) -> gtk::Widget {
 fn page(app: &Rc<App>, snapshot: &Rc<Snapshot>, screen: Screen) -> (&'static str, gtk::Widget) {
     match screen {
         Screen::Home => ("screen-home", home::build(app, snapshot)),
-        Screen::Library => ("screen-library", library::build(app, snapshot)),
+        Screen::Library => {
+            let order = app.state.borrow().book_order;
+            let sorted;
+            let snapshot = if order == mai_desktop_core::BookOrder::Recent {
+                snapshot
+            } else {
+                let mut view = snapshot.as_ref().clone();
+                order.apply(&mut view.books);
+                sorted = Rc::new(view);
+                &sorted
+            };
+            ("screen-library", library::build(app, snapshot))
+        }
         Screen::Discover => ("screen-discover", discover::build(app, snapshot)),
         Screen::Challenges => ("screen-challenges", insights::challenges()),
         Screen::Statistics => ("screen-statistics", insights::statistics(snapshot)),

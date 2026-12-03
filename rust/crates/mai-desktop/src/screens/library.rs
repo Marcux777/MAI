@@ -8,6 +8,7 @@ use mai_desktop_core::{self as core, Book, Filter, Shelf, Snapshot};
 
 use crate::app::App;
 use crate::widgets::{self, button, classed, hbox, label, page_title, vbox};
+use core::BookOrder;
 
 const TAG_CHIPS: usize = 12;
 
@@ -95,6 +96,25 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     add.set_widget_name("add-book");
     top.append(&add);
     header.append(&top);
+
+    let order_controls = hbox(10);
+    let order = app.state.borrow().book_order;
+    let order_label = label("Ordenar por", &["muted"]);
+    order_label.set_wrap(false);
+    order_controls.append(&order_label);
+    let order_menu = gtk::DropDown::from_strings(&BookOrder::ALL.map(BookOrder::label));
+    order_menu.set_widget_name("library-order");
+    order_menu.update_property(&[gtk::accessible::Property::Label("Ordenar livros por")]);
+    order_menu.set_selected(BookOrder::ALL.iter().position(|&choice| choice == order).unwrap_or_default() as u32);
+    let weak = Rc::downgrade(app);
+    order_menu.connect_selected_notify(move |menu| {
+        if let (Some(app), Some(&choice)) = (weak.upgrade(), BookOrder::ALL.get(menu.selected() as usize)) {
+            app.state.borrow_mut().book_order = choice;
+            gtk::glib::idle_add_local_once(move || app.render());
+        }
+    });
+    order_controls.append(&order_menu);
+    header.append(&order_controls);
 
     let chips = widgets::flow(8);
     chips.append(&chip(app, format!("Tudo {}", snapshot.books.len()), Filter::All, &filter));

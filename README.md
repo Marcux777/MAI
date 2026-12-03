@@ -90,6 +90,9 @@ Requer GTK 4.14 ou mais novo (Fedora: `gtk4-devel`; Ubuntu: `libgtk-4-dev`).
 cargo run --release --locked --manifest-path rust/Cargo.toml -p mai-desktop --bin mai-desktop
 ```
 
+Na Biblioteca, **Ordenar por** muda a ordem dos livros nas prateleiras, na grade e nos resultados de busca.
+Escolha os mais recentes, título, autor ou maior nota.
+
 Na primeira vez, a tela "Seu acervo" pede para criar um acervo novo (`~/.local/share/MAI/data/mai.db`) ou escolher
 um banco existente e conferir as pastas. Nada é aberto sozinho. A interface **não** migra a estrutura de um banco:
 se ele precisar de atualização, ela avisa e não altera nada. Arquivos adicionados são copiados para a pasta de

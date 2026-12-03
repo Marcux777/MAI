@@ -461,6 +461,9 @@ pub fn byline(book: &Book) -> String {
     parts.join(" · ")
 }
 
+mod order;
+pub use order::BookOrder;
+
 #[cfg(test)]
 mod presentation_tests {
     use super::*;
