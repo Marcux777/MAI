@@ -256,16 +256,21 @@ mod upgrade_tests {
         let home = tmp.path().canonicalize().unwrap().join("home");
         fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
         let dirs = AppDirs { config: home.join("config"), data: home.join("data"), home };
-        let config = Library::create(&dirs, dirs.default_db()).unwrap().config().clone();
-        edit(&config, "DROP INDEX idx_reading_edition; DROP TABLE reading;
-             INSERT INTO work(id, title) VALUES (1, 'Lido'); INSERT INTO edition(id, work_id, title, read_status) VALUES (1, 1, 'Lido', 'read');");
+        let library = Library::create(&dirs, dirs.default_db()).unwrap();
+        library
+            .pool()
+            .write_immediate(|conn| {
+                conn.execute_batch(
+                    "DROP INDEX idx_reading_edition; DROP TABLE reading;
+                     INSERT INTO work(id, title) VALUES (1, 'Lido');
+                     INSERT INTO edition(id, work_id, title, read_status) VALUES (1, 1, 'Lido', 'read');",
+                )
+                .map_err(|e| mai_core::ports::PortError::Storage(e.to_string()))
+            })
+            .unwrap();
+        let config = library.config().clone();
+        drop(library);
         (tmp, dirs, config)
-    }
-
-    fn edit(config: &LibraryConfig, sql: &str) {
-        let conn = rusqlite::Connection::open(&config.db_path).unwrap();
-        conn.execute_batch(sql).unwrap();
-        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
     }
 
     #[test]
@@ -292,12 +297,9 @@ mod upgrade_tests {
         let (library, backup) = Library::open_upgrading(&dirs, config.clone(), &plan, &backups).unwrap();
         assert!(backup.starts_with(&backups));
         assert_eq!(fs::metadata(&backup).unwrap().permissions().mode() & 0o777, 0o600);
-        // A cópia guarda o acervo como era: sem a tabela nova.
-        let copy = rusqlite::Connection::open(&backup).unwrap();
-        let tables: i64 = copy
-            .query_row("SELECT count(*) FROM sqlite_master WHERE name = 'reading'", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(tables, 0);
+        // A cópia guarda o acervo como era: ela mesma ainda pede a atualização.
+        let as_it_was = LibraryConfig { db_path: backup.clone(), ..config.clone() };
+        assert!(Library::upgrade_plan(&as_it_was).unwrap().is_some());
         // O acervo atualizado abre e traz o livro lido já na tabela nova.
         let (snapshot, statuses) = library.snapshot_with_reading_statuses().unwrap();
         assert_eq!(snapshot.books.len(), 1);
@@ -311,7 +313,10 @@ mod upgrade_tests {
     fn a_plan_is_void_once_the_library_changes() {
         let (_tmp, dirs, config) = old_library();
         let plan = Library::upgrade_plan(&config).unwrap().unwrap();
-        edit(&config, "INSERT INTO work(id, title) VALUES (2, 'Novo'); INSERT INTO edition(id, work_id, title) VALUES (2, 2, 'Novo');");
+        // Qualquer mudança no arquivo (aqui, a data) invalida o plano.
+        let file = fs::File::options().write(true).open(&config.db_path).unwrap();
+        file.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(86_400)).unwrap();
+        drop(file);
         let before = fs::read(&config.db_path).unwrap();
         let backups = dirs.default_backups();
         assert!(matches!(
