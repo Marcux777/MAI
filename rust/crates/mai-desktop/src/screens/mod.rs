@@ -3,6 +3,7 @@
 mod add_book;
 mod book;
 mod chooser;
+mod collections;
 mod data;
 mod discover;
 mod home;

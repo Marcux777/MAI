@@ -124,6 +124,12 @@ rust/target/release/mai-import <pasta-de-livros>
 rust/target/release/mai-api                      # API em http://127.0.0.1:8000
 ```
 
+### Estantes personalizadas
+
+Use **Gerenciar estantes** na Biblioteca para criar, renomear ou excluir estantes, inclusive dentro de outra estante.
+Na ficha, **Estantes deste livro** permite escolher várias. Excluir uma estante remove as subestantes e os vínculos,
+enquanto as edições e os arquivos permanecem no acervo.
+
 ## OCR (PDF escaneado)
 
 Para PDFs escaneados (sem texto selecionável), o MAI pode usar OCR para tentar extrair ISBN nas primeiras páginas:

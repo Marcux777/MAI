@@ -133,6 +133,13 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         chips.append(&chip(app, format!("#{tag} {total}"), Filter::Tag(tag), &filter));
     }
     header.append(&chips);
+    let manage = {
+        let app = Rc::clone(app);
+        button("Gerenciar estantes", &["chip"], move || super::collections::open(&app))
+    };
+    manage.set_widget_name("manage-shelves");
+    manage.set_halign(gtk::Align::Start);
+    header.append(&manage);
     header.append(&label(
         "Ainda não disponível: histórico de releituras e fila de leitura.",
         &["muted", "small"],
