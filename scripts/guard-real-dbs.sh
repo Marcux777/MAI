@@ -5,8 +5,9 @@
 # in the target is seen too. Absent files are recorded too.
 #   scripts/guard-real-dbs.sh before   # before G1
 #   scripts/guard-real-dbs.sh after    # after the last gate: exit 0 only if identical
-# Watched: $HOME/.mai/data/mai.db and <canonical repository>/var/data/mai.db, each with -wal, -shm
-# and -journal. The canonical repository is MAI_GUARD_REPO (absolute folder) when set; otherwise this
+# Watched: $HOME/.mai/data/mai.db, <canonical repository>/var/data/mai.db and the database of the
+# installed desktop (${XDG_DATA_HOME:-$HOME/.local/share}/MAI/data/mai.db, plus the `db_path` of
+# desktop.toml when it names another file), each with -wal, -shm and -journal. The canonical repository is MAI_GUARD_REPO (absolute folder) when set; otherwise this
 # checkout when it is a standalone repository, or the main working tree when it is a linked worktree.
 # From a CLONE (alternates, or an `origin` that is a local path) the canonical repository cannot be
 # known: exit 2 unless MAI_GUARD_REPO is set (it would otherwise watch only the clone's own database).
@@ -69,9 +70,25 @@ entry() {
     printf '%s absent\n' "$f"
   fi
 }
+# The database the installed desktop uses: the default one and, when `desktop.toml` names another,
+# that one too. Only the `db_path` line of the configuration is read (a path, not a secret).
+desktop_dbs() {
+  local default="${XDG_DATA_HOME:-$HOME/.local/share}/MAI/data/mai.db"
+  local config="${XDG_CONFIG_HOME:-$HOME/.config}/MAI/desktop.toml" chosen=
+  printf '%s\n' "$default"
+  if [ -f "$config" ]; then
+    chosen=$(sed -n 's/^[[:space:]]*db_path[[:space:]]*=[[:space:]]*"\(\/[^"]*\)"[[:space:]]*$/\1/p' "$config" | head -n 1)
+    if [ -n "$chosen" ] && [ "$chosen" != "$default" ]; then
+      printf '%s\n' "$chosen"
+    fi
+  fi
+}
 list() {
   printf 'repo %s\n' "$repo"
-  for db in "$HOME/.mai/data/mai.db" "$repo/var/data/mai.db"; do
+  {
+    printf '%s\n' "$HOME/.mai/data/mai.db" "$repo/var/data/mai.db"
+    desktop_dbs
+  } | awk '!seen[$0]++' | while IFS= read -r db; do
     for f in "$db" "$db-wal" "$db-shm" "$db-journal"; do
       entry "$f"
     done
