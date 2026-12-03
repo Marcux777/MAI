@@ -49,6 +49,11 @@ impl AppDirs {
     pub fn default_uploads(&self) -> PathBuf {
         self.data.join("uploads")
     }
+
+    /// Pasta padrão das cópias de segurança: ao lado da pasta do acervo, nunca dentro dela.
+    pub fn default_backups(&self) -> PathBuf {
+        self.data.join("backups")
+    }
 }
 
 /// Um acervo escolhido e as pastas em que a interface pode ler e importar.

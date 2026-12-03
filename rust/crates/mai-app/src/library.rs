@@ -110,6 +110,17 @@ impl std::fmt::Debug for Library {
     }
 }
 
+/// Resultado de [`Library::upgrade_plan`]. A autorização fica guardada aqui dentro e só serve
+/// para o acervo no estado em que foi lido.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpgradePlan {
+    /// Quantos itens da estrutura mudam (tabelas, índices, modo de gravação).
+    pub changes: usize,
+    /// Edições no acervo, para a pessoa reconhecer qual acervo é.
+    pub books: i64,
+    token: String,
+}
+
 /// Pedido sem autorização e sem pasta de backup, montado à mão: o ambiente nunca autoriza migração.
 fn request(db_path: &Path, create: bool) -> OpenRequest {
     OpenRequest {
@@ -162,6 +173,12 @@ impl Library {
 
     /// Abre um acervo existente, sem migrar nada.
     pub fn open(dirs: &AppDirs, config: LibraryConfig) -> Result<Self, AppError> {
+        Self::check_folders(dirs, &config)?;
+        let catalog = catalog::open(&request(&config.db_path, false))?;
+        Ok(Self::assemble(catalog, config))
+    }
+
+    fn check_folders(dirs: &AppDirs, config: &LibraryConfig) -> Result<(), AppError> {
         for dir in std::iter::once(&config.uploads_dir)
             .chain(&config.source_dirs)
             .chain(&config.library_dirs)
@@ -172,8 +189,50 @@ impl Library {
             }
             validate_folder(dir, &dirs.home)?;
         }
-        let catalog = catalog::open(&request(&config.db_path, false))?;
-        Ok(Self::assemble(catalog, config))
+        Ok(())
+    }
+
+    /// O que a atualização de estrutura mudaria neste acervo, lido por cópia: o acervo não é
+    /// aberto pelo SQLite nem alterado. `None` quando ele já está atualizado.
+    pub fn upgrade_plan(config: &LibraryConfig) -> Result<Option<UpgradePlan>, AppError> {
+        let inspection = catalog::check(&config.db_path, None)?;
+        if inspection.needs.is_empty() {
+            return Ok(None);
+        }
+        let books = inspection.counts.iter().find(|(table, _)| table == "edition").map_or(0, |(_, n)| *n);
+        Ok(Some(UpgradePlan { changes: inspection.needs.len(), books, token: inspection.token }))
+    }
+
+    /// Atualiza a estrutura do acervo e o abre, a pedido explícito da pessoa na tela. Antes de
+    /// qualquer mudança o catálogo grava e confere uma cópia de segurança em `backup_dir`; o plano
+    /// só vale para o acervo exatamente como estava quando foi lido (senão, nada muda).
+    /// Devolve também o caminho da cópia feita.
+    pub fn open_upgrading(
+        dirs: &AppDirs,
+        config: LibraryConfig,
+        plan: &UpgradePlan,
+        backup_dir: &Path,
+    ) -> Result<(Self, PathBuf), AppError> {
+        Self::check_folders(dirs, &config)?;
+        if backup_dir == dirs.default_backups() {
+            create_private_dir(backup_dir)?;
+        }
+        let asked = OpenRequest {
+            authorization: Some(plan.token.clone()),
+            backup_dir: Some(backup_dir.to_path_buf()),
+            ..request(&config.db_path, false)
+        };
+        let catalog = catalog::open(&asked).map_err(|e| {
+            let about_the_folder = [
+                catalog::DB_BACKUP_DIR_IS_DB_DIR.code,
+                catalog::DB_BACKUP_DIR_VOLATILE.code,
+                catalog::DB_DIR_INSECURE.code,
+                catalog::DB_PATH_SYMLINK.code,
+            ];
+            if about_the_folder.contains(&e.code) { AppError::Backup(e.code) } else { AppError::Catalog(e.code) }
+        })?;
+        let backup = catalog.backup.clone().ok_or(AppError::Catalog("db_migration_failed"))?;
+        Ok((Self::assemble(catalog, config), backup))
     }
 
     pub fn config(&self) -> &LibraryConfig {
@@ -182,5 +241,84 @@ impl Library {
 
     pub(crate) fn pool(&self) -> &Arc<DbPool> {
         &self.catalog.pool
+    }
+}
+
+#[cfg(test)]
+mod upgrade_tests {
+    use super::*;
+    use mai_core::reading::ReadingStatus;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+    /// Acervo no formato anterior aos cinco status (sem a tabela `reading`), com um livro lido.
+    fn old_library() -> (tempfile::TempDir, AppDirs, LibraryConfig) {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap().join("home");
+        fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+        let dirs = AppDirs { config: home.join("config"), data: home.join("data"), home };
+        let config = Library::create(&dirs, dirs.default_db()).unwrap().config().clone();
+        edit(&config, "DROP INDEX idx_reading_edition; DROP TABLE reading;
+             INSERT INTO work(id, title) VALUES (1, 'Lido'); INSERT INTO edition(id, work_id, title, read_status) VALUES (1, 1, 'Lido', 'read');");
+        (tmp, dirs, config)
+    }
+
+    fn edit(config: &LibraryConfig, sql: &str) {
+        let conn = rusqlite::Connection::open(&config.db_path).unwrap();
+        conn.execute_batch(sql).unwrap();
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+    }
+
+    #[test]
+    fn an_old_library_is_upgraded_only_on_request_with_a_backup_made_first() {
+        let (_tmp, dirs, config) = old_library();
+        assert!(matches!(
+            Library::open(&dirs, config.clone()),
+            Err(AppError::Catalog("db_upgrade_requires_authorization"))
+        ));
+        let plan = Library::upgrade_plan(&config).unwrap().unwrap();
+        assert!(plan.changes >= 1);
+        assert_eq!(plan.books, 1);
+        let before = fs::read(&config.db_path).unwrap();
+
+        // Pasta de cópia recusada: nada muda.
+        let db_dir = config.db_path.parent().unwrap().to_path_buf();
+        assert!(matches!(
+            Library::open_upgrading(&dirs, config.clone(), &plan, &db_dir),
+            Err(AppError::Backup("db_backup_dir_is_db_dir"))
+        ));
+        assert_eq!(fs::read(&config.db_path).unwrap(), before);
+
+        let backups = dirs.default_backups();
+        let (library, backup) = Library::open_upgrading(&dirs, config.clone(), &plan, &backups).unwrap();
+        assert!(backup.starts_with(&backups));
+        assert_eq!(fs::metadata(&backup).unwrap().permissions().mode() & 0o777, 0o600);
+        // A cópia guarda o acervo como era: sem a tabela nova.
+        let copy = rusqlite::Connection::open(&backup).unwrap();
+        let tables: i64 = copy
+            .query_row("SELECT count(*) FROM sqlite_master WHERE name = 'reading'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(tables, 0);
+        // O acervo atualizado abre e traz o livro lido já na tabela nova.
+        let (snapshot, statuses) = library.snapshot_with_reading_statuses().unwrap();
+        assert_eq!(snapshot.books.len(), 1);
+        assert_eq!(statuses.get(&1), Some(&ReadingStatus::Read));
+        drop(library);
+        assert_eq!(Library::upgrade_plan(&config), Ok(None));
+        assert!(Library::open(&dirs, config).is_ok());
+    }
+
+    #[test]
+    fn a_plan_is_void_once_the_library_changes() {
+        let (_tmp, dirs, config) = old_library();
+        let plan = Library::upgrade_plan(&config).unwrap().unwrap();
+        edit(&config, "INSERT INTO work(id, title) VALUES (2, 'Novo'); INSERT INTO edition(id, work_id, title) VALUES (2, 2, 'Novo');");
+        let before = fs::read(&config.db_path).unwrap();
+        let backups = dirs.default_backups();
+        assert!(matches!(
+            Library::open_upgrading(&dirs, config.clone(), &plan, &backups),
+            Err(AppError::Catalog("db_identity_mismatch"))
+        ));
+        assert_eq!(fs::read(&config.db_path).unwrap(), before);
+        assert_eq!(fs::read_dir(&backups).map(|d| d.count()).unwrap_or(0), 0, "sem cópia quando nada é feito");
     }
 }

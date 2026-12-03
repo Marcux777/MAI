@@ -1588,6 +1588,7 @@ dependencies = [
  "mai-runtime",
  "rusqlite",
  "serde",
+ "serde_json",
  "tempfile",
  "toml",
  "uuid",

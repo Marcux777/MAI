@@ -17,6 +17,7 @@ mai-extract = { path = "../mai-extract" }
 mai-providers = { path = "../mai-providers" }
 mai-runtime = { path = "../mai-runtime" }
 serde.workspace = true
+serde_json.workspace = true
 toml.workspace = true
 uuid.workspace = true
 

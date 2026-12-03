@@ -21,6 +21,10 @@ pub enum AppError {
     Io,
     Reconcile(&'static str),
     PreviewTemplate(String),
+    /// Código do catálogo numa cópia de segurança sob demanda.
+    Backup(&'static str),
+    Restore(&'static str),
+    Export(&'static str),
 }
 
 impl From<CatalogError> for AppError {
@@ -45,8 +49,13 @@ impl AppError {
                 "Acervo em uso por outro processo do MAI. Feche-o e tente de novo.".into()
             }
             Self::Catalog(code) if *code == catalog::DB_UPGRADE_REQUIRES_AUTHORIZATION.code => {
-                "Este acervo precisa de uma atualização de estrutura, que a interface ainda não faz. \
-                 Nada foi alterado. No terminal, rode `mai-init-db --check` com MAI_DB_PATH apontando para ele."
+                "Este acervo precisa de uma atualização de estrutura. Nada foi alterado. Use \"Atualizar \
+                 este acervo\" para fazê-la com uma cópia de segurança antes (ou, no terminal, \
+                 `mai-init-db --check` com MAI_DB_PATH apontando para ele)."
+                    .into()
+            }
+            Self::Catalog(code) if *code == catalog::DB_IDENTITY_MISMATCH.code => {
+                "O acervo mudou depois da conferência. Nada foi alterado. Confira de novo antes de atualizar."
                     .into()
             }
             Self::Catalog(code) if *code == catalog::DB_NOT_FOUND.code => {
@@ -79,6 +88,25 @@ impl AppError {
                  A importação ficou bloqueada."
             ),
             Self::PreviewTemplate(detail) => format!("Padrão de nome inválido. {detail}"),
+            Self::Backup(code) if *code == catalog::DB_BACKUP_DIR_IS_DB_DIR.code => {
+                "Escolha uma pasta fora da pasta do acervo. Nada foi gravado.".into()
+            }
+            Self::Backup(code) if *code == catalog::DB_BACKUP_DIR_VOLATILE.code => {
+                "Essa pasta fica na memória e some ao desligar. Escolha uma pasta em disco. Nada foi gravado.".into()
+            }
+            Self::Backup(code) if *code == catalog::DB_DIR_INSECURE.code => {
+                "A pasta da cópia precisa ser uma pasta real (sem atalho), sua e não gravável por outras contas. \
+                 Nada foi gravado."
+                    .into()
+            }
+            Self::Backup(code) if *code == catalog::DB_PATH_SYMLINK.code => {
+                "O caminho da pasta passa por um atalho (link). Escolha a pasta real. Nada foi gravado.".into()
+            }
+            Self::Backup(code) => {
+                format!("Não foi possível gravar a cópia de segurança ({code}). O acervo não foi alterado.")
+            }
+            Self::Restore(why) => format!("Não foi possível restaurar: {why}. Nenhum acervo foi alterado."),
+            Self::Export(why) => format!("Não foi possível exportar: {why}."),
         }
     }
 }

@@ -1087,6 +1087,24 @@ pub fn open(req: &OpenRequest) -> Result<LockedCatalog, CatalogError> {
     Ok(LockedCatalog { pool: Arc::new(pool), backup: backup_path })
 }
 
+// ------------------------------------------------------------------------- backup on demand
+
+/// Backup on demand of an OPEN catalogue: the verified procedure of the migration (a new `0600`
+/// file, outside the database folder, never on `tmpfs`, `integrity_check` on the result), read
+/// through a read-only connection of its own. The catalogue itself is never written.
+pub fn backup(pool: &DbPool, backup_dir: &Path) -> Result<PathBuf, CatalogError> {
+    if !backup_dir.is_absolute() {
+        return Err(DB_DIR_INSECURE);
+    }
+    let lock = pool.catalog_lock();
+    let path = validate_db_path(lock.path())?;
+    let (dir, name) = open_parent(&path)?;
+    let backup = validate_backup_dir(backup_dir, dir.as_fd())?;
+    let conn = schema::open_locked_connection(lock, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(storage)?;
+    let stem = Path::new(&name).file_stem().and_then(|s| s.to_str()).unwrap_or("mai");
+    verified_backup(&conn, &backup, stem)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
