@@ -20,7 +20,8 @@ project_env: {}
 # 28/11/2026 (limpeza dos testes): o teste real de pdftotext entra nas duas etapas cargo e os dois testes novos de
 # mai-desktop-core ganham piso: 195 + 118 + 1 = 314.
 # 28/11/2026 (correções, lote 1): +8 em cargo-test e +2 em cargo-test-failpoints: 203 + 120 + 1 = 324.
-min_assertions: 324
+# 06/12/2026 (segurança e privacidade, 29fd4a8; achado do VSDD Reviewer): pisos às contagens medidas: 255 + 120 + 1 = 376.
+min_assertions: 376
 # A: uma asserção de mai-core (unitária) e uma de teste interno de mai-runtime quebradas, ambas fora dos
 # congelados; compilam. Esperado: cargo-test=FAIL e cargo-test-failpoints=FAIL, listados em separado.
 fixture_a:
@@ -42,7 +43,7 @@ fixture_a:
     index 120b57e..1e1cf6e 100644
     --- a/rust/crates/mai-runtime/src/catalog.rs
     +++ b/rust/crates/mai-runtime/src/catalog.rs
-    @@ -1120,6 +1120,6 @@ mod tests {
+    @@ -1138,6 +1138,6 @@ mod tests {
                  assert!(is_network_fs(m));
              }
              assert!(!is_network_fs(0x9123_683E)); // btrfs
