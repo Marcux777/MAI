@@ -1,22 +1,31 @@
 name: release
 
+# Publicação em três jobs com permissões mínimas (SPEC-UPD R15, §8b):
+#   build   compila e monta os arquivos; lê o repositório e não tem segredo;
+#   sign    assina o manifesto no environment `release` (aprovação do dono); sem checkout, sem cargo, sem token;
+#   publish cria a release e anexa os arquivos; é o único que escreve no repositório.
+# Tags com "-" (pré-release) publicam só as notas: não assinam e não anexam binário.
+
 on:
   push:
     tags:
       - "v*.*.*"
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.manifest.outputs.sha256 }}
+      version: ${{ steps.version.outputs.version }}
     steps:
-      # A compilação e os testes não precisam da credencial de escrita no .git/config;
-      # a publicação recebe o token do próprio passo.
+      # A compilação e os testes não precisam da credencial de escrita no .git/config.
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -35,8 +44,10 @@ jobs:
           cargo fetch --locked --manifest-path rust/Cargo.toml
 
       - name: Validate version and changelog
+        id: version
         shell: bash
         run: |
+          set -euo pipefail
           tag="${GITHUB_REF_NAME}"
           version="${tag#v}"
           workspace=$(cargo metadata --format-version 1 --no-deps --offline --manifest-path rust/Cargo.toml |
@@ -53,6 +64,7 @@ jobs:
             echo "CHANGELOG.md missing section header starting with: ## [$version]" >&2
             exit 1
           fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Verify project
         env:
@@ -62,8 +74,173 @@ jobs:
           ./scripts/check-architecture
           ./scripts/verify-project
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+      # R2b: o ajuste de teste do atualizador não pode estar no binário de publicação.
+      - name: Check the test hooks are absent from the release build
+        shell: bash
+        run: |
+          set -euo pipefail
+          if cargo tree --locked --manifest-path rust/Cargo.toml -p mai-desktop -e features --edges normal |
+            grep -q 'update-test-hooks'; then
+            echo "update-test-hooks está ligada na compilação de publicação" >&2
+            exit 1
+          fi
+
+      # O canal de publicação liga a busca e a troca do executável; só este passo o define.
+      - name: Build release binary
+        if: ${{ !contains(github.ref_name, '-') }}
+        shell: bash
+        env:
+          MAI_UPDATE_CHANNEL: github
+        run: |
+          set -euo pipefail
+          # Controle negativo (R2b): com o canal e a feature de teste juntos a compilação tem de falhar.
+          if cargo check --locked --manifest-path rust/Cargo.toml -p mai-app --features update-test-hooks >/dev/null 2>&1; then
+            echo "a compilação com canal e update-test-hooks deveria falhar" >&2
+            exit 1
+          fi
+          cargo build --release --locked -p mai-desktop --manifest-path rust/Cargo.toml
+
+      - name: Build manifest and hash
+        id: manifest
+        if: ${{ !contains(github.ref_name, '-') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ steps.version.outputs.version }}"
+          binary=rust/target/release/mai-desktop
+          [[ "$("$binary" --version)" == "MAI $version" ]]
+          sha256=$(./scripts/release-manifest "$binary" "$GITHUB_REF_NAME" release_notes.md dist)
+          cp release_notes.md dist/release_notes.md
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Collect notes (pre-release)
+        if: ${{ contains(github.ref_name, '-') }}
+        run: |
+          mkdir dist
+          cp release_notes.md dist/release_notes.md
+
+      - name: Upload build files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          body_path: release_notes.md
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          name: release-build
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    needs: build
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions: {}
+    steps:
+      - name: Download build files
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-build
+          path: dist/
+
+      - name: Check what was built
+        shell: bash
+        env:
+          BUILD_SHA256: ${{ needs.build.outputs.sha256 }}
+          BUILD_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist
+          [[ "$GITHUB_REF_NAME" == "v$BUILD_VERSION" ]]
+          [[ "$(jq -r .version mai-update.json)" == "$BUILD_VERSION" ]]
+          [[ "$(jq -r .sha256 mai-update.json)" == "$BUILD_SHA256" ]]
+          [[ "$(sha256sum "mai-desktop-$BUILD_VERSION-linux-x86_64" | cut -d' ' -f1)" == "$BUILD_SHA256" ]]
+
+      # A chave pública que vale é a do arquivo no commit da tag; a derivada do segredo precisa estar nele.
+      - name: Sign the manifest
+        shell: bash
+        env:
+          MAI_RELEASE_SIGNING_KEY: ${{ secrets.MAI_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          allowed="$RUNNER_TEMP/mai-key-allowed.pub"
+          derived="$RUNNER_TEMP/mai-key-derived.pub"
+          curl --fail --silent --show-error --proto '=https' --tlsv1.2 \
+            "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/packaging/release-key.pub" \
+            --output "$allowed"
+          printf '%s\n' "$MAI_RELEASE_SIGNING_KEY" | openssl pkey -pubout -out "$derived"
+          mine=$(grep -v -- '-----' "$derived" | tr -d '\n')
+          awk '/^-----BEGIN PUBLIC KEY-----$/ { b = ""; on = 1; next }
+               /^-----END PUBLIC KEY-----$/ { print b; on = 0; next }
+               on { b = b $0 }' "$allowed" | grep -qxF "$mine"
+          printf '%s\n' "$MAI_RELEASE_SIGNING_KEY" |
+            openssl pkeyutl -sign -rawin -inkey /dev/stdin -in dist/mai-update.json -out dist/mai-update.json.sig
+          openssl pkeyutl -verify -rawin -pubin -inkey "$derived" \
+            -in dist/mai-update.json -sigfile dist/mai-update.json.sig
+          [[ "$(stat -c %s dist/mai-update.json.sig)" == 64 ]]
+
+      - name: Upload signature
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-signature
+          path: dist/mai-update.json.sig
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Remove key material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP"/mai-key*
+
+  publish:
+    needs: [build, sign]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign.result == 'success' || (needs.sign.result == 'skipped' && contains(github.ref_name, '-'))) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download build files
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-build
+          path: dist/
+
+      - name: Download signature
+        if: ${{ !contains(github.ref_name, '-') }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-signature
+          path: dist/
+
+      - name: Check the hash again
+        if: ${{ !contains(github.ref_name, '-') }}
+        shell: bash
+        env:
+          BUILD_SHA256: ${{ needs.build.outputs.sha256 }}
+          BUILD_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist
+          [[ "$GITHUB_REF_NAME" == "v$BUILD_VERSION" ]]
+          [[ "$(jq -r .sha256 mai-update.json)" == "$BUILD_SHA256" ]]
+          [[ "$(sha256sum "mai-desktop-$BUILD_VERSION-linux-x86_64" | cut -d' ' -f1)" == "$BUILD_SHA256" ]]
+          [[ "$(stat -c %s mai-update.json.sig)" == 64 ]]
+
+      - name: Publish GitHub Release
+        if: ${{ !contains(github.ref_name, '-') }}
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          body_path: dist/release_notes.md
+          prerelease: false
+          fail_on_unmatched_files: true
+          files: |
+            dist/mai-desktop-${{ needs.build.outputs.version }}-linux-x86_64
+            dist/mai-update.json
+            dist/mai-update.json.sig
+
+      - name: Publish GitHub pre-release (notes only)
+        if: ${{ contains(github.ref_name, '-') }}
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          body_path: dist/release_notes.md
+          prerelease: true

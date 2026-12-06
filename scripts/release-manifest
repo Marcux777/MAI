@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Monta os arquivos de uma release da MAI para o atualizador (SPEC-UPD R15, R15c): o binário com o nome publicado,
+# o manifesto `mai-update.json` (o que a assinatura cobre) e o SHA-256 do binário.
+#
+# Uso:  scripts/release-manifest <binário> <tag vX.Y.Z> <notas.md> <pasta de saída nova ou vazia>
+#       scripts/release-manifest --self-test
+# Saída padrão: só o SHA-256 do binário (hex). Mensagens vão para o erro padrão.
+# Precisa de bash, jq e sha256sum. Sem rede, sem chave e sem escrever fora da pasta de saída.
+set -euo pipefail
+export LC_ALL=C.UTF-8
+
+SCHEMA="mai-update/1"
+TARGET="x86_64-unknown-linux-gnu"
+MAX_BYTES=$((64 * 1024 * 1024))
+
+die() {
+  echo "release-manifest: $*" >&2
+  exit 1
+}
+
+# Texto simples das novidades: a seção do CHANGELOG sem o título da versão, sem títulos (#) e sem linhas vazias;
+# marcadores "- " e "* " saem; sem controle, formato nem separadores de linha (Cc, Cf, U+2028, U+2029);
+# no máximo 8 linhas e 600 caracteres (SPEC-UPD §3, m6).
+plain_notes() {
+  jq -Rrs '
+    split("\n")
+    | map(select(length > 0))
+    | .[1:]
+    | map(select(startswith("#") | not))
+    | map(sub("^[-*] +"; ""))
+    | map(gsub("\t"; " "))
+    | map(gsub("[\\p{Cc}\\p{Cf}  ]"; ""))
+    | map(gsub("^ +| +$"; ""))
+    | map(select(length > 0))
+    | .[0:8]
+    | join("\n")
+    | .[0:600]
+    | gsub("\n$"; "")
+  ' "$1"
+}
+
+build() {
+  local binary=$1 tag=$2 notes=$3 out=$4
+  [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || die "tag fora do formato vX.Y.Z: $tag"
+  local version=${tag#v}
+  [[ -f $binary && ! -L $binary ]] || die "binário ausente ou link: $binary"
+  [[ -f $notes ]] || die "notas ausentes: $notes"
+  local size
+  size=$(stat -c %s -- "$binary")
+  ((size > 0 && size <= MAX_BYTES)) || die "tamanho do binário fora de 1..$MAX_BYTES: $size"
+  # A seção da versão no CHANGELOG precisa existir e ter algum texto.
+  grep -q -F "## [$version]" "$notes" || die "as notas não têm a seção da versão $version"
+
+  local text
+  text=$(plain_notes "$notes")
+  [[ -n $text ]] || die "as notas da versão $version ficaram vazias"
+
+  if [[ -e $out ]]; then
+    [[ -d $out && -z $(ls -A -- "$out") ]] || die "a pasta de saída já existe e não está vazia: $out"
+  else
+    mkdir -p -- "$out"
+  fi
+  local name="mai-desktop-$version-linux-x86_64"
+  local sha
+  sha=$(sha256sum -- "$binary" | cut -d' ' -f1)
+  cp -- "$binary" "$out/$name"
+  chmod 0755 "$out/$name"
+  jq -nc \
+    --arg schema "$SCHEMA" --arg version "$version" --arg target "$TARGET" --arg name "$name" \
+    --argjson size "$size" --arg sha256 "$sha" --arg notes "$text" \
+    '{schema: $schema, version: $version, target: $target, name: $name, size: $size, sha256: $sha256, notes: $notes}' \
+    >"$out/mai-update.json"
+  printf '%s\n' "$sha"
+}
+
+# `dir` é global de propósito: o trap de saída roda depois que a função retorna.
+self_test() {
+  dir=$(mktemp -d)
+  trap 'rm -rf -- "$dir"' EXIT
+  printf 'binario falso' >"$dir/mai-desktop"
+  printf '## [1.2.3] - 2026-01-01\n\n### Added\n- Primeira.\n* Segunda\twith tab \xe2\x80\xae bidi.\n' >"$dir/notes.md"
+  local sha
+  sha=$(build "$dir/mai-desktop" v1.2.3 "$dir/notes.md" "$dir/out")
+  [[ $sha == "$(sha256sum "$dir/mai-desktop" | cut -d' ' -f1)" ]] || die "self-test: sha256 diferente"
+  jq -e --arg sha "$sha" '
+      .schema == "mai-update/1" and .version == "1.2.3" and .target == "x86_64-unknown-linux-gnu"
+      and .name == "mai-desktop-1.2.3-linux-x86_64" and .size == 13 and .sha256 == $sha
+      and .notes == "Primeira.\nSegunda with tab  bidi."' "$dir/out/mai-update.json" >/dev/null ||
+    die "self-test: manifesto fora do esperado"
+  cmp -s "$dir/mai-desktop" "$dir/out/mai-desktop-1.2.3-linux-x86_64" || die "self-test: binário diferente"
+  if (build "$dir/mai-desktop" v1.2 "$dir/notes.md" "$dir/out2") 2>/dev/null; then die "self-test: aceitou tag ruim"; fi
+  if (build "$dir/mai-desktop" v1.2.3 "$dir/notes.md" "$dir/out") 2>/dev/null; then die "self-test: reaproveitou pasta usada"; fi
+  echo "release-manifest: self-test ok" >&2
+}
+
+main() {
+  if [[ ${1:-} == --self-test ]]; then
+    self_test
+    exit 0
+  fi
+  [[ $# -eq 4 ]] || die "uso: release-manifest <binário> <tag vX.Y.Z> <notas.md> <pasta de saída>"
+  build "$@"
+}
+
+main "$@"
