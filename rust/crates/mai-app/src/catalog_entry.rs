@@ -33,7 +33,7 @@ pub struct LookupResults {
     pub partial: bool,
 }
 
-fn optional_text(text: &str) -> Option<String> {
+pub(crate) fn optional_text(text: &str) -> Option<String> {
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
 }
@@ -54,32 +54,39 @@ pub(crate) fn legacy_isbn10(canonical: &str) -> Option<String> {
     Some(format!("{stem}{suffix}"))
 }
 
+/// Confere o formulário. Devolve o título sem espaços nas pontas e o ISBN canônico, se informado.
+pub(crate) fn checked_draft(draft: &BookDraft) -> Result<(String, Option<String>), AppError> {
+    let title = draft.title.trim();
+    if title.is_empty() {
+        return Err(AppError::BookInput("Informe o título do livro."));
+    }
+    // Os mesmos limites dos campos da tela, para quem chama o serviço por outro caminho.
+    let fits = |text: &str, max: usize| text.chars().count() <= max && !text.chars().any(char::is_control);
+    if !fits(title, 400)
+        || !fits(draft.publisher.trim(), 200)
+        || !fits(draft.language.trim(), 32)
+        || draft.authors.len() > 50
+        || draft.authors.iter().any(|name| !fits(name.trim(), 400))
+    {
+        return Err(AppError::BookInput("Um dos campos é longo demais ou tem caracteres de controle."));
+    }
+    if draft.year.is_some_and(|year| !(1..=9999).contains(&year)) {
+        return Err(AppError::BookInput("Informe um ano entre 1 e 9999 ou deixe o campo em branco."));
+    }
+    if draft.pages.is_some_and(|pages| pages < 1) {
+        return Err(AppError::BookInput("Informe um número positivo de páginas ou deixe o campo em branco."));
+    }
+    let isbn = optional_text(&draft.isbn).map(|text| {
+        catalogue_isbn(&text).ok_or(AppError::BookInput("Informe um ISBN de 10 ou 13 dígitos válido."))
+    }).transpose()?;
+    Ok((title.to_owned(), isbn))
+}
+
 impl Library {
     /// Persiste a edição e seu índice juntos, sem importar arquivo nem consultar a rede.
     pub fn register_book(&self, draft: BookDraft) -> Result<i64, AppError> {
-        let title = draft.title.trim();
-        if title.is_empty() {
-            return Err(AppError::BookInput("Informe o título do livro."));
-        }
-        // Os mesmos limites dos campos da tela, para quem chama o serviço por outro caminho.
-        let fits = |text: &str, max: usize| text.chars().count() <= max && !text.chars().any(char::is_control);
-        if !fits(title, 400)
-            || !fits(draft.publisher.trim(), 200)
-            || !fits(draft.language.trim(), 32)
-            || draft.authors.len() > 50
-            || draft.authors.iter().any(|name| !fits(name.trim(), 400))
-        {
-            return Err(AppError::BookInput("Um dos campos é longo demais ou tem caracteres de controle."));
-        }
-        if draft.year.is_some_and(|year| !(1..=9999).contains(&year)) {
-            return Err(AppError::BookInput("Informe um ano entre 1 e 9999 ou deixe o campo em branco."));
-        }
-        if draft.pages.is_some_and(|pages| pages < 1) {
-            return Err(AppError::BookInput("Informe um número positivo de páginas ou deixe o campo em branco."));
-        }
-        let isbn = optional_text(&draft.isbn).map(|text| {
-            catalogue_isbn(&text).ok_or(AppError::BookInput("Informe um ISBN de 10 ou 13 dígitos válido."))
-        }).transpose()?;
+        let (title, isbn) = checked_draft(&draft)?;
+        let title = title.as_str();
         let patch = BookPatch {
             authors: Some(draft.authors),
             identifiers: isbn.as_ref().map(|code| vec![("ISBN13".into(), code.clone())]),

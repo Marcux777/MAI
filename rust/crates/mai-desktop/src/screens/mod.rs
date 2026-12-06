@@ -10,9 +10,11 @@ mod discover;
 mod home;
 mod insights;
 mod library;
+mod merge;
 mod organize_preview;
 pub(crate) mod organize_run;
 mod quick;
+mod review;
 mod safekeeping;
 pub(crate) mod update;
 

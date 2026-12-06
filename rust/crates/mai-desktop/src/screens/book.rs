@@ -62,6 +62,14 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     }
     actions.append(&widgets::tag("Estante", &["muted", "small"]));
     actions.append(&super::cover::menu(app, &detail, book.cover_path.is_some()));
+    {
+        let handle = Rc::clone(app);
+        let merge = button(mai_desktop_core::review::texts(app.language()).merge_with, &[], move || {
+            super::merge::open(&handle, id, Rc::new(|| {}));
+        });
+        merge.set_widget_name("book-merge");
+        actions.append(&merge);
+    }
     // Mantém as posições das duas opções que a ficha já oferecia.
     const STATUSES: [ReadingStatus; 5] = [
         ReadingStatus::WantToRead, ReadingStatus::Read, ReadingStatus::Reading,

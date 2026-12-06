@@ -3,6 +3,7 @@ use std::rc::Rc;
 use gtk4 as gtk;
 use gtk::prelude::*;
 use mai_desktop_core::organize as words;
+use mai_desktop_core::review as review_words;
 use mai_desktop_core::update::{check_option_texts, internet_note};
 use mai_desktop_core::{self as core, Snapshot};
 
@@ -166,6 +167,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     organize.append(&preview);
     organize.append(&organizations(app));
     column.append(&organize);
+    column.append(&review_panel(app));
 
     column.append(&label("Próximas etapas", &["h2"]));
     column.append(&widgets::soon_grid(
@@ -173,7 +175,6 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
             ("Trazer seu histórico", "CSV do Goodreads ou do Skoob."),
             ("Quando estiver online", "Lançamentos, recomendações e capas do Open Library."),
             ("Lembretes", "Aviso quando um livro em leitura ficar parado."),
-            ("Revisão", "Confirmar identificações com pontuação intermediária."),
         ],
         3,
     ));
@@ -250,4 +251,19 @@ fn organizations(app: &Rc<App>) -> gtk::Box {
         list.append(&row);
     }
     list
+}
+
+/// "Revisão": os livros com pontuação intermediária que esperam uma decisão (P3.1).
+fn review_panel(app: &Rc<App>) -> gtk::Box {
+    let texts = review_words::texts(app.language());
+    let count = app.state.borrow().review_pending;
+    let panel = panel(texts.title);
+    panel.set_widget_name("review-panel");
+    panel.append(&label(texts.empty, &["muted"]));
+    let handle = Rc::clone(app);
+    let open = button(&review_words::pending_label(app.language(), count), &["primary"], move || super::review::open(&handle));
+    open.set_widget_name("open-review");
+    open.set_halign(gtk::Align::Start);
+    panel.append(&open);
+    panel
 }

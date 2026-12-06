@@ -28,6 +28,8 @@ pub enum AppError {
     Restore(&'static str),
     Export(&'static str),
     Cover(crate::CoverRefusal),
+    /// Mesclagem recusada ou sem a cópia de segurança; nada foi alterado.
+    Merge(crate::MergeRefusal),
 }
 
 impl From<CatalogError> for AppError {
@@ -95,6 +97,7 @@ impl AppError {
                 "Há uma organização de arquivos interrompida que não pôde ser reparada ({code}). \
                  A importação e o organizador ficaram bloqueados."
             ),
+            Self::Merge(refusal) => refusal.message().into(),
             Self::Organize(code) => format!(
                 "Não foi possível concluir a organização ({code}). Nenhum arquivo foi sobrescrito; \
                  o que já foi movido continua desfazível em Dados."

@@ -2,13 +2,12 @@ use std::collections::BTreeMap;
 
 use axum::extract::State;
 use axum::Json;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
-use mai_core::domain::{BookPatch, Candidate, LocalMetadata};
+use mai_core::domain::{Candidate, LocalMetadata};
 use mai_core::matching::{reconcile, score_candidate};
 use mai_core::ports::{BookRepository, MetadataProvider, PortError};
-use mai_db::fts::FtsIndexer;
 use mai_db::SqliteBookRepository;
 
 use crate::middleware::RequireAdminAuth;
@@ -175,85 +174,8 @@ pub fn apply_candidate_to_db(
     cand: &Candidate,
     score: f64,
 ) -> Result<(), ApiError> {
-    let identifiers: Vec<(String, String)> = cand
-        .ids
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    let patch = BookPatch {
-        title: cand.title.clone(),
-        subtitle: None,
-        publisher: cand.publisher.clone(),
-        pub_year: cand.year,
-        pages: cand.pages,
-        language: cand.language.clone(),
-        description: None,
-        rating: None,
-        read_status: None,
-        authors: if cand.authors.is_empty() {
-            None
-        } else {
-            Some(cand.authors.clone())
-        },
-        tags: if cand.categories.is_empty() {
-            None
-        } else {
-            Some(cand.categories.clone())
-        },
-        identifiers: if identifiers.is_empty() {
-            None
-        } else {
-            Some(identifiers)
-        },
-        series: cand.series.clone().map(Some),
-        series_position: cand.series_position.map(Some),
-    };
-    SqliteBookRepository::new(pool)
-        .update_edition(edition_id, &patch)
-        .map_err(ApiError::from)?;
-
-    let remote_id = cand.ids.values().next().cloned();
-    let payload_json = cand
-        .payload_json
-        .clone()
-        .unwrap_or_else(|| "{}".to_string());
-    let source = cand.source.clone();
-
-    pool.write_immediate(|conn| {
-        if let Some(ref cover) = cand.cover_url {
-            conn.execute(
-                "UPDATE edition SET cover_url = COALESCE(cover_url, ?1) WHERE id = ?2",
-                params![cover, edition_id],
-            )
-            .map_err(|e| PortError::Storage(e.to_string()))?;
-        }
-        let existing: Option<i64> = conn
-            .query_row(
-                "SELECT id FROM provider_hit WHERE edition_id = ?1 AND provider = ?2 LIMIT 1",
-                params![edition_id, &source],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| PortError::Storage(e.to_string()))?;
-        if let Some(hid) = existing {
-            conn.execute(
-                "UPDATE provider_hit SET remote_id = ?1, payload_json = ?2, score = ?3, fetched_at = CURRENT_TIMESTAMP WHERE id = ?4",
-                params![remote_id, payload_json, score, hid],
-            )
-            .map_err(|e| PortError::Storage(e.to_string()))?;
-        } else {
-            conn.execute(
-                "INSERT INTO provider_hit(edition_id, provider, remote_id, payload_json, score) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![edition_id, &source, remote_id, payload_json, score],
-            )
-            .map_err(|e| PortError::Storage(e.to_string()))?;
-        }
-        FtsIndexer::upsert_for_edition_tx(conn, edition_id)?;
-        Ok(())
-    })
-    .map_err(ApiError::from)?;
-
-    Ok(())
+    pool.write_immediate(|conn| mai_db::books::apply_candidate_tx(conn, edition_id, cand, score))
+        .map_err(ApiError::from)
 }
 
 fn record_identify_and_events(

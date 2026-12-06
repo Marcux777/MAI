@@ -316,7 +316,7 @@ impl Library {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use mai_core::ports::PortError;
     use rusqlite::params;
@@ -324,7 +324,7 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     /// Imagem mínima com as dimensões pedidas (só o cabeçalho que `image_dimensions` lê) e uma marca que muda o hash.
-    fn png(width: u32, height: u32, mark: u8) -> Vec<u8> {
+    pub(crate) fn png(width: u32, height: u32, mark: u8) -> Vec<u8> {
         let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
         bytes.extend_from_slice(&width.to_be_bytes());
         bytes.extend_from_slice(&height.to_be_bytes());

@@ -1,16 +1,11 @@
-use std::collections::BTreeMap;
-
 use axum::extract::{Query, State};
 use axum::Json;
-use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use mai_core::domain::Candidate;
-use mai_core::ports::PortError;
+use mai_db::books::{resolve_review_tx, ReviewChoice};
 use mai_db::SqliteBookRepository;
 
 use crate::middleware::{Redactor, RequireAdminAuth};
-use crate::routes::providers::apply_candidate_to_db;
 use crate::security::ApiError;
 use crate::state::AppState;
 
@@ -132,118 +127,18 @@ pub async fn review_resolve(
     let edition_id = body.edition_id;
 
     let resp = tokio::task::spawn_blocking(move || -> Result<ReviewResolveResponse, ApiError> {
-        let candidates_json: Option<String> = pool
-            .read(|conn| {
-                conn.query_row(
-                    "SELECT candidates_json FROM identify_result WHERE edition_id = ?1",
-                    params![edition_id],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(|e| PortError::Storage(e.to_string()))
-            })
+        let choice = if body.reject {
+            ReviewChoice::Reject
+        } else {
+            ReviewChoice::Candidate(body.candidate_index.unwrap_or(0))
+        };
+        let resolved = pool
+            .write_immediate(|conn| resolve_review_tx(conn, edition_id, choice))
             .map_err(ApiError::from)?;
-
-        let Some(raw_json) = candidates_json else {
-            return Err(ApiError::not_found("Revisão não encontrada para esta edição"));
-        };
-
-        if body.reject {
-            pool.write_immediate(|conn| {
-                conn.execute(
-                    "UPDATE identify_result SET auto_accepted = 1, chosen_provider = 'rejected' WHERE edition_id = ?1",
-                    params![edition_id],
-                )
-                .map_err(|e| PortError::Storage(e.to_string()))?;
-                Ok(())
-            })
-            .map_err(ApiError::from)?;
-            return Ok(ReviewResolveResponse {
-                edition_id,
-                status: "rejected".to_string(),
-                provider: None,
-            });
-        }
-
-        let cands: Vec<serde_json::Value> = serde_json::from_str(&raw_json)
-            .map_err(|_| ApiError::bad_request("candidates_json inválido"))?;
-        let idx = body.candidate_index.unwrap_or(0);
-        let Some(chosen_raw) = cands.get(idx) else {
-            return Err(ApiError::bad_request("candidate_index fora do intervalo"));
-        };
-        let chosen_norm = mai_core::domain::normalize_candidate_entry(chosen_raw);
-        let chosen_val = &chosen_norm;
-
-        let provider = chosen_val
-            .get("provider")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unknown")
-            .to_string();
-        let score = chosen_val
-            .get("score")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(1.0);
-        let ids: BTreeMap<String, String> = chosen_val
-            .get("ids")
-            .and_then(|v| v.as_object())
-            .map(|m| {
-                m.iter()
-                    .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let authors: Vec<String> = chosen_val
-            .get("authors")
-            .and_then(|v| v.as_array())
-            .map(|a| {
-                a.iter()
-                    .filter_map(|x| x.as_str().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let categories: Vec<String> = chosen_val
-            .get("categories")
-            .and_then(|v| v.as_array())
-            .map(|a| {
-                a.iter()
-                    .filter_map(|x| x.as_str().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        let cand = Candidate {
-            source: provider.clone(),
-            title: chosen_val.get("title").and_then(|v| v.as_str()).map(String::from),
-            authors,
-            year: chosen_val.get("year").and_then(|v| v.as_i64()).map(|n| n as i32),
-            publisher: chosen_val.get("publisher").and_then(|v| v.as_str()).map(String::from),
-            language: chosen_val.get("language").and_then(|v| v.as_str()).map(String::from),
-            ids,
-            cover_url: chosen_val.get("cover_url").and_then(|v| v.as_str()).map(String::from),
-            pages: chosen_val.get("pages").and_then(|v| v.as_i64()).map(|n| n as i32),
-            author_ids: BTreeMap::new(),
-            categories,
-            series: chosen_val.get("series").and_then(|v| v.as_str()).map(String::from),
-            series_position: chosen_val.get("series_position").and_then(|v| v.as_f64()),
-            payload_json: chosen_val.get("payload").map(|v| v.to_string()),
-        };
-
-        apply_candidate_to_db(&pool, edition_id, &cand, score)?;
-
-        pool.write_immediate(|conn| {
-            conn.execute(
-                "UPDATE identify_result SET auto_accepted = 1, chosen_provider = ?1 WHERE edition_id = ?2",
-                params![&provider, edition_id],
-            )
-            .map_err(|e| PortError::Storage(e.to_string()))?;
-            Ok(())
-        })
-        .map_err(ApiError::from)?;
-
         Ok(ReviewResolveResponse {
             edition_id,
-            status: "accepted".to_string(),
-            provider: Some(provider),
+            status: resolved.status.to_string(),
+            provider: resolved.provider,
         })
     })
     .await

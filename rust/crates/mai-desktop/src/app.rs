@@ -97,6 +97,8 @@ pub(crate) struct State {
     pub organizer: OrganizerGate,
     /// "Organizações feitas": as últimas dez, relidas a cada `refresh`.
     pub organizations: Vec<OrganizationRecord>,
+    /// Livros esperando revisão manual (o número que Dados mostra).
+    pub review_pending: i64,
 }
 
 pub struct App {
@@ -232,6 +234,7 @@ impl App {
                 update: None,
                 organizer: OrganizerGate::default(),
                 organizations: Vec::new(),
+                review_pending: 0,
             }),
             css,
             topbar,
@@ -551,19 +554,21 @@ impl App {
                 let found = (!search.is_empty()).then(|| library.search(&search)).transpose()?;
                 let (snapshot, statuses) = library.snapshot_with_reading_statuses()?;
                 let history = library.organization_history().unwrap_or_default();
-                Ok::<_, mai_app::AppError>((snapshot, statuses, found, history))
+                let pending = library.review_pending().unwrap_or(0);
+                Ok::<_, mai_app::AppError>((snapshot, statuses, found, history, pending))
             })
             .await;
             if !app.load.borrow().is_current(ticket) {
                 return;
             }
             match read {
-                Ok(Ok((snapshot, statuses, found, history))) => {
+                Ok(Ok((snapshot, statuses, found, history, pending))) => {
                     {
                         let mut state = app.state.borrow_mut();
                         state.snapshot = Some(Rc::new(snapshot));
                         state.reading_statuses = Rc::new(statuses);
                         state.organizations = history;
+                        state.review_pending = pending;
                         if !state.search.is_empty() && found.is_some() {
                             state.found = found;
                         }

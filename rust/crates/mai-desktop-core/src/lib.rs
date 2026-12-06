@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub mod cover;
 pub mod organize;
+pub mod review;
 pub mod update;
 
 pub use mai_app::{Book, Collection, ReadingStatuses, Snapshot};

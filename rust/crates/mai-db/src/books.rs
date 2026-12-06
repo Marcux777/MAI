@@ -1132,3 +1132,586 @@ fn clean_strings(values: &[String]) -> Vec<String> {
     }
     out
 }
+
+// ---------------------------------------------------------------------------------------------
+// Revisão manual e mesclagem (SPEC P3). Todas as funções `_tx` rodam dentro da transação do chamador
+// (`DbPool::write_immediate`): qualquer erro desfaz tudo.
+// ---------------------------------------------------------------------------------------------
+
+/// Aplica um candidato escolhido (dados da edição, `cover_url` se vazio, `provider_hit`, busca) numa transação só.
+/// É o que a rota de provedores e a de revisão usavam em passos separados.
+pub fn apply_candidate_tx(
+    conn: &Connection,
+    edition_id: i64,
+    cand: &mai_core::domain::Candidate,
+    score: f64,
+) -> Result<(), PortError> {
+    let identifiers: Vec<(String, String)> =
+        cand.ids.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let patch = BookPatch {
+        title: cand.title.clone(),
+        publisher: cand.publisher.clone(),
+        pub_year: cand.year,
+        pages: cand.pages,
+        language: cand.language.clone(),
+        authors: (!cand.authors.is_empty()).then(|| cand.authors.clone()),
+        tags: (!cand.categories.is_empty()).then(|| cand.categories.clone()),
+        identifiers: (!identifiers.is_empty()).then_some(identifiers),
+        series: cand.series.clone().map(Some),
+        series_position: cand.series_position.map(Some),
+        ..Default::default()
+    };
+    update_edition_tx(conn, edition_id, &patch)?;
+
+    let remote_id = cand.ids.values().next().cloned();
+    let payload_json = cand.payload_json.clone().unwrap_or_else(|| "{}".to_string());
+    if let Some(ref cover) = cand.cover_url {
+        conn.execute(
+            "UPDATE edition SET cover_url = COALESCE(cover_url, ?1) WHERE id = ?2",
+            params![cover, edition_id],
+        )
+        .map_err(|e| PortError::Storage(e.to_string()))?;
+    }
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM provider_hit WHERE edition_id = ?1 AND provider = ?2 LIMIT 1",
+            params![edition_id, &cand.source],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| PortError::Storage(e.to_string()))?;
+    if let Some(hit_id) = existing {
+        conn.execute(
+            "UPDATE provider_hit SET remote_id = ?1, payload_json = ?2, score = ?3, fetched_at = CURRENT_TIMESTAMP WHERE id = ?4",
+            params![remote_id, payload_json, score, hit_id],
+        )
+        .map_err(|e| PortError::Storage(e.to_string()))?;
+    } else {
+        conn.execute(
+            "INSERT INTO provider_hit(edition_id, provider, remote_id, payload_json, score) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![edition_id, &cand.source, remote_id, payload_json, score],
+        )
+        .map_err(|e| PortError::Storage(e.to_string()))?;
+    }
+    FtsIndexer::upsert_for_edition_tx(conn, edition_id)
+}
+
+/// O que se faz com um item da fila de revisão.
+#[derive(Debug, Clone, Copy)]
+pub enum ReviewChoice<'a> {
+    /// Candidato de `identify_result.candidates_json`, pelo índice.
+    Candidate(usize),
+    /// Recusa todos: o item sai da fila e o livro fica como está.
+    Reject,
+    /// Correção à mão: o patch é aplicado e o item sai da fila com `chosen_provider = 'manual'`.
+    Manual(&'a BookPatch),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewResolved {
+    /// `accepted`, `rejected` ou `manual`.
+    pub status: &'static str,
+    pub provider: Option<String>,
+}
+
+fn candidate_from_json(value: &serde_json::Value) -> mai_core::domain::Candidate {
+    let text = |key: &str| value.get(key).and_then(|v| v.as_str()).map(String::from);
+    let list = |key: &str| -> Vec<String> {
+        value
+            .get(key)
+            .and_then(|v| v.as_array())
+            .map(|items| items.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+            .unwrap_or_default()
+    };
+    mai_core::domain::Candidate {
+        source: text("provider").unwrap_or_else(|| "unknown".to_string()),
+        title: text("title"),
+        authors: list("authors"),
+        year: value.get("year").and_then(|v| v.as_i64()).map(|n| n as i32),
+        publisher: text("publisher"),
+        language: text("language"),
+        ids: value
+            .get("ids")
+            .and_then(|v| v.as_object())
+            .map(|m| m.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect())
+            .unwrap_or_default(),
+        cover_url: text("cover_url"),
+        pages: value.get("pages").and_then(|v| v.as_i64()).map(|n| n as i32),
+        author_ids: Default::default(),
+        categories: list("categories"),
+        series: text("series"),
+        series_position: value.get("series_position").and_then(|v| v.as_f64()),
+        payload_json: value.get("payload").map(|v| v.to_string()),
+    }
+}
+
+/// Resolve um item da fila de revisão numa transação só. Erros que não mudam nada: `NotFound` (sem item) e
+/// `InvalidInput` (candidatos ilegíveis ou índice fora da lista).
+pub fn resolve_review_tx(
+    conn: &Connection,
+    edition_id: i64,
+    choice: ReviewChoice<'_>,
+) -> Result<ReviewResolved, PortError> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT candidates_json FROM identify_result WHERE edition_id = ?1",
+            params![edition_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| PortError::Storage(e.to_string()))?;
+    let Some(raw) = raw else {
+        return Err(PortError::NotFound("Revisão não encontrada para esta edição".into()));
+    };
+    let mark = |provider: &str| -> Result<(), PortError> {
+        conn.execute(
+            "UPDATE identify_result SET auto_accepted = 1, chosen_provider = ?1 WHERE edition_id = ?2",
+            params![provider, edition_id],
+        )
+        .map(|_| ())
+        .map_err(|e| PortError::Storage(e.to_string()))
+    };
+    match choice {
+        ReviewChoice::Reject => {
+            mark("rejected")?;
+            Ok(ReviewResolved { status: "rejected", provider: None })
+        }
+        ReviewChoice::Manual(patch) => {
+            update_edition_tx(conn, edition_id, patch)?;
+            mark("manual")?;
+            Ok(ReviewResolved { status: "manual", provider: None })
+        }
+        ReviewChoice::Candidate(index) => {
+            let candidates: Vec<serde_json::Value> = serde_json::from_str(&raw)
+                .map_err(|_| PortError::InvalidInput("candidates_json inválido".into()))?;
+            let Some(chosen) = candidates.get(index) else {
+                return Err(PortError::InvalidInput("candidate_index fora do intervalo".into()));
+            };
+            let chosen = mai_core::domain::normalize_candidate_entry(chosen);
+            let score = chosen.get("score").and_then(|v| v.as_f64()).unwrap_or(1.0);
+            let candidate = candidate_from_json(&chosen);
+            apply_candidate_tx(conn, edition_id, &candidate, score)?;
+            mark(&candidate.source)?;
+            Ok(ReviewResolved { status: "accepted", provider: Some(candidate.source) })
+        }
+    }
+}
+
+/// O que a mesclagem moveu, para a tela contar.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MergeSummary {
+    pub files: usize,
+    pub readings: usize,
+    pub identifiers: usize,
+    pub work_deleted: bool,
+}
+
+fn storage(e: rusqlite::Error) -> PortError {
+    PortError::Storage(e.to_string())
+}
+
+fn count_where(conn: &Connection, sql: &str, edition_id: i64) -> Result<i64, PortError> {
+    conn.query_row(sql, params![edition_id], |r| r.get(0)).map_err(storage)
+}
+
+/// Por que uma mesclagem é recusada antes de mudar qualquer coisa.
+pub const MERGE_BUSY_ORGANIZER: &str = "organizador em andamento nesta edição";
+pub const MERGE_SAME_EDITION: &str = "escolha duas edições diferentes";
+
+/// Confere se a mesclagem é possível, sem mudar nada. Devolve as obras de A e de B.
+/// Recusa A = B, edição inexistente e organização em andamento (`moving`, `rolling_back`, manifesto `applying`
+/// ou `rolling_back`) em qualquer das duas.
+pub fn check_mergeable_conn(conn: &Connection, keep_id: i64, drop_id: i64) -> Result<(i64, i64), PortError> {
+    if keep_id == drop_id {
+        return Err(PortError::InvalidInput(MERGE_SAME_EDITION.into()));
+    }
+    let work_of = |id: i64| -> Result<i64, PortError> {
+        conn.query_row("SELECT work_id FROM edition WHERE id = ?1", params![id], |r| r.get(0))
+            .optional()
+            .map_err(storage)?
+            .ok_or_else(|| PortError::NotFound(format!("Edição {id} não encontrada")))
+    };
+    let works = (work_of(keep_id)?, work_of(drop_id)?);
+    // Uma organização rodando (ou parada no meio) nestas edições: mexer nelas quebraria o desfazer.
+    let busy: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM organize_op o JOIN organize_manifest m ON m.id = o.manifest_id
+              WHERE o.edition_id IN (?1, ?2)
+                AND (o.status IN ('moving', 'rolling_back') OR m.status IN ('applying', 'rolling_back'))",
+            params![keep_id, drop_id],
+            |r| r.get(0),
+        )
+        .map_err(storage)?;
+    if busy > 0 {
+        return Err(PortError::Conflict(MERGE_BUSY_ORGANIZER.into()));
+    }
+    Ok(works)
+}
+
+/// Mescla a edição `drop_id` (B) na edição `keep_id` (A), que fica. Uma transação, nenhuma operação de disco:
+/// os arquivos em disco ficam onde estão e só o registro de B some.
+pub fn merge_editions_tx(conn: &Connection, keep_id: i64, drop_id: i64) -> Result<MergeSummary, PortError> {
+    let (keep_work, drop_work) = check_mergeable_conn(conn, keep_id, drop_id)?;
+
+    let now = now_utc_sqlite();
+    let mut summary = MergeSummary { files: 0, readings: 0, identifiers: 0, work_deleted: false };
+
+    // Arquivos: só os registros; nada em disco.
+    summary.files = conn
+        .execute("UPDATE file SET edition_id = ?1 WHERE edition_id = ?2", params![keep_id, drop_id])
+        .map_err(storage)?;
+
+    // Leituras. Primeiro desloca os números para longe, para nunca violar UNIQUE(edition_id, number) nem
+    // number >= 1; depois junta; depois renumera 1..n por data, mantendo os ids.
+    summary.readings = count_where(conn, "SELECT COUNT(*) FROM reading WHERE edition_id = ?1", drop_id)? as usize;
+    let offset: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(number), 0) FROM reading WHERE edition_id IN (?1, ?2)",
+            params![keep_id, drop_id],
+            |r| r.get(0),
+        )
+        .map_err(storage)?;
+    conn.execute("UPDATE reading SET number = number + ?1 WHERE edition_id = ?2", params![offset, keep_id])
+        .map_err(storage)?;
+    conn.execute(
+        "UPDATE reading SET edition_id = ?1, number = number + ?2 WHERE edition_id = ?3",
+        params![keep_id, 2 * offset, drop_id],
+    )
+    .map_err(storage)?;
+    let top: i64 = conn
+        .query_row("SELECT COALESCE(MAX(number), 0) FROM reading WHERE edition_id = ?1", params![keep_id], |r| r.get(0))
+        .map_err(storage)?;
+    // Depois deste passo todo número é maior que `top`, e `top` >= quantidade: 1..n fica livre.
+    conn.execute("UPDATE reading SET number = number + ?1 WHERE edition_id = ?2", params![top, keep_id])
+        .map_err(storage)?;
+    let ordered: Vec<i64> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id FROM reading WHERE edition_id = ?1
+                  ORDER BY started_on IS NULL, started_on, finished_on IS NULL, finished_on, created_at, id",
+            )
+            .map_err(storage)?;
+        let rows = stmt.query_map(params![keep_id], |r| r.get(0)).map_err(storage)?;
+        rows.collect::<Result<Vec<i64>, _>>().map_err(storage)?
+    };
+    for (index, id) in ordered.iter().enumerate() {
+        conn.execute("UPDATE reading SET number = ?1 WHERE id = ?2", params![index as i64 + 1, id]).map_err(storage)?;
+    }
+    // A coluna antiga acompanha o status da leitura mais recente (RN-02), como no resto do código.
+    if let Some(status) = crate::reading::status_for_edition_conn(conn, keep_id)? {
+        let legacy = if status == mai_core::reading::ReadingStatus::Read { "read" } else { "unread" };
+        conn.execute("UPDATE edition SET read_status = ?1 WHERE id = ?2", params![legacy, keep_id]).map_err(storage)?;
+    }
+
+    // Marcadores e coleções: união.
+    conn.execute(
+        "INSERT OR IGNORE INTO book_tag(edition_id, tag_id) SELECT ?1, tag_id FROM book_tag WHERE edition_id = ?2",
+        params![keep_id, drop_id],
+    )
+    .map_err(storage)?;
+    conn.execute(
+        "INSERT OR IGNORE INTO collection_item(collection_id, edition_id, added_at)
+         SELECT collection_id, ?1, added_at FROM collection_item WHERE edition_id = ?2",
+        params![keep_id, drop_id],
+    )
+    .map_err(storage)?;
+
+    // Identificadores: a unicidade é por (esquema, valor) no acervo todo, então só trocam de dono.
+    summary.identifiers = conn
+        .execute("UPDATE identifier SET edition_id = ?1 WHERE edition_id = ?2", params![keep_id, drop_id])
+        .map_err(storage)?;
+
+    // Campos da edição: os vazios de A recebem os de B; os preenchidos ficam.
+    conn.execute(
+        "UPDATE edition SET
+           title      = COALESCE(NULLIF(title, ''),      (SELECT NULLIF(title, '')      FROM edition WHERE id = ?2)),
+           subtitle   = COALESCE(NULLIF(subtitle, ''),   (SELECT NULLIF(subtitle, '')   FROM edition WHERE id = ?2)),
+           publisher  = COALESCE(NULLIF(publisher, ''),  (SELECT NULLIF(publisher, '')  FROM edition WHERE id = ?2)),
+           format     = COALESCE(NULLIF(format, ''),     (SELECT NULLIF(format, '')     FROM edition WHERE id = ?2)),
+           language   = COALESCE(NULLIF(language, ''),   (SELECT NULLIF(language, '')   FROM edition WHERE id = ?2)),
+           cover_path = COALESCE(NULLIF(cover_path, ''), (SELECT NULLIF(cover_path, '') FROM edition WHERE id = ?2)),
+           cover_url  = COALESCE(NULLIF(cover_url, ''),  (SELECT NULLIF(cover_url, '')  FROM edition WHERE id = ?2)),
+           pub_year   = COALESCE(pub_year, (SELECT pub_year FROM edition WHERE id = ?2)),
+           pages      = COALESCE(pages,    (SELECT pages    FROM edition WHERE id = ?2)),
+           rating     = COALESCE(rating,   (SELECT rating   FROM edition WHERE id = ?2)),
+           updated_at = ?3
+         WHERE id = ?1",
+        params![keep_id, drop_id, now],
+    )
+    .map_err(storage)?;
+
+    // Obra: só quando as edições são de obras diferentes.
+    if keep_work != drop_work {
+        conn.execute(
+            "UPDATE work SET
+               description = COALESCE(NULLIF(description, ''), (SELECT NULLIF(description, '') FROM work WHERE id = ?2)),
+               language    = COALESCE(NULLIF(language, ''),    (SELECT NULLIF(language, '')    FROM work WHERE id = ?2)),
+               updated_at  = ?3
+             WHERE id = ?1",
+            params![keep_work, drop_work, now],
+        )
+        .map_err(storage)?;
+        if count_where(conn, "SELECT COUNT(*) FROM work_author WHERE work_id = ?1", keep_work)? == 0 {
+            conn.execute(
+                "INSERT OR IGNORE INTO work_author(work_id, author_id, role)
+                 SELECT ?1, author_id, role FROM work_author WHERE work_id = ?2",
+                params![keep_work, drop_work],
+            )
+            .map_err(storage)?;
+        }
+        if count_where(conn, "SELECT COUNT(*) FROM series_entry WHERE work_id = ?1", keep_work)? == 0 {
+            conn.execute(
+                "INSERT OR IGNORE INTO series_entry(series_id, work_id, position)
+                 SELECT series_id, ?1, position FROM series_entry WHERE work_id = ?2",
+                params![keep_work, drop_work],
+            )
+            .map_err(storage)?;
+        }
+    }
+
+    // Dados de provedor: passam para A quando A não tem o mesmo provedor ou fonte.
+    conn.execute(
+        "UPDATE provider_hit SET edition_id = ?1
+          WHERE edition_id = ?2 AND provider NOT IN (SELECT provider FROM provider_hit WHERE edition_id = ?1)",
+        params![keep_id, drop_id],
+    )
+    .map_err(storage)?;
+    conn.execute(
+        "UPDATE external_rating SET edition_id = ?1
+          WHERE edition_id = ?2 AND source NOT IN (SELECT source FROM external_rating WHERE edition_id = ?1)",
+        params![keep_id, drop_id],
+    )
+    .map_err(storage)?;
+    // A revisão de B se resolve com a mesclagem.
+    conn.execute("DELETE FROM identify_result WHERE edition_id = ?1", params![drop_id]).map_err(storage)?;
+    conn.execute("DELETE FROM match_event WHERE edition_id = ?1", params![drop_id]).map_err(storage)?;
+
+    // Organizador: reaponta ANTES de apagar B. O ON DELETE CASCADE apagaria as operações dos manifestos
+    // aplicados e quebraria o desfazer.
+    conn.execute("UPDATE organize_op SET edition_id = ?1 WHERE edition_id = ?2", params![keep_id, drop_id])
+        .map_err(storage)?;
+
+    conn.execute("DELETE FROM edition WHERE id = ?1", params![drop_id]).map_err(storage)?;
+    if keep_work != drop_work {
+        let removed = conn
+            .execute(
+                "DELETE FROM work WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM edition WHERE work_id = ?1)",
+                params![drop_work],
+            )
+            .map_err(storage)?;
+        summary.work_deleted = removed > 0;
+    }
+
+    // A busca de A muda com os marcadores, autores e série que vieram; a de B sai.
+    FtsIndexer::upsert_for_edition_tx(conn, keep_id)?;
+    FtsIndexer::delete_for_edition_tx(conn, drop_id)?;
+    Ok(summary)
+}
+
+/// Todos os livros como a sugestão de duplicatas os vê (título e primeiro autor) e o ano, para a lista da tela.
+pub fn book_keys_conn(
+    conn: &Connection,
+) -> Result<Vec<(mai_core::duplicates::BookKey, Option<i32>)>, PortError> {
+    let mut first_author: HashMap<i64, String> = HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT wa.work_id, a.name FROM work_author wa JOIN author a ON a.id = wa.author_id
+                  ORDER BY wa.work_id, wa.rowid",
+            )
+            .map_err(storage)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .map_err(storage)?;
+        for row in rows {
+            let (work_id, name) = row.map_err(storage)?;
+            first_author.entry(work_id).or_insert(name);
+        }
+    }
+    let mut stmt = conn
+        .prepare(
+            "SELECT e.id, e.work_id, COALESCE(NULLIF(e.title, ''), w.title, ''), e.pub_year
+               FROM edition e LEFT JOIN work w ON w.id = e.work_id ORDER BY e.id",
+        )
+        .map_err(storage)?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<i32>>(3)?))
+        })
+        .map_err(storage)?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, work_id, title, year) = row.map_err(storage)?;
+        let authors = first_author.get(&work_id).cloned().into_iter().collect();
+        out.push((mai_core::duplicates::BookKey { id, title, authors }, year));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::{apply_structure, configure_connection};
+
+    fn fresh_conn() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        configure_connection(&conn).unwrap();
+        apply_structure(&conn).unwrap();
+        conn
+    }
+
+    /// A (id 1) e B (id 2) em obras diferentes, com um pouco de tudo que a mesclagem mexe.
+    fn two_editions() -> Connection {
+        let conn = fresh_conn();
+        conn.execute_batch(
+            "INSERT INTO work(id,title) VALUES (1,'Alfa');
+             INSERT INTO work(id,title,description) VALUES (2,'Alfa B','Descrição B');
+             INSERT INTO edition(id,work_id,title,pages) VALUES (1,1,'Alfa',100);
+             INSERT INTO edition(id,work_id,title,publisher,pages,rating,cover_path,cover_url)
+               VALUES (2,2,'Alfa','Pub B',200,4.5,'/dados/capas/e2-1/aaaaaaaaaaaaaaaa.png','https://x.test/c.png');
+             INSERT INTO author(id,name) VALUES (1,'Autor B');
+             INSERT INTO work_author(work_id,author_id) VALUES (2,1);
+             INSERT INTO series(id,name) VALUES (1,'Série B');
+             INSERT INTO series_entry(series_id,work_id,position) VALUES (1,2,3);
+             INSERT INTO file(id,edition_id,path) VALUES (1,1,'/a/a.pdf'),(2,2,'/b/b.pdf');
+             INSERT INTO reading(id,edition_id,number,status,started_on,finished_on)
+               VALUES (10,1,1,'read','2024-02-01','2024-03-01'),
+                      (20,2,1,'read','2023-01-01','2023-02-01'),
+                      (21,2,2,'reading','2025-01-01',NULL);
+             INSERT INTO tag(id,name) VALUES (1,'x'),(2,'y');
+             INSERT INTO book_tag(edition_id,tag_id) VALUES (1,1),(2,1),(2,2);
+             INSERT INTO collection(id,name) VALUES (1,'Favoritos');
+             INSERT INTO collection_item(collection_id,edition_id) VALUES (1,2);
+             INSERT INTO identifier(edition_id,scheme,value) VALUES (1,'ISBN13','9780000000001'),
+               (2,'ISBN13','9780000000002'),(2,'OCLC','77');
+             INSERT INTO provider_hit(id,edition_id,provider,remote_id,payload_json)
+               VALUES (1,1,'openlibrary','ol-a','{}'),(2,2,'openlibrary','ol-b','{}'),(3,2,'google','g-b','{}');
+             INSERT INTO external_rating(edition_id,source,average) VALUES (1,'gr',4.0),(2,'gr',3.0),(2,'ol',5.0);
+             INSERT INTO identify_result(edition_id,auto_accepted,top_score,candidates_json)
+               VALUES (1,0,0.7,'[]'),(2,0,0.7,'[]');
+             INSERT INTO match_event(edition_id,stage,provider,candidate_rank,score,accepted)
+               VALUES (1,'s','p',0,0.7,0),(2,'s','p',0,0.7,0);
+             INSERT INTO organize_manifest(id,template,root,status) VALUES (1,'{title}','/r','applied');
+             INSERT INTO organize_op(id,manifest_id,edition_id,src_path,dst_path,status)
+               VALUES (1,1,2,'/b/b.pdf','/r/b.pdf','done');",
+        )
+        .unwrap();
+        FtsIndexer::upsert_for_edition_tx(&conn, 1).unwrap();
+        FtsIndexer::upsert_for_edition_tx(&conn, 2).unwrap();
+        conn
+    }
+
+    fn rows(conn: &Connection, sql: &str) -> Vec<String> {
+        let mut stmt = conn.prepare(sql).unwrap();
+        let cols = stmt.column_count();
+        let found = stmt
+            .query_map([], |r| {
+                Ok((0..cols)
+                    .map(|i| match r.get_ref(i).unwrap() {
+                        rusqlite::types::ValueRef::Null => "NULL".to_string(),
+                        rusqlite::types::ValueRef::Integer(n) => n.to_string(),
+                        rusqlite::types::ValueRef::Real(f) => f.to_string(),
+                        rusqlite::types::ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned(),
+                        rusqlite::types::ValueRef::Blob(_) => "BLOB".to_string(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("|"))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        found
+    }
+
+    /// Tudo que a mesclagem pode tocar, numa lista comparável.
+    fn dump(conn: &Connection) -> Vec<Vec<String>> {
+        [
+            "SELECT id, work_id, title, publisher, pages, rating, cover_path, cover_url, read_status FROM edition ORDER BY id",
+            "SELECT id, title, description FROM work ORDER BY id",
+            "SELECT work_id, author_id FROM work_author ORDER BY 1,2",
+            "SELECT series_id, work_id FROM series_entry ORDER BY 1,2",
+            "SELECT id, edition_id FROM file ORDER BY id",
+            "SELECT id, edition_id, number FROM reading ORDER BY id",
+            "SELECT edition_id, tag_id FROM book_tag ORDER BY 1,2",
+            "SELECT collection_id, edition_id FROM collection_item ORDER BY 1,2",
+            "SELECT scheme, value, edition_id FROM identifier ORDER BY 1,2",
+            "SELECT id, edition_id FROM provider_hit ORDER BY id",
+            "SELECT source, edition_id FROM external_rating ORDER BY 1,2",
+            "SELECT edition_id FROM identify_result ORDER BY 1",
+            "SELECT edition_id FROM match_event ORDER BY 1",
+            "SELECT id, edition_id FROM organize_op ORDER BY id",
+            "SELECT rowid FROM search ORDER BY 1",
+        ]
+        .iter()
+        .map(|sql| rows(conn, sql))
+        .collect()
+    }
+
+    fn in_transaction<T>(conn: &Connection, work: impl FnOnce() -> Result<T, PortError>) -> Result<T, PortError> {
+        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let result = work();
+        conn.execute_batch(if result.is_ok() { "COMMIT" } else { "ROLLBACK" }).unwrap();
+        result
+    }
+
+    /// T6: a mesclagem completa confere cada item da P3.5; um erro no meio (trigger no DELETE de B) deixa A e B
+    /// exatamente como estavam (P3.9).
+    #[test]
+    fn merge_moves_everything_in_one_transaction_and_a_forced_failure_changes_nothing() {
+        let conn = two_editions();
+        let before = dump(&conn);
+
+        conn.execute_batch(
+            "CREATE TRIGGER falha BEFORE DELETE ON edition WHEN OLD.id = 2
+             BEGIN SELECT RAISE(ABORT, 'falha forçada'); END;",
+        )
+        .unwrap();
+        assert!(in_transaction(&conn, || merge_editions_tx(&conn, 1, 2)).is_err());
+        assert_eq!(dump(&conn), before, "a falha tem de desfazer a transação inteira");
+        conn.execute_batch("DROP TRIGGER falha").unwrap();
+
+        let summary = in_transaction(&conn, || merge_editions_tx(&conn, 1, 2)).unwrap();
+        assert_eq!(summary, MergeSummary { files: 1, readings: 2, identifiers: 2, work_deleted: true });
+
+        let d = dump(&conn);
+        // Edição: A mantém título e páginas e ganha o que faltava (editora, nota, capa); B some; a obra de B também.
+        assert_eq!(rows(&conn, "SELECT id FROM edition"), ["1"]);
+        assert_eq!(
+            rows(&conn, "SELECT publisher, pages, rating, cover_path, cover_url FROM edition WHERE id = 1"),
+            ["Pub B|100|4.5|/dados/capas/e2-1/aaaaaaaaaaaaaaaa.png|https://x.test/c.png"]
+        );
+        assert_eq!(rows(&conn, "SELECT id FROM work"), ["1"]);
+        assert_eq!(rows(&conn, "SELECT description FROM work WHERE id = 1"), ["Descrição B"]);
+        // Autor e série: A não tinha, recebe os de B.
+        assert_eq!(d[2], ["1|1"]);
+        assert_eq!(d[3], ["1|1"]);
+        // Arquivos de B passam para A.
+        assert_eq!(d[4], ["1|1", "2|1"]);
+        // Leituras: três, ids mantidos, numeradas 1..3 por data (B1 de 2023, A1 de 2024, B2 de 2025).
+        assert_eq!(rows(&conn, "SELECT id, number FROM reading ORDER BY number"), ["20|1", "10|2", "21|3"]);
+        // Status segue a leitura mais recente (RN-02).
+        assert_eq!(
+            crate::reading::status_for_edition_conn(&conn, 1).unwrap(),
+            Some(mai_core::reading::ReadingStatus::Reading)
+        );
+        // Marcadores e coleções: união.
+        assert_eq!(d[6], ["1|1", "1|2"]);
+        assert_eq!(d[7], ["1|1"]);
+        // Identificadores: todos em A.
+        assert_eq!(d[8].len(), 3);
+        assert!(d[8].iter().all(|row| row.ends_with("1")));
+        // Provedores: o `google` de B passa para A; o `openlibrary` de B, que A já tinha, fica solto.
+        assert_eq!(d[9], ["1|1", "2|NULL", "3|1"]);
+        assert_eq!(d[10], ["gr|1", "ol|1"]);
+        // A revisão de B se resolve; a de A fica.
+        assert_eq!(d[11], ["1"]);
+        assert_eq!(d[12], ["1"]);
+        // O organizador: a operação de B passa para A em vez de ser apagada pelo CASCADE.
+        assert_eq!(d[13], ["1|1"]);
+        // Busca: A acha o autor, a série e o marcador que vieram de B; B saiu do índice.
+        assert_eq!(d[14], ["1"]);
+        for term in ["Autor", "Série", "y"] {
+            assert_eq!(rows(&conn, &format!("SELECT rowid FROM search WHERE search MATCH '{term}'")), ["1"], "{term}");
+        }
+    }
+}
