@@ -7,7 +7,14 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
 ### Added
+- Aviso de atualização ao abrir, no canto inferior esquerdo, com "Baixar e instalar" (assinado e conferido).
+- Cópia de segurança, restauração e exportação (JSON e CSV do Goodreads) na tela Dados.
+- Atualização do acervo pela tela, com cópia antes e confirmação.
+- Status de leitura (Quero ler, Lendo, Pausado, Lido, Abandonado) e prévia do organizador.
+- Modo offline: liga ou desliga as consultas online e mostra para onde vão os dados.
 - Interface gráfica em GTK4 (etapa 1): escolha do acervo, Início, Biblioteca, Ficha do livro, Descobrir, Desafios,
   Estatísticas e Dados, em claro e escuro; busca, nota, lido/não lido, importação por cópia e abrir arquivo.
 - Atualização ao abrir: a MAI busca uma versão nova no GitHub e mostra um cartão no canto inferior esquerdo, com as
