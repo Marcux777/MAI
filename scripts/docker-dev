@@ -19,7 +19,17 @@ compose() { docker compose -f "$root/compose.yaml" "$@"; }
 # Sem rede (network_mode do compose.yaml): depois do fetch, nada sai para a rede.
 offline() { MAI_NETWORK=none compose run --rm linux "$@"; }
 
+# Mesma recusa do ponto de entrada, mas no host e antes de subir: com `up -d` o contêiner fecharia calado.
+preflight() {
+  MAI_SCAN_ROOT="$root" "$root/docker/linux-entrypoint.sh" true || {
+    echo "O contêiner não sobe aqui. Use um clone sem banco real, por exemplo:" >&2
+    echo "  git worktree add --detach ../mai-wt-dev main && ../mai-wt-dev/scripts/docker-dev ${cmd:-verify}" >&2
+    exit 3
+  }
+}
+
 cmd="${1:-}"; shift || true
+case "$cmd" in fetch | up | shell | verify) preflight ;; esac
 case "$cmd" in
   build)
     compose build "$@" ;;
