@@ -170,6 +170,8 @@ stackswitcher > button:focus-visible { outline-offset: -3px; border-radius: 6px;
 .dialog { background: @panel; border: 1px solid @strong_line; border-radius: 10px; box-shadow: 0 30px 60px rgba(0,0,0,.5); }
 .dialog-top { background: @raised; border-radius: 10px 10px 0 0; border-bottom: 3px double @gilt; padding: 32px; }
 .dialog-body { padding: 22px 32px 28px 32px; }
+.update-card { background: @panel; color: @ink; border: 1px solid @strong_line; border-left: 6px solid @gilt; border-radius: 8px; padding: 16px 18px; box-shadow: 0 14px 30px rgba(0,0,0,.5); }
+.update-card progressbar trough { min-height: 8px; }
 .star-text { color: @star; font-weight: 700; font-size: 15px; }
 ";
 

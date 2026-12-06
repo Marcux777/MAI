@@ -12,12 +12,13 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use mai_app::{
-    AppDirs, DesktopConfig, ImportResult, ImportStatus, Library, LibraryConfig, Privacy,
+    AppDirs, DesktopConfig, ImportResult, ImportStatus, Library, LibraryConfig, Privacy, UpdatesConfig,
 };
 use mai_core::domain::EditionDetail;
 use mai_desktop_core::{self as core, Book, Discover, Filter, Generation, ReadingStatuses, Screen, Snapshot};
 use mai_core::reading::{ReadingStatus, UiLanguage};
 
+use crate::updates::UpdateCard;
 use crate::widgets::{self, classed, hbox, label, vbox};
 use crate::{screens, theme};
 
@@ -77,6 +78,11 @@ pub(crate) struct State {
     pub imports: Imports,
     /// Livro nos detalhes rápidos (janela sobre a tela), se aberto.
     pub quick: Option<i64>,
+    /// `updates.toml` e o cartão de atualização (SPEC-UPD).
+    pub updates: UpdatesConfig,
+    /// Arquivo ilegível: nada é buscado e Dados avisa.
+    pub updates_broken: bool,
+    pub update: Option<UpdateCard>,
 }
 
 pub struct App {
@@ -86,7 +92,7 @@ pub struct App {
     css: gtk::CssProvider,
     topbar: gtk::Box,
     root: gtk::Box,
-    overlay: gtk::Overlay,
+    pub(crate) overlay: gtk::Overlay,
     /// Camada dos detalhes rápidos e o widget que a abriu (o foco volta para ele).
     layer: RefCell<Option<gtk::Widget>>,
     opener: RefCell<Option<glib::WeakRef<gtk::Widget>>>,
@@ -99,7 +105,12 @@ pub struct App {
     search_turn: RefCell<Generation>,
     detail_turn: RefCell<Generation>,
     /// Trabalhos em segundo plano ainda sem resposta.
-    jobs: Cell<usize>,
+    pub(crate) jobs: Cell<usize>,
+    /// Parte de `jobs` que é da atualização (a própria busca ou instalação).
+    pub(crate) update_jobs: Cell<usize>,
+    pub(crate) update_layer: RefCell<Option<gtk::Widget>>,
+    pub(crate) update_progress: RefCell<Option<(gtk::Label, gtk::ProgressBar)>>,
+    pub(crate) restart: RefCell<Option<crate::updates::RestartSlot>>,
 }
 
 impl App {
@@ -120,6 +131,10 @@ impl App {
                         .into(),
                 )),
             ),
+        };
+        let (updates, updates_broken) = match UpdatesConfig::load(&environment.dirs.updates_file()) {
+            Ok(updates) => (updates, false),
+            Err(_) => (UpdatesConfig::default(), true),
         };
         let language = core::language_from_locale(|key| (environment.lookup)(key));
         let css = theme::install();
@@ -196,6 +211,9 @@ impl App {
                 book_tab: "geral".into(),
                 imports: Imports::default(),
                 quick: None,
+                updates,
+                updates_broken,
+                update: None,
             }),
             css,
             topbar,
@@ -212,6 +230,10 @@ impl App {
             search_turn: RefCell::default(),
             detail_turn: RefCell::default(),
             jobs: Cell::new(0),
+            update_jobs: Cell::new(0),
+            update_layer: RefCell::new(None),
+            update_progress: RefCell::new(None),
+            restart: RefCell::new(None),
         });
         app.connect();
         app.render();
@@ -612,9 +634,12 @@ impl App {
 
     /// Abre no app do sistema, por URI (sem shell).
     pub(crate) fn launch(self: &Rc<Self>, path: &std::path::Path) {
-        let uri = gio::File::for_path(path).uri();
+        self.launch_uri(&gio::File::for_path(path).uri());
+    }
+
+    pub(crate) fn launch_uri(self: &Rc<Self>, uri: &str) {
         let context = crate::launch::context();
-        if gio::AppInfo::launch_default_for_uri(&uri, Some(&context)).is_err() {
+        if gio::AppInfo::launch_default_for_uri(uri, Some(&context)).is_err() {
             self.fail("Nenhum aplicativo do sistema abriu esse item.".into());
         }
     }
@@ -837,10 +862,15 @@ impl App {
 
     /// Há trabalho em segundo plano que ainda vai mudar a tela?
     pub fn settled(&self) -> bool {
+        self.settled_except(0)
+    }
+
+    /// Como [`App::settled`], sem contar `own` trabalhos (o da própria atualização).
+    pub(crate) fn settled_except(&self, own: usize) -> bool {
         let state = self.state.borrow();
         let waiting_detail = matches!(state.screen, Screen::Book(id)
             if state.detail.as_ref().is_none_or(|d| d.edition_id != id));
-        self.jobs.get() == 0
+        self.jobs.get() <= own
             && !state.busy
             && !state.imports.running
             && (state.library.is_none() || (state.snapshot.is_some() && !waiting_detail))

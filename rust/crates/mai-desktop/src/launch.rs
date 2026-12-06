@@ -6,6 +6,22 @@ use std::sync::OnceLock;
 use gtk4::gio;
 use gtk4::gio::prelude::*;
 
+/// Cópia do ambiente do processo tirada na primeira linha do `main` (SPEC-UPD R14): o reinício depois da
+/// atualização usa só ela, sem o `GDK_DEBUG` que a interface define para si e com a chave que ela tira.
+#[derive(Debug, Clone, Default)]
+pub struct OriginalEnv(Vec<(OsString, OsString)>);
+
+impl OriginalEnv {
+    /// Chamar antes de qualquer outra coisa que mexa no ambiente.
+    pub fn capture() -> Self {
+        Self(std::env::vars_os().collect())
+    }
+
+    pub fn vars(&self) -> &[(OsString, OsString)] {
+        &self.0
+    }
+}
+
 /// `GDK_DEBUG` que o usuário tinha antes de a interface definir o seu.
 static USER_GDK_DEBUG: OnceLock<Option<OsString>> = OnceLock::new();
 

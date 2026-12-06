@@ -6,9 +6,11 @@ mod app;
 mod launch;
 mod screens;
 mod theme;
+mod updates;
 mod widgets;
 
 pub use app::{App, Environment};
-pub use launch::use_gtk_dialogs;
+pub use launch::{use_gtk_dialogs, OriginalEnv};
+pub use updates::RestartSlot;
 #[cfg(feature = "shots")]
 pub use app::capture;

@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use gtk4 as gtk;
 use gtk::prelude::*;
+use mai_desktop_core::update::{check_option_texts, internet_note};
 use mai_desktop_core::{self as core, Snapshot};
 
 use crate::app::App;
@@ -54,6 +55,11 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         },
         &["muted", "small"],
     ));
+    if online {
+        let destinations = label(internet_note(app.language()), &["muted", "small"]);
+        destinations.set_widget_name("internet-destinations");
+        words.append(&destinations);
+    }
     net.append(&words);
     let handle = Rc::clone(app);
     let choice = widgets::segmented(
@@ -63,6 +69,9 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     choice.set_widget_name("online-lookups");
     net.append(&choice);
     column.append(&net);
+
+    // Atualizações: buscar ao abrir (SPEC-UPD R12).
+    column.append(&update_option(app));
 
     // Acervo: faixa amarela, caminho em destaque, pastas e ações.
     let library = classed(panel("Seu acervo"), &["yellow-left"]);
@@ -167,4 +176,41 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         3,
     ));
     super::scrolled(&column)
+}
+
+/// Opção "Buscar atualizações ao abrir". Sem canal de publicação na compilação ela não vale, e diz isso.
+fn update_option(app: &Rc<App>) -> gtk::Box {
+    let texts = check_option_texts(app.language());
+    let (on, broken) = {
+        let state = app.state.borrow();
+        (state.updates.check_on_open, state.updates_broken)
+    };
+    let channel = mai_app::update::channel_compiled();
+    let panel = classed(hbox(16), &["panel"]);
+    panel.set_widget_name("updates-panel");
+    let words = vbox(4);
+    words.set_hexpand(true);
+    words.append(&label(texts.label, &["h2"]));
+    let note = if !channel {
+        texts.no_channel
+    } else if broken {
+        texts.unreadable
+    } else if on {
+        texts.help_on
+    } else {
+        texts.help_off
+    };
+    let note = label(note, &["muted", "small"]);
+    note.set_widget_name("check-updates-note");
+    words.append(&note);
+    panel.append(&words);
+    let handle = Rc::clone(app);
+    let choice = widgets::segmented(
+        &[(texts.on, on && !broken), (texts.off, !on || broken)],
+        move |i| handle.set_check_updates(i == 0),
+    );
+    choice.set_widget_name("check-updates");
+    choice.set_sensitive(channel);
+    panel.append(&choice);
+    panel
 }

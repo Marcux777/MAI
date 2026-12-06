@@ -2,11 +2,13 @@
 //! temporária própria (nunca a pasta pessoal). Uso: `mai-desktop-shots <pasta de saída>`.
 
 use std::os::unix::fs::DirBuilderExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use gtk4 as gtk;
 use gtk::prelude::*;
+use mai_app::update::{InstallTarget, Offer};
 use mai_app::AppDirs;
 use mai_desktop::{capture, App, Environment};
 use mai_desktop_core::Screen;
@@ -112,10 +114,71 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
         shot(&format!("09-foco-teclado-{theme}"))?;
     }
     app.set_dark(true);
+    update_card_shots(&root, out)?;
     for (name, screen) in screens {
         resize(900, if screen == Screen::Home { 2500 } else { 1700 });
         app.go(screen);
         shot(&format!("{name}-900px-escuro"))?;
+    }
+    Ok(())
+}
+
+/// O cartão de atualização (oferta fixa, sem rede) em português e inglês, nos dois temas.
+fn update_card_shots(root: &Path, out: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = root.join("bin");
+    std::fs::DirBuilder::new().mode(0o700).create(&bin).map_err(|e| e.to_string())?;
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    let exe = bin.join("mai-desktop");
+    std::fs::write(&exe, b"x").map_err(|e| e.to_string())?;
+    let target = Arc::new(InstallTarget::open(&exe, true).map_err(|e| format!("{e:?}"))?);
+    for (code, lang) in [("pt", "pt_BR.UTF-8"), ("en", "en_US.UTF-8")] {
+        let dirs = AppDirs {
+            home: root.join(format!("home-{code}")),
+            config: root.join(format!("home-{code}/.config/MAI")),
+            data: root.join(format!("home-{code}/.local/share/MAI")),
+        };
+        std::fs::DirBuilder::new().mode(0o700).create(&dirs.home).map_err(|e| e.to_string())?;
+        let window = gtk::Window::new();
+        window.set_size_request(1280, 900);
+        window.set_decorated(false);
+        let app = App::new(
+            window.clone(),
+            Environment {
+                dirs: dirs.clone(),
+                lookup: Box::new(move |key| (key == "LANG").then(|| lang.to_string())),
+                google_key: None,
+                online: false,
+            },
+        );
+        window.present();
+        app.use_library(mai_app::fixtures::synthetic_library(&dirs).map_err(|e| e.message())?);
+        app.show_update_offer(
+            Offer {
+                version: mai_core::version::Version::parse("0.2.0").ok_or("versão")?,
+                notes: if code == "pt" {
+                    "Busca mais rápida.\nNovo tema escuro.\nCorreções na importação de PDF.".into()
+                } else {
+                    "Faster search.\nNew dark theme.\nPDF import fixes.".into()
+                },
+                size: 13_400_000,
+                sha256: "0".repeat(64),
+                asset_name: "mai-desktop-0.2.0-linux-x86_64".into(),
+                asset_url: String::new(),
+                page_url: String::new(),
+            },
+            Some(Arc::clone(&target)),
+        );
+        for (dark, theme) in [(true, "escuro"), (false, "claro")] {
+            app.set_dark(dark);
+            if !app.pump_until_settled(Duration::from_millis(900)) {
+                return Err("atualização: a tela não assentou".into());
+            }
+            let name = format!("10-atualizacao-{code}-{theme}");
+            capture(app.window(), &out.join(format!("{name}.png")))?;
+            println!("{name}");
+        }
+        window.destroy();
     }
     Ok(())
 }

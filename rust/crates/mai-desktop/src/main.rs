@@ -1,14 +1,19 @@
 //! Raiz de composição do desktop: lê o ambiente uma vez, protege o processo e abre a janela.
 
+use std::os::unix::process::CommandExt;
 use std::rc::Rc;
 
 use gtk4 as gtk;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use mai_app::AppDirs;
-use mai_desktop::{App, Environment};
+use mai_desktop::{App, Environment, OriginalEnv, RestartSlot};
 
 fn main() -> glib::ExitCode {
+    // Primeira coisa do processo: o ambiente que o reinício depois da atualização vai usar (SPEC-UPD R14).
+    let original_env = OriginalEnv::capture();
+    // O executável em uso, resolvido agora; o reinício usa este caminho, nunca `argv[0]`.
+    let exe = std::env::current_exe().ok();
     // Prova de carga da atualização (SPEC-UPD R7): responde antes de qualquer GTK, ambiente ou thread.
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "--version") {
         println!("MAI {}", env!("CARGO_PKG_VERSION"));
@@ -27,10 +32,12 @@ fn main() -> glib::ExitCode {
         return glib::ExitCode::FAILURE;
     };
 
+    let restart = RestartSlot::default();
     let application = gtk::Application::builder()
         .application_id("br.local.mai")
         .flags(gio::ApplicationFlags::empty())
         .build();
+    let slot = Rc::clone(&restart);
     application.connect_activate(move |application| {
         // Segunda ativação: traz a janela que já existe.
         if let Some(window) = application.active_window() {
@@ -52,10 +59,25 @@ fn main() -> glib::ExitCode {
             },
         );
         app.start();
+        app.enable_updates(exe.clone(), Rc::clone(&slot));
         window.present();
         // A janela é dona do estado enquanto existir.
         let keep = Rc::new(std::cell::RefCell::new(Some(app)));
         window.connect_destroy(move |_| drop(keep.borrow_mut().take()));
     });
-    application.run_with_args::<&str>(&[])
+    let code = application.run_with_args::<&str>(&[]);
+    // "Reiniciar agora": depois do laço, a cadeia da pasta é conferida de novo e o processo é trocado pela
+    // versão instalada, com o ambiente original.
+    let target = restart.borrow_mut().take();
+    if let Some(target) = target {
+        match target.restart_command(original_env.vars()) {
+            Ok(mut command) => {
+                let error = command.exec();
+                eprintln!("mai-desktop: não foi possível reiniciar: {}", error.kind());
+                return glib::ExitCode::FAILURE;
+            }
+            Err(_) => eprintln!("mai-desktop: a pasta da instalação mudou; reinicie a MAI manualmente"),
+        }
+    }
+    code
 }

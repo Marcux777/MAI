@@ -12,6 +12,7 @@ mod library;
 mod organize_preview;
 mod quick;
 mod safekeeping;
+pub(crate) mod update;
 
 use std::rc::Rc;
 

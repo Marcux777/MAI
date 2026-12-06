@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod update;
+
 pub use mai_app::{Book, Collection, ReadingStatuses, Snapshot};
 use mai_core::reading::{ReadingStatus, UiLanguage};
 

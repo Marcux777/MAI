@@ -15,7 +15,8 @@ use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use mai_core::version::{decide_offer, validate_notes, NotesError, OfferRefusal, Version};
-use mai_providers::releases::{ReleaseClient, ReleaseError, UpdateSource};
+pub use mai_providers::releases::ReleaseError;
+use mai_providers::releases::{ReleaseClient, UpdateSource};
 use mai_runtime::error::RuntimeError;
 use mai_runtime::fs_anchored::{
     create_exclusive_tmp_mode, fstatat_regular_nofollow, fsync_dir_fd, linkat_noreplace, list_dir_fd,
