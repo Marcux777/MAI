@@ -12,6 +12,8 @@ pub mod social;
 pub mod stats;
 pub mod tasks;
 pub mod time;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 
 pub use catalog_lock::CatalogLock;
 pub use pool::DbPool;

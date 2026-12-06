@@ -26,6 +26,8 @@ toml.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+# Ganchos de falha do banco nos testes de capas (o DDL fica no mai-db; guarda AC-8/NUC-4).
+mai-db = { path = "../mai-db", features = ["test-support"] }
 rusqlite.workspace = true
 tempfile.workspace = true
 tokio.workspace = true

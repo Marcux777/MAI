@@ -501,10 +501,8 @@ mod tests {
         assert_eq!(fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
         assert_eq!(fs::metadata(&report.backup).unwrap().permissions().mode() & 0o777, 0o600);
         // A cópia é do estado de antes da mudança e abre.
-        let copy = rusqlite::Connection::open_with_flags(&report.backup, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-        let editions: i64 = copy.query_row("SELECT COUNT(*) FROM edition", [], |r| r.get(0)).unwrap();
-        assert_eq!(editions, 3);
-        drop(copy);
+        let inspection = catalog::check(&report.backup, None).unwrap();
+        assert!(inspection.counts.contains(&("edition".to_string(), 3)), "{:?}", inspection.counts);
         assert_eq!(count(lib, "SELECT COUNT(*) FROM edition"), 2);
 
         // A capa de B é a de A agora, e o caminho continua válido.

@@ -471,13 +471,7 @@ pub(crate) mod tests {
         let (before_path, before_files) = (cover_path_of(&fx), files_of(&fx));
         fx.library
             .pool()
-            .write_immediate(|conn| {
-                conn.execute_batch(
-                    "CREATE TRIGGER falha_capa BEFORE UPDATE OF cover_path ON edition
-                     BEGIN SELECT RAISE(ABORT, 'falha de teste'); END;",
-                )
-                .map_err(|e| PortError::Storage(e.to_string()))
-            })
+            .write_immediate(|conn| mai_db::test_support::fail_cover_path_updates(conn, true))
             .unwrap();
         assert_eq!(set(&fx, png(100, 100, 77)), Err(AppError::Storage));
         assert_eq!((cover_path_of(&fx), files_of(&fx)), (before_path, before_files));
@@ -487,9 +481,10 @@ pub(crate) mod tests {
         let (_, folder) = fx.library.cover_state(fx.edition).unwrap();
         let intruder = fx.library.covers_root().unwrap().join(folder).join("outro.txt");
         fs::write(&intruder, b"meu").unwrap();
-        fx.library.pool().write_immediate(|conn| {
-            conn.execute_batch("DROP TRIGGER falha_capa;").map_err(|e| PortError::Storage(e.to_string()))
-        }).unwrap();
+        fx.library
+            .pool()
+            .write_immediate(|conn| mai_db::test_support::fail_cover_path_updates(conn, false))
+            .unwrap();
         set(&fx, png(100, 100, 78)).unwrap();
         assert!(intruder.exists());
     }
