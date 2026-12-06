@@ -33,6 +33,26 @@ pub struct NewOrganizeOp {
     pub src_sha256: Option<String>,
 }
 
+/// Operações de um manifesto por estado. Só leitura, para a barra de progresso da tela.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OpStatusCounts {
+    pub planned: i64,
+    pub moving: i64,
+    pub done: i64,
+    pub failed: i64,
+    pub skipped: i64,
+    pub reverted: i64,
+    pub rolling_back: i64,
+}
+
+/// Uma linha da lista "Organizações feitas".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifestHistoryRow {
+    pub record: OrganizeManifestRecord,
+    pub done: i64,
+    pub failed: i64,
+}
+
 pub struct SqliteOrganizeStore<'a> {
     pool: &'a DbPool,
 }
@@ -98,6 +118,59 @@ impl<'a> SqliteOrganizeStore<'a> {
                 .map_err(|e| PortError::Storage(e.to_string()))?;
             let rows = stmt
                 .query_map(params_from_iter(statuses.iter()), map_manifest_row)
+                .map_err(|e| PortError::Storage(e.to_string()))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| PortError::Storage(e.to_string()))?;
+            Ok(rows)
+        })
+    }
+
+    /// Contagem das operações do manifesto por estado.
+    pub fn op_status_counts(&self, manifest_id: i64) -> Result<OpStatusCounts, PortError> {
+        self.pool.read(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT status, COUNT(*) FROM organize_op WHERE manifest_id = ?1 GROUP BY status")
+                .map_err(|e| PortError::Storage(e.to_string()))?;
+            let rows = stmt
+                .query_map(params![manifest_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .map_err(|e| PortError::Storage(e.to_string()))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| PortError::Storage(e.to_string()))?;
+            let mut counts = OpStatusCounts::default();
+            for (status, n) in rows {
+                match status.as_str() {
+                    "planned" => counts.planned = n,
+                    "moving" => counts.moving = n,
+                    "done" => counts.done = n,
+                    "failed" => counts.failed = n,
+                    "skipped" => counts.skipped = n,
+                    "reverted" => counts.reverted = n,
+                    "rolling_back" => counts.rolling_back = n,
+                    _ => {}
+                }
+            }
+            Ok(counts)
+        })
+    }
+
+    /// Os últimos manifestos nos estados pedidos, do mais novo ao mais antigo.
+    pub fn recent_manifests(&self, statuses: &[&str], limit: usize) -> Result<Vec<ManifestHistoryRow>, PortError> {
+        if statuses.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.pool.read(|conn| {
+            let ph = vec!["?"; statuses.len()].join(", ");
+            let sql = format!(
+                "SELECT m.id, m.created_at, m.template, m.root, m.status, m.watcher_state, m.notes,
+                        (SELECT COUNT(*) FROM organize_op o WHERE o.manifest_id = m.id AND o.status = 'done'),
+                        (SELECT COUNT(*) FROM organize_op o WHERE o.manifest_id = m.id AND o.status = 'failed')
+                 FROM organize_manifest m WHERE m.status IN ({ph}) ORDER BY m.id DESC LIMIT {limit}"
+            );
+            let mut stmt = conn.prepare(&sql).map_err(|e| PortError::Storage(e.to_string()))?;
+            let rows = stmt
+                .query_map(params_from_iter(statuses.iter()), |r| {
+                    Ok(ManifestHistoryRow { record: map_manifest_row(r)?, done: r.get(7)?, failed: r.get(8)? })
+                })
                 .map_err(|e| PortError::Storage(e.to_string()))?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| PortError::Storage(e.to_string()))?;

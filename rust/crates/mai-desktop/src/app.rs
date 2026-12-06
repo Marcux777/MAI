@@ -12,7 +12,8 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use mai_app::{
-    AppDirs, DesktopConfig, ImportResult, ImportStatus, Library, LibraryConfig, Privacy, UpdatesConfig,
+    AppDirs, DesktopConfig, ImportResult, ImportStatus, Library, LibraryConfig, OrganizationRecord, Privacy,
+    UpdatesConfig,
 };
 use mai_core::domain::EditionDetail;
 use mai_desktop_core::{self as core, Book, Discover, Filter, Generation, ReadingStatuses, Screen, Snapshot};
@@ -42,6 +43,16 @@ pub(crate) struct Chooser {
     pub form: Option<LibraryConfig>,
     /// A última abertura parou porque o acervo precisa da atualização de estrutura.
     pub upgrade_needed: Option<LibraryConfig>,
+}
+
+/// O organizador só abre depois que a reconciliação ao abrir o acervo termina (P2.1).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum OrganizerGate {
+    #[default]
+    Checking,
+    Ready,
+    /// A reconciliação falhou: só o organizador fica desligado; vale o código sanitizado.
+    Blocked(String),
 }
 
 #[derive(Default)]
@@ -83,6 +94,9 @@ pub(crate) struct State {
     /// Arquivo ilegível: nada é buscado e Dados avisa.
     pub updates_broken: bool,
     pub update: Option<UpdateCard>,
+    pub organizer: OrganizerGate,
+    /// "Organizações feitas": as últimas dez, relidas a cada `refresh`.
+    pub organizations: Vec<OrganizationRecord>,
 }
 
 pub struct App {
@@ -108,6 +122,8 @@ pub struct App {
     pub(crate) jobs: Cell<usize>,
     /// Parte de `jobs` que é da atualização (a própria busca ou instalação).
     pub(crate) update_jobs: Cell<usize>,
+    /// Aplicar ou desfazer organização em curso: fechar a janela pergunta antes (P2.6).
+    pub(crate) organizing: Cell<bool>,
     pub(crate) update_layer: RefCell<Option<gtk::Widget>>,
     pub(crate) update_progress: RefCell<Option<(gtk::Label, gtk::ProgressBar)>>,
     pub(crate) restart: RefCell<Option<crate::updates::RestartSlot>>,
@@ -214,6 +230,8 @@ impl App {
                 updates,
                 updates_broken,
                 update: None,
+                organizer: OrganizerGate::default(),
+                organizations: Vec::new(),
             }),
             css,
             topbar,
@@ -231,6 +249,7 @@ impl App {
             detail_turn: RefCell::default(),
             jobs: Cell::new(0),
             update_jobs: Cell::new(0),
+            organizing: Cell::new(false),
             update_layer: RefCell::new(None),
             update_progress: RefCell::new(None),
             restart: RefCell::new(None),
@@ -283,6 +302,14 @@ impl App {
             app.enqueue(paths)
         });
         self.window.add_controller(drop);
+        let weak = Rc::downgrade(self);
+        self.window.connect_close_request(move |_| match weak.upgrade() {
+            Some(app) if app.organizing.get() => {
+                screens::organize_run::ask_to_quit(&app);
+                glib::Propagation::Stop
+            }
+            _ => glib::Propagation::Proceed,
+        });
     }
 
     pub(crate) fn library(&self) -> Option<Arc<Library>> {
@@ -469,14 +496,37 @@ impl App {
         self.search.set_text("");
         self.save_config();
         self.refresh();
+        self.reconcile_organizer();
+    }
+
+    /// Repara organizações interrompidas em segundo plano, antes de liberar "Organizar" e "Desfazer".
+    /// Se falhar, só o organizador fica desligado, com a mensagem.
+    pub(crate) fn reconcile_organizer(self: &Rc<Self>) {
+        let Some(library) = self.library() else { return };
+        self.state.borrow_mut().organizer = OrganizerGate::Checking;
+        let which = Arc::as_ptr(&library) as usize;
+        let app = Rc::clone(self);
+        self.background(async move {
+            let outcome = gio::spawn_blocking(move || library.reconcile_on_open()).await;
+            // O acervo pode ter sido trocado enquanto o reparo rodava.
+            if app.library().map(|current| Arc::as_ptr(&current) as usize) != Some(which) {
+                return;
+            }
+            app.state.borrow_mut().organizer = match outcome {
+                Ok(Ok(())) => OrganizerGate::Ready,
+                Ok(Err(mai_app::AppError::Reconcile(code))) => OrganizerGate::Blocked(code.to_owned()),
+                _ => OrganizerGate::Blocked("E_INTERNAL".to_owned()),
+            };
+            app.render();
+        });
     }
 
     /// Fecha o acervo atual e volta à tela de escolha.
     pub(crate) fn choose_again(self: &Rc<Self>) {
         {
             let mut state = self.state.borrow_mut();
-            if state.imports.running {
-                state.error = Some("Espere a importação terminar para trocar de acervo.".into());
+            if state.imports.running || self.organizing.get() {
+                state.error = Some("Espere a importação ou a organização terminar para trocar de acervo.".into());
             } else {
                 state.library = None;
                 state.snapshot = None;
@@ -500,18 +550,20 @@ impl App {
             let read = gio::spawn_blocking(move || {
                 let found = (!search.is_empty()).then(|| library.search(&search)).transpose()?;
                 let (snapshot, statuses) = library.snapshot_with_reading_statuses()?;
-                Ok::<_, mai_app::AppError>((snapshot, statuses, found))
+                let history = library.organization_history().unwrap_or_default();
+                Ok::<_, mai_app::AppError>((snapshot, statuses, found, history))
             })
             .await;
             if !app.load.borrow().is_current(ticket) {
                 return;
             }
             match read {
-                Ok(Ok((snapshot, statuses, found))) => {
+                Ok(Ok((snapshot, statuses, found, history))) => {
                     {
                         let mut state = app.state.borrow_mut();
                         state.snapshot = Some(Rc::new(snapshot));
                         state.reading_statuses = Rc::new(statuses);
+                        state.organizations = history;
                         if !state.search.is_empty() && found.is_some() {
                             state.found = found;
                         }

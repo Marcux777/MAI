@@ -20,6 +20,8 @@ pub enum AppError {
     Storage,
     Io,
     Reconcile(&'static str),
+    /// O organizador recusou ou falhou; só o código sanitizado.
+    Organize(&'static str),
     PreviewTemplate(String),
     /// Código do catálogo numa cópia de segurança sob demanda.
     Backup(&'static str),
@@ -91,7 +93,11 @@ impl AppError {
             Self::Io => "Falha de acesso a arquivo.".into(),
             Self::Reconcile(code) => format!(
                 "Há uma organização de arquivos interrompida que não pôde ser reparada ({code}). \
-                 A importação ficou bloqueada."
+                 A importação e o organizador ficaram bloqueados."
+            ),
+            Self::Organize(code) => format!(
+                "Não foi possível concluir a organização ({code}). Nenhum arquivo foi sobrescrito; \
+                 o que já foi movido continua desfazível em Dados."
             ),
             Self::PreviewTemplate(detail) => format!("Padrão de nome inválido. {detail}"),
             Self::Backup(code) if *code == catalog::DB_BACKUP_DIR_IS_DB_DIR.code => {

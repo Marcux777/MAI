@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -104,6 +105,8 @@ pub struct Library {
     pub(crate) import: Mutex<ImportSession>,
     /// Uma troca de capa por vez (arquivo e banco andam juntos).
     pub(crate) cover_lock: Mutex<()>,
+    /// A reconciliação das organizações interrompidas já rodou neste acervo aberto (P2.1).
+    pub(crate) reconciled: AtomicBool,
 }
 
 impl std::fmt::Debug for Library {
@@ -147,6 +150,7 @@ impl Library {
             op_lock: OperationLock::new(),
             import: Mutex::new(ImportSession::default()),
             cover_lock: Mutex::new(()),
+            reconciled: AtomicBool::new(false),
         }
     }
 

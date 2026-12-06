@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gtk4 as gtk;
@@ -5,7 +7,9 @@ use gtk::gio;
 use gtk::prelude::*;
 use mai_app::{AppError, OrganizationPreview, ProposedStatus, DEFAULT_ORGANIZE_TEMPLATE};
 
-use crate::app::App;
+use mai_desktop_core::organize as words;
+
+use crate::app::{App, OrganizerGate};
 use crate::widgets::{button, hbox, label, vbox};
 
 pub(super) fn open(app: &Rc<App>) {
@@ -65,11 +69,37 @@ pub(super) fn open(app: &Rc<App>) {
     let model = gtk::StringList::new(&[]);
     page.append(&results(&model));
 
+    // "Mover N arquivos": só aparece depois de uma prévia com arquivos planejados, e some se a prévia envelhecer.
+    let texts = words::texts(app.language());
+    let move_note = label("", &["muted", "small"]);
+    move_note.set_visible(false);
+    page.append(&move_note);
+    let move_button = gtk::Button::with_label(texts.move_button);
+    move_button.add_css_class("primary");
+    move_button.set_widget_name("organize-move");
+    move_button.set_halign(gtk::Align::End);
+    move_button.set_visible(false);
+    page.append(&move_button);
+    let planned: Rc<RefCell<Option<(PathBuf, String, usize)>>> = Rc::default();
+    {
+        let (weak_app, weak_window, planned) = (Rc::downgrade(app), window.downgrade(), Rc::clone(&planned));
+        move_button.connect_clicked(move |_| {
+            let (Some(app), Some(window)) = (weak_app.upgrade(), weak_window.upgrade()) else { return };
+            let Some((root, pattern, count)) = planned.borrow().clone() else { return };
+            window.close();
+            super::organize_run::confirm_move(&app, root, pattern, count);
+        });
+    }
+
     let refresh_hint = {
-        let (model, note) = (model.clone(), note.clone());
+        let (model, note, move_button, move_note, planned) =
+            (model.clone(), note.clone(), move_button.clone(), move_note.clone(), Rc::clone(&planned));
         move || {
             model.splice(0, model.n_items(), &[]);
             note.set_text("Gere a prévia para a pasta e o padrão de nome escolhidos.");
+            move_button.set_visible(false);
+            move_note.set_visible(false);
+            *planned.borrow_mut() = None;
         }
     };
     let on_template_change = refresh_hint.clone();
@@ -88,6 +118,9 @@ pub(super) fn open(app: &Rc<App>) {
         let Some(app) = weak_app.upgrade() else { return };
         let Some(root) = roots.get(destination.selected() as usize).cloned() else { return };
         let pattern = template.text().to_string();
+        move_button.set_visible(false);
+        move_note.set_visible(false);
+        *planned.borrow_mut() = None;
         model.splice(0, model.n_items(), &[]);
         note.set_text("Gerando a prévia…");
         button.set_sensitive(false);
@@ -96,6 +129,9 @@ pub(super) fn open(app: &Rc<App>) {
 
         let (button, destination, template, note, model, library, weak_window) =
             (button.clone(), destination.clone(), template.clone(), note.clone(), model.clone(), library.clone(), weak_window.clone());
+        let (move_button, move_note, planned, app_for_move) =
+            (move_button.clone(), move_note.clone(), Rc::clone(&planned), Rc::clone(&app));
+        let (shown_root, shown_pattern) = (root.clone(), pattern.clone());
         app.background(async move {
             let response = gio::spawn_blocking(move || library.preview_organization(&root, &pattern)).await;
             if !weak_window.upgrade().is_some_and(|window| window.is_visible()) { return; }
@@ -103,7 +139,14 @@ pub(super) fn open(app: &Rc<App>) {
             destination.set_sensitive(true);
             template.set_sensitive(true);
             match response {
-                Ok(Ok(preview)) => update_results(&note, &model, preview),
+                Ok(Ok(preview)) => {
+                    let count = preview.planned;
+                    update_results(&note, &model, preview);
+                    if count > 0 {
+                        offer_move(&app_for_move, &move_button, &move_note, count);
+                        *planned.borrow_mut() = Some((shown_root, shown_pattern, count));
+                    }
+                }
                 Ok(Err(error)) => {
                     let message = match error {
                         AppError::Folder(..) => "O destino precisa ser uma pasta de organização existente e autorizada.".into(),
@@ -117,6 +160,26 @@ pub(super) fn open(app: &Rc<App>) {
         });
     });
     window.present();
+}
+
+/// O botão "Mover N arquivos" só vale com o organizador liberado e sem importação em andamento.
+fn offer_move(app: &Rc<App>, button: &gtk::Button, note: &gtk::Label, count: usize) {
+    let texts = words::texts(app.language());
+    button.set_label(&words::move_label(app.language(), count));
+    button.set_visible(true);
+    let (gate, importing) = {
+        let state = app.state.borrow();
+        (state.organizer.clone(), state.imports.running)
+    };
+    let (enabled, message) = match gate {
+        OrganizerGate::Checking => (false, texts.checking.to_owned()),
+        OrganizerGate::Blocked(code) => (false, words::blocked(app.language(), &code)),
+        OrganizerGate::Ready if importing => (false, texts.import_running.to_owned()),
+        OrganizerGate::Ready => (true, String::new()),
+    };
+    button.set_sensitive(enabled);
+    note.set_text(&message);
+    note.set_visible(!message.is_empty());
 }
 
 fn results(model: &gtk::StringList) -> gtk::ScrolledWindow {

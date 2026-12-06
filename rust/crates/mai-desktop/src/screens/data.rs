@@ -2,10 +2,11 @@ use std::rc::Rc;
 
 use gtk4 as gtk;
 use gtk::prelude::*;
+use mai_desktop_core::organize as words;
 use mai_desktop_core::update::{check_option_texts, internet_note};
 use mai_desktop_core::{self as core, Snapshot};
 
-use crate::app::App;
+use crate::app::{App, OrganizerGate};
 use crate::widgets::{self, button, classed, hbox, label, page_title, panel, vbox};
 
 /// Botão de uma ação sobre o acervo aberto.
@@ -163,6 +164,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     preview.set_widget_name("open-organize-preview");
     preview.set_halign(gtk::Align::Start);
     organize.append(&preview);
+    organize.append(&organizations(app));
     column.append(&organize);
 
     column.append(&label("Próximas etapas", &["h2"]));
@@ -213,4 +215,39 @@ fn update_option(app: &Rc<App>) -> gtk::Box {
     choice.set_sensitive(channel);
     panel.append(&choice);
     panel
+}
+
+/// "Organizações feitas": as últimas dez, com "Desfazer" (que pede confirmação).
+fn organizations(app: &Rc<App>) -> gtk::Box {
+    let texts = words::texts(app.language());
+    let list = vbox(6);
+    list.set_widget_name("organizations-done");
+    list.append(&label(texts.history, &["strong"]));
+    let (records, gate, importing) = {
+        let state = app.state.borrow();
+        (state.organizations.clone(), state.organizer.clone(), state.imports.running)
+    };
+    match &gate {
+        OrganizerGate::Checking => list.append(&label(texts.checking, &["muted", "small"])),
+        OrganizerGate::Blocked(code) => list.append(&label(&words::blocked(app.language(), code), &["muted", "small"])),
+        OrganizerGate::Ready => {}
+    }
+    if records.is_empty() {
+        list.append(&label(texts.history_empty, &["muted", "small"]));
+    }
+    for record in records {
+        let row = hbox(10);
+        let when = record.created_at.clone().unwrap_or_default();
+        let line = label(&words::history_line(app.language(), &when, &record.folder, record.moved, record.failed), &["small"]);
+        line.set_hexpand(true);
+        row.append(&line);
+        if record.undoable {
+            let handle = Rc::clone(app);
+            let undo = button(texts.undo, &[], move || super::organize_run::confirm_undo(&handle, record.clone()));
+            undo.set_sensitive(gate == OrganizerGate::Ready && !importing);
+            row.append(&undo);
+        }
+        list.append(&row);
+    }
+    list
 }

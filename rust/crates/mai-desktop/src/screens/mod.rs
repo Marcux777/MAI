@@ -11,6 +11,7 @@ mod home;
 mod insights;
 mod library;
 mod organize_preview;
+pub(crate) mod organize_run;
 mod quick;
 mod safekeeping;
 pub(crate) mod update;

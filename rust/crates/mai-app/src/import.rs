@@ -63,8 +63,7 @@ impl Library {
         if let Some(staging) = &session.staging {
             return Ok(Arc::clone(staging));
         }
-        mai_runtime::organizer::boot_reconcile(self.pool(), &self.roots, None)
-            .map_err(|e| AppError::Reconcile(e.sanitized_code()))?;
+        self.reconcile_on_open()?;
         let (staging, _) =
             lock_staging_dir_and_clean(&self.roots.source_roots, &self.config.uploads_dir)
                 .map_err(|_| {
