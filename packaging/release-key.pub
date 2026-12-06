@@ -2,4 +2,7 @@
 #
 # Este arquivo é compilado dentro do `mai-desktop` e conferido pelo job `sign` do release.yml (SPEC-UPD R16).
 # Sem nenhum bloco, o atualizador fica desligado: nenhuma busca e nenhuma troca do executável.
-# A chave é gerada pelo dono do repositório, no terminal dele (SPEC-UPD Q1); só a parte pública entra aqui.
+# Chave gerada em 06/12/2026 a pedido do dono (canal MAI, msg 3325), gravada só como segredo do environment `release`; só a parte pública entra aqui.
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAVkgBfBxWuiYjscvBg9hafve8QEkTb9cMJzFtrnyVUAY=
+-----END PUBLIC KEY-----
