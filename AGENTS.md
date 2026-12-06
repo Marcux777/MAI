@@ -37,7 +37,7 @@ A interface gráfica é GTK4 (`mai-desktop`; SPEC-UI-1, etapa 1).
 - `scripts/`: helper scripts for local dev/demo data; `scripts/verify-project`, `scripts/check-architecture` e `scripts/vsdd/` são o verificador VSDD.
 - `tests/`: fixtures usadas pelos testes Rust e o mapa de equivalência (histórico).
 - `docs/specs/`: specs VSDD (migração Rust e modelos TLA+ em `docs/specs/tla`).
-- `var/`, `tmp/`, `tmpdb/`, `beta_pack/` (gerado): local runtime artifacts (do not commit).
+- `var/`, `tmp/`: local runtime artifacts (do not commit). `docs/archive/`: documentos da era Python/Qt.
 
 ## Build, Test, and Development Commands
 - Compilar: `cargo build --workspace --offline --locked --manifest-path rust/Cargo.toml`.

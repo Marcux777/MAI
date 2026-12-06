@@ -45,5 +45,5 @@ O MAI é um gerenciador **local-first**: o estado do produto vive em SQLite (com
 ## Configuração e runtime
 
 - Config: variáveis `MAI_*` via `.env` (ver `.env.example`).
-- Diretórios de runtime: `var/`, `tmp/`, `tmpdb/` (não commit).
+- Diretórios de runtime: `var/`, `tmp/` (não commit).
 

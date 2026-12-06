@@ -35,7 +35,7 @@ O DoD por tipo de issue está em `CONTRIBUTING.md` (inclui checks de CI, testes 
 
 ## Releases
 
-O processo de release (SemVer + `CHANGELOG.md` + tag `vX.Y.Z`) está em `RELEASING.md`.
+O processo de release (SemVer + `CHANGELOG.md` + tag `vX.Y.Z`) está em `RELEASING.md` (nesta pasta).
 
 ## Comandos úteis
 

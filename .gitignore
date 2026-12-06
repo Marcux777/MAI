@@ -34,7 +34,7 @@ var/uploads/**
 *.sqlite
 *.sqlite3
 
-# Generated sample/beta assets
+# Antigos artefatos gerados (era Python); ficam ignorados se existirem localmente
 beta_pack/**
 sample_data/**
 
@@ -46,10 +46,7 @@ sample_data/**
 *.key
 
 # Keep placeholder files inside ignored dirs
-!beta_pack/.gitkeep
-!sample_data/.gitkeep
 !tmp/.gitkeep
-!tmpdb/.gitkeep
 !var/data/.gitkeep
 !var/uploads/.gitkeep
 

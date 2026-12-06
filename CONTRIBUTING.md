@@ -128,4 +128,4 @@ Essa configuração é feita no GitHub (Settings → Branches → Branch protect
 
 ## Releases
 
-Veja `RELEASING.md` para versionamento (SemVer), `CHANGELOG.md` e publicação de releases no GitHub.
+Veja `docs/RELEASING.md` para versionamento (SemVer), `CHANGELOG.md` e publicação de releases no GitHub.
