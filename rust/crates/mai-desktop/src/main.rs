@@ -9,6 +9,11 @@ use mai_app::AppDirs;
 use mai_desktop::{App, Environment};
 
 fn main() -> glib::ExitCode {
+    // Prova de carga da atualização (SPEC-UPD R7): responde antes de qualquer GTK, ambiente ou thread.
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--version") {
+        println!("MAI {}", env!("CARGO_PKG_VERSION"));
+        return glib::ExitCode::SUCCESS;
+    }
     // Antes de qualquer thread. A chave sai do ambiente para não ir a processos auxiliares.
     let google_key = std::env::var("MAI_GOOGLE_BOOKS_KEY").ok().filter(|k| !k.is_empty());
     std::env::remove_var("MAI_GOOGLE_BOOKS_KEY");

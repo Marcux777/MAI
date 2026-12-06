@@ -940,13 +940,25 @@ pub fn create_exclusive_tmp(
     dir_fd: RawFd,
     tmp_name: &str,
 ) -> Result<(File, FileIdentity), RuntimeError> {
+    create_exclusive_tmp_mode(dir_fd, tmp_name, 0o644)
+}
+
+/// Like [`create_exclusive_tmp`], but the file is CREATED with `mode` (still subject to the umask, which only
+/// removes bits): no window with a wider mode followed by a `fchmod` (SPEC-UPD R6, n1).
+pub fn create_exclusive_tmp_mode(
+    dir_fd: RawFd,
+    tmp_name: &str,
+    mode: u32,
+) -> Result<(File, FileIdentity), RuntimeError> {
     let c_name = cstr(tmp_name)?;
+    // SAFETY: `c_name` is a valid NUL-terminated string that outlives the call; `dir_fd` is only read by the
+    // kernel; `mode` is passed as the variadic `mode_t` argument that `O_CREAT` requires.
     let fd = unsafe {
         libc::openat(
             dir_fd,
             c_name.as_ptr(),
             libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            0o644,
+            mode as libc::c_uint,
         )
     };
     if fd < 0 {
@@ -957,9 +969,125 @@ pub fn create_exclusive_tmp(
             _ => Err(RuntimeError::Io),
         };
     }
+    // SAFETY: `fd` was just returned by a successful `openat`, so it is an open descriptor that nothing else owns.
     let file = unsafe { File::from_raw_fd(fd) };
     let ident = fstat_regular(file.as_raw_fd())?;
     Ok((file, ident))
+}
+
+/// SPEC-UPD R8: `linkat(flags = 0)`: a new name for the same inode, never replacing an existing one
+/// (`EEXIST` -> `AlreadyExists`). A symlink at `src` is linked itself, not followed.
+pub fn linkat_noreplace(
+    src_dir_fd: RawFd,
+    src_name: &str,
+    dst_dir_fd: RawFd,
+    dst_name: &str,
+) -> Result<(), RuntimeError> {
+    let c_src = cstr(src_name)?;
+    let c_dst = cstr(dst_name)?;
+    // SAFETY: both names are valid NUL-terminated strings that outlive the call; the descriptors are only read.
+    let rc = unsafe { libc::linkat(src_dir_fd, c_src.as_ptr(), dst_dir_fd, c_dst.as_ptr(), 0) };
+    if rc == 0 {
+        return Ok(());
+    }
+    match std::io::Error::last_os_error().raw_os_error() {
+        Some(libc::EEXIST) => Err(RuntimeError::AlreadyExists),
+        Some(libc::ENOENT) => Err(RuntimeError::NotFound),
+        _ => Err(RuntimeError::Io),
+    }
+}
+
+/// SPEC-UPD R8: `renameat`: atomically puts `src` under `dst`, replacing whatever `dst` was (the old inode
+/// stays alive for anyone who has it open or linked).
+pub fn renameat_replace(
+    src_dir_fd: RawFd,
+    src_name: &str,
+    dst_dir_fd: RawFd,
+    dst_name: &str,
+) -> Result<(), RuntimeError> {
+    let c_src = cstr(src_name)?;
+    let c_dst = cstr(dst_name)?;
+    // SAFETY: both names are valid NUL-terminated strings that outlive the call; the descriptors are only read.
+    let rc = unsafe { libc::renameat(src_dir_fd, c_src.as_ptr(), dst_dir_fd, c_dst.as_ptr()) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(RuntimeError::Io)
+    }
+}
+
+/// `fsync` of a directory descriptor: makes a `rename` or `unlink` in it durable.
+pub fn fsync_dir_fd(dir_fd: RawFd) -> Result<(), RuntimeError> {
+    // SAFETY: `fsync` only reads the descriptor number; the caller keeps the descriptor open for the call.
+    if unsafe { libc::fsync(dir_fd) } == 0 {
+        Ok(())
+    } else {
+        Err(RuntimeError::Io)
+    }
+}
+
+/// SPEC-UPD R5: is one directory of an ancestor chain trustworthy, given its owner and mode (`st_mode`, with or
+/// without the type bits) and the effective uid? Owner must be that user or root, and nobody else may write to
+/// it. The only exception is a root directory with the sticky bit (like `/tmp`), where others cannot rename or
+/// remove entries they do not own. A user-owned sticky directory is NOT an exception: it is theirs to loosen.
+pub fn chain_entry_trusted(uid: u32, mode: u32, euid: u32) -> bool {
+    let perms = mode & 0o7777;
+    if uid != euid && uid != 0 {
+        return false;
+    }
+    if perms & 0o022 == 0 {
+        return true;
+    }
+    uid == 0 && perms & 0o1000 != 0
+}
+
+fn check_chain_entry(fd: RawFd, euid: u32) -> Result<(), RuntimeError> {
+    // SAFETY: `st` is a plain-old-data struct that `fstat` fully initializes before we read it; `fd` is open.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `fd` is an open descriptor owned by the caller and `st` is a valid, writable `stat`.
+    if unsafe { libc::fstat(fd, &mut st) } != 0 {
+        return Err(RuntimeError::Io);
+    }
+    if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR {
+        return Err(RuntimeError::PathTraversalOrSymlink);
+    }
+    if chain_entry_trusted(st.st_uid, st.st_mode, euid) {
+        Ok(())
+    } else {
+        Err(RuntimeError::UntrustedDir)
+    }
+}
+
+/// SPEC-UPD R5/B2: opens an absolute directory without following any symlink and checks EVERY component, from
+/// `/` down, with `fstat` on the descriptor that was just opened (never by name): owner and write permission by
+/// [`chain_entry_trusted`]. The last directory also passes [`verify_trusted_dir`] (owner = the effective user,
+/// no write by group or others, no write ACL). Every descriptor is `O_CLOEXEC`. `.` and `..` are refused.
+pub fn open_trusted_chain(path: &Path) -> Result<OwnedFd, RuntimeError> {
+    use std::os::unix::ffi::OsStrExt;
+    if !path.is_absolute() {
+        return Err(RuntimeError::PathTraversalOrSymlink);
+    }
+    // `Path::components` drops a `.` in the middle: look at the raw segments.
+    if path.as_os_str().as_bytes().split(|b| *b == b'/').any(|s| s == b"." || s == b"..") {
+        return Err(RuntimeError::PathTraversalOrSymlink);
+    }
+    // SAFETY: `geteuid` has no preconditions and cannot fail.
+    let euid = unsafe { libc::geteuid() };
+    let mut cur = open_filesystem_root()?;
+    check_chain_entry(cur.as_raw_fd(), euid)?;
+    for comp in path.components() {
+        match comp {
+            Component::RootDir => {}
+            Component::Normal(name) => {
+                let name = name.to_str().ok_or(RuntimeError::PathTraversalOrSymlink)?;
+                cur = openat_dir_nofollow(cur.as_raw_fd(), &cstr(name)?)?;
+                check_chain_entry(cur.as_raw_fd(), euid)?;
+            }
+            _ => return Err(RuntimeError::PathTraversalOrSymlink),
+        }
+    }
+    verify_trusted_dir(cur.as_raw_fd())?;
+    Ok(cur)
 }
 
 pub fn copy_fd_to_tmp_verified(
