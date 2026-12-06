@@ -2,11 +2,14 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gtk4 as gtk;
 use gtk::prelude::*;
-use mai_app::{AppDirs, DesktopConfig};
+use mai_app::update::{InstallTarget, Offer};
+use mai_app::{AppDirs, DesktopConfig, UpdatesConfig};
+use mai_core::version::Version;
 use mai_desktop::{App, Environment};
 
 fn find(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
@@ -156,6 +159,53 @@ fn window_opens_navigates_every_screen_rates_and_imports() {
     click("view-grid");
     settle();
     assert!(widget("full-shelf").is_some());
+
+    // R13b: oferta fixa injetada (nenhuma rede). O cartão aparece no canto, com os botões, e some em "Agora não".
+    let offer = Offer {
+        version: Version::parse("9.9.9").unwrap(),
+        notes: "Corrige a busca.\n<b>Tema</b> novo.".into(),
+        size: 13_400_000,
+        sha256: "0".repeat(64),
+        asset_name: "mai-desktop-9.9.9-linux-x86_64".into(),
+        asset_url: "https://github.com/Marcux777/MAI/releases/download/v9.9.9/mai-desktop-9.9.9-linux-x86_64".into(),
+        page_url: "https://github.com/Marcux777/MAI/releases/tag/v9.9.9".into(),
+    };
+    // Sem pasta de instalação conferida: só abrir a página.
+    app.show_update_offer(offer.clone(), None);
+    settle();
+    assert!(widget("update-card").is_some());
+    assert_eq!(text("update-title"), "MAI 9.9.9 disponível");
+    assert_eq!(text("update-notes"), "Corrige a busca.\n<b>Tema</b> novo.", "novidades em texto puro");
+    assert!(widget("update-page").is_some() && widget("update-install").is_none());
+    assert!(widget("update-later").is_some() && widget("update-skip").is_some());
+    click("update-later");
+    settle();
+    assert!(widget("update-card").is_none());
+    assert_eq!(UpdatesConfig::load(&dirs.updates_file()).unwrap().skipped, None);
+
+    // Com pasta de instalação conferida: baixar e instalar, e "Pular esta versão" grava a escolha.
+    let bin = root.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let exe = bin.join("mai-desktop");
+    std::fs::write(&exe, b"x").unwrap();
+    let target = Arc::new(InstallTarget::open(&exe, true).expect("pasta privada é instalável"));
+    app.show_update_offer(offer, Some(target));
+    settle();
+    assert!(widget("update-install").is_some() && widget("update-page").is_none());
+    click("update-skip");
+    settle();
+    assert!(widget("update-card").is_none());
+    assert_eq!(UpdatesConfig::load(&dirs.updates_file()).unwrap().skipped.as_deref(), Some("9.9.9"));
+
+    // Dados: a opção existe; sem canal de publicação compilado ela explica por que não vale.
+    click("tab-Dados");
+    settle();
+    assert!(widget("check-updates").is_some());
+    assert!(text("check-updates-note").contains("não busca nem instala"));
+    assert!(text("internet-destinations").contains("GitHub (busca de atualizações"));
+    click("tab-Início");
+    settle();
 
     app.set_dark(false);
     settle();
