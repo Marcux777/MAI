@@ -25,7 +25,8 @@ project_env: {}
 # 06/12/2026 (atualizador, fatia U2): +42 em cargo-test (mai-runtime 11, mai-app 29, mai-desktop 2) e +11 em cargo-test-failpoints: 361 + 131 + 1 = 493.
 # 06/12/2026 (atualizador, fatia U3): +10 em cargo-test (mai-desktop-core 9, mai-desktop 1): 371 + 131 + 1 = 503.
 # 06/12/2026 (atualizador, fatia U4): +7 em cargo-test (mai-app): 378 + 131 + 1 = 510.
-min_assertions: 510
+# 06/12/2026 (capas, organizador pela tela, revisão e mesclagem): 389 + 131 + 1 = 521.
+min_assertions: 521
 # A: uma asserção de mai-core (unitária) e uma de teste interno de mai-runtime quebradas, ambas fora dos
 # congelados; compilam. Esperado: cargo-test=FAIL e cargo-test-failpoints=FAIL, listados em separado.
 fixture_a:
