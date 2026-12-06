@@ -464,7 +464,7 @@ fn release_keys_accept_comments_blanks_and_several_blocks() {
 #[test]
 fn release_keys_reject_non_ed25519_der() {
     for name in ["x25519", "rsa", "p256", "ed448"] {
-        let pem = fs::read_to_string(fixture(&format!("keys/{name}.pub.pem"))).unwrap();
+        let pem = fs::read_to_string(fixture(&format!("keys/{name}.pub"))).unwrap();
         assert!(parse_release_keys(&pem).is_err(), "{name} não é Ed25519");
         // E uma chave ruim no meio de uma boa derruba a lista inteira (falha fechada).
         let good = fs::read_to_string(fixture("test-key.pub")).unwrap();
