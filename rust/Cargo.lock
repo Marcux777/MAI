@@ -1586,12 +1586,15 @@ dependencies = [
  "mai-extract",
  "mai-providers",
  "mai-runtime",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
  "toml",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]
