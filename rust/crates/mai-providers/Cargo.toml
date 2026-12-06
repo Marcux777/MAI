@@ -4,6 +4,12 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
+[features]
+default = []
+# Fonte de servidor local para os testes da busca de atualizações (SPEC-UPD R2b). Só em `dev-dependencies`: o
+# build de publicação nunca a liga, e `mai-app` recusa compilar com ela junto do canal de publicação.
+update-test-hooks = []
+
 [dependencies]
 mai-core = { path = "../mai-core" }
 rand.workspace = true

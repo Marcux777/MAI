@@ -3,6 +3,7 @@ pub mod google_books;
 pub mod http;
 pub mod openlibrary;
 pub mod parsing;
+pub mod releases;
 
 use std::time::Duration;
 

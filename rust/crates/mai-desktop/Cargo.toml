@@ -17,7 +17,7 @@ mai-desktop-core = { path = "../mai-desktop-core" }
 mai-runtime = { path = "../mai-runtime" }
 
 [dev-dependencies]
-mai-app = { path = "../mai-app", features = ["fixtures"] }
+mai-app = { path = "../mai-app", features = ["fixtures", "update-test-hooks"] }
 tempfile.workspace = true
 
 [[bin]]

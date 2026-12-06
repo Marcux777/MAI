@@ -15,11 +15,12 @@ mod import;
 mod library;
 mod query;
 mod shelves;
+pub mod update;
 
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 
-pub use config::{validate_folder, AppDirs, DesktopConfig, LibraryConfig, Privacy};
+pub use config::{validate_folder, AppDirs, DesktopConfig, LibraryConfig, Privacy, UpdatesConfig};
 pub use catalog_entry::{lookup_books, BookDraft, BookMatch, CatalogField, LookupResults};
 pub use backup::{restore_as_new, ExportFormat};
 pub use error::AppError;

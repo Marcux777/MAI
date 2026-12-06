@@ -1,0 +1,5 @@
+# Chaves públicas de publicação da MAI (Ed25519, PEM `PUBLIC KEY`, saída de `openssl pkey -pubout`).
+#
+# Este arquivo é compilado dentro do `mai-desktop` e conferido pelo job `sign` do release.yml (SPEC-UPD R16).
+# Sem nenhum bloco, o atualizador fica desligado: nenhuma busca e nenhuma troca do executável.
+# A chave é gerada pelo dono do repositório, no terminal dele (SPEC-UPD Q1); só a parte pública entra aqui.

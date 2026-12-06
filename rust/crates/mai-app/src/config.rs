@@ -42,6 +42,12 @@ impl AppDirs {
         self.config.join("privacy.toml")
     }
 
+    /// Busca de atualizações ao abrir e versão pulada: arquivo próprio, fora de `privacy.toml` (que recusa
+    /// campos desconhecidos e faria uma versão anterior desligar as consultas online ao lê-lo).
+    pub fn updates_file(&self) -> PathBuf {
+        self.config.join("updates.toml")
+    }
+
     pub fn default_db(&self) -> PathBuf {
         self.data.join("data/mai.db")
     }
@@ -159,6 +165,52 @@ impl Privacy {
     }
 
     /// Substitui o arquivo, inclusive um ilegível: a escolha feita na tela passa a valer.
+    pub fn save(&self, path: &Path) -> Result<(), AppError> {
+        let text = toml::to_string_pretty(self).map_err(|_| AppError::Io)?;
+        write_private(path, &text)
+    }
+}
+
+/// Preferências da busca de atualizações (SPEC-UPD R12). Fica em `updates.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdatesConfig {
+    /// Buscar ao abrir (padrão: sim).
+    #[serde(default = "default_check_on_open")]
+    pub check_on_open: bool,
+    /// Versão `X.Y.Z` que a pessoa pediu para pular.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<String>,
+}
+
+fn default_check_on_open() -> bool {
+    true
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        Self { check_on_open: true, skipped: None }
+    }
+}
+
+impl UpdatesConfig {
+    /// Ausente é o padrão. Link, tipo estranho, conteúdo ilegível ou `skipped` fora de `X.Y.Z` é erro, e quem
+    /// chama trata o erro como "não buscar": na dúvida, nada sai para a rede.
+    pub fn load(path: &Path) -> Result<Self, AppError> {
+        let unreadable = || AppError::ConfigUnreadable(path.to_path_buf());
+        match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(_) => return Err(unreadable()),
+            Ok(m) if !m.is_file() || m.len() > 4 * 1024 => return Err(unreadable()),
+            Ok(_) => {}
+        }
+        let text = fs::read_to_string(path).map_err(|_| unreadable())?;
+        let config: Self = toml::from_str(&text).map_err(|_| unreadable())?;
+        let skipped_ok = config.skipped.as_deref().is_none_or(|s| mai_core::version::Version::parse(s).is_some());
+        if skipped_ok { Ok(config) } else { Err(unreadable()) }
+    }
+
+    /// Substitui o arquivo, inclusive um ilegível ou um link: a escolha feita na tela passa a valer.
     pub fn save(&self, path: &Path) -> Result<(), AppError> {
         let text = toml::to_string_pretty(self).map_err(|_| AppError::Io)?;
         write_private(path, &text)

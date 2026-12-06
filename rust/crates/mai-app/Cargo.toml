@@ -8,6 +8,9 @@ license.workspace = true
 default = []
 # Acervo sintético para capturas e testes de tela; nunca no binário do usuário.
 fixtures = []
+# Busca de atualizações com servidor local e chaves de teste (SPEC-UPD R2b). Só em `dev-dependencies`; a compilação
+# recusa esta feature junto de `MAI_UPDATE_CHANNEL`, e o job `build` da publicação confere que ela não entrou.
+update-test-hooks = ["mai-providers/update-test-hooks"]
 
 [dependencies]
 libc.workspace = true
@@ -16,6 +19,7 @@ mai-db = { path = "../mai-db" }
 mai-extract = { path = "../mai-extract" }
 mai-providers = { path = "../mai-providers" }
 mai-runtime = { path = "../mai-runtime" }
+ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
@@ -24,3 +28,5 @@ uuid.workspace = true
 [dev-dependencies]
 rusqlite.workspace = true
 tempfile.workspace = true
+tokio.workspace = true
+wiremock.workspace = true
