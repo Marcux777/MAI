@@ -1,4 +1,5 @@
 pub mod bookbrainz;
+pub mod covers;
 pub mod google_books;
 pub mod http;
 pub mod openlibrary;

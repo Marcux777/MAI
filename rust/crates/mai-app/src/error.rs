@@ -25,6 +25,7 @@ pub enum AppError {
     Backup(&'static str),
     Restore(&'static str),
     Export(&'static str),
+    Cover(crate::CoverRefusal),
 }
 
 impl From<CatalogError> for AppError {
@@ -112,6 +113,7 @@ impl AppError {
             }
             Self::Restore(why) => format!("Não foi possível restaurar: {why}. Nenhum acervo foi alterado."),
             Self::Export(why) => format!("Não foi possível exportar: {why}."),
+            Self::Cover(_) => "Não foi possível usar essa capa. Nada foi alterado.".into(),
         }
     }
 }

@@ -4,6 +4,7 @@ mod add_book;
 mod book;
 mod chooser;
 mod collections;
+pub(crate) mod cover;
 mod data;
 mod discover;
 mod home;

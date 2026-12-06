@@ -104,7 +104,10 @@ impl Library {
 
     /// Bytes de uma capa local aceitável (PNG ou JPEG, tamanho e dimensões limitados).
     pub fn cover_bytes(&self, cover_path: &str) -> Option<Vec<u8>> {
-        let file = self.open_in_folders(Path::new(cover_path)).ok()?;
+        // Capas valem também na pasta `capas/` do acervo; livros e `openable_file` não.
+        let mut folders = self.folders();
+        folders.extend(self.covers_root());
+        let file = open_regular_in_roots(&folders, Path::new(cover_path)).ok().map(|(file, _)| file)?;
         let mut bytes = Vec::new();
         file.take(MAX_COVER_BYTES + 1).read_to_end(&mut bytes).ok()?;
         if bytes.len() as u64 > MAX_COVER_BYTES {

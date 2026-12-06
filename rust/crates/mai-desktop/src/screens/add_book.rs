@@ -1,13 +1,17 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gtk4 as gtk;
 use gtk::gio;
 use gtk::prelude::*;
-use mai_app::{lookup_books, BookDraft, CatalogField};
+use mai_app::{lookup_books, BookDraft, CatalogField, CoverImage};
+use mai_desktop_core::cover as words;
 use mai_desktop_core::Screen;
 
 use crate::app::App;
 use crate::widgets::{button, hbox, label, vbox};
+
+use super::cover;
 
 #[derive(Clone)]
 struct Form {
@@ -74,6 +78,77 @@ fn entry_number(entry: &gtk::Entry) -> Result<Option<i32>, std::num::ParseIntErr
     if value.is_empty() { Ok(None) } else { value.parse().map(Some) }
 }
 
+/// Capa opcional do livro novo. A imagem escolhida já foi conferida pelos bytes e só vai ao disco depois do
+/// cadastro; o endereço do resultado de busca clicado só é baixado se a pessoa pedir.
+#[derive(Clone)]
+struct CoverRow {
+    image: Rc<RefCell<Option<CoverImage>>>,
+    offered: Rc<RefCell<Option<String>>>,
+    from_result: gtk::Button,
+}
+
+impl CoverRow {
+    fn build(app: &Rc<App>, grid: &gtk::Grid) -> Self {
+        let texts = words::texts(app.language());
+        let image = Rc::new(RefCell::new(None::<CoverImage>));
+        let state = label(texts.add_none, &["muted"]);
+        state.set_hexpand(true);
+        state.set_halign(gtk::Align::Start);
+        let clear = gtk::Button::with_label(texts.add_clear);
+        clear.set_visible(false);
+        let from_result = gtk::Button::with_label(texts.add_from_result);
+        from_result.set_visible(false);
+        let choose = gtk::Button::with_label(texts.from_file);
+
+        let set: Rc<dyn Fn(Option<CoverImage>)> = {
+            let (image, state, clear) = (Rc::clone(&image), state.downgrade(), clear.downgrade());
+            let (none, chosen) = (texts.add_none, texts.add_chosen);
+            Rc::new(move |next| {
+                let has = next.is_some();
+                *image.borrow_mut() = next;
+                if let Some(state) = state.upgrade() {
+                    state.set_text(if has { chosen } else { none });
+                }
+                if let Some(clear) = clear.upgrade() {
+                    clear.set_visible(has);
+                }
+            })
+        };
+        let (weak_app, put) = (Rc::downgrade(app), Rc::clone(&set));
+        choose.connect_clicked(move |_| {
+            if let Some(app) = weak_app.upgrade() {
+                let put = Rc::clone(&put);
+                cover::pick_file(&app, move |picked| put(Some(picked)));
+            }
+        });
+        let put = Rc::clone(&set);
+        clear.connect_clicked(move |_| put(None));
+        let offered = Rc::new(RefCell::new(None::<String>));
+        let (weak_app, url, put) = (Rc::downgrade(app), Rc::clone(&offered), Rc::clone(&set));
+        from_result.connect_clicked(move |_| {
+            let (Some(app), Some(url)) = (weak_app.upgrade(), url.borrow().clone()) else { return };
+            let (put, failed_app) = (Rc::clone(&put), Rc::clone(&app));
+            cover::download(&app, url, move |message| failed_app.fail(message), move |picked| put(Some(picked)));
+        });
+
+        let row = hbox(8);
+        for widget in [state.upcast_ref::<gtk::Widget>(), choose.upcast_ref(), from_result.upcast_ref(), clear.upcast_ref()] {
+            row.append(widget);
+        }
+        let caption = gtk::Label::new(Some(texts.add_label));
+        caption.set_halign(gtk::Align::Start);
+        grid.attach(&caption, 0, 7, 1, 1);
+        grid.attach(&row, 1, 7, 1, 1);
+        Self { image, offered, from_result }
+    }
+
+    /// O resultado clicado pode trazer uma capa; só então o botão de usá-la aparece.
+    fn offer(&self, url: Option<String>) {
+        self.from_result.set_visible(url.is_some());
+        *self.offered.borrow_mut() = url;
+    }
+}
+
 pub(crate) fn open(app: &Rc<App>) {
     let Some(library) = app.library() else { return };
     let window = gtk::Window::builder()
@@ -92,9 +167,10 @@ pub(crate) fn open(app: &Rc<App>) {
     content.set_margin_end(20);
     let grid = gtk::Grid::builder().row_spacing(8).column_spacing(12).build();
     let form = Form::build(&grid);
+    let cover_row = CoverRow::build(app, &grid);
 
     if app.online() {
-        add_lookup(app, &content, &form);
+        add_lookup(app, &content, &form, &cover_row);
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     } else if app.environment.online {
         content.append(&label("A busca online está desligada em Dados › Internet.", &["muted", "small"]));
@@ -143,6 +219,7 @@ pub(crate) fn open(app: &Rc<App>) {
     let (weak_app, weak_window, weak_frame) = (Rc::downgrade(app), window.downgrade(), frame.downgrade());
     let weak_feedback = feedback.downgrade();
     let title_entry = form.title.clone();
+    let chosen_cover = Rc::clone(&cover_row.image);
     save.connect_clicked(move |_| {
         let (Some(app), Some(window), Some(frame), Some(feedback)) =
             (weak_app.upgrade(), weak_window.upgrade(), weak_frame.upgrade(), weak_feedback.upgrade()) else { return };
@@ -159,14 +236,24 @@ pub(crate) fn open(app: &Rc<App>) {
         window.set_deletable(false);
         feedback.set_visible(false);
         let (library, finished_app) = (library.clone(), Rc::clone(&app));
+        let cover_image = chosen_cover.borrow().clone();
         app.background(async move {
-            let outcome = gio::spawn_blocking(move || library.register_book(draft)).await;
+            // O livro é cadastrado primeiro; a capa é gravada depois e, se falhar, o livro continua cadastrado.
+            let outcome = gio::spawn_blocking(move || {
+                let id = library.register_book(draft)?;
+                let cover_failed = cover_image.is_some_and(|image| library.set_cover(id, &image).is_err());
+                Ok::<_, mai_app::AppError>((id, cover_failed))
+            })
+            .await;
             let message = match outcome {
-                Ok(Ok(id)) => {
+                Ok(Ok((id, cover_failed))) => {
                     window.set_deletable(true);
                     window.close();
                     finished_app.refresh();
                     finished_app.go(Screen::Book(id));
+                    if cover_failed {
+                        finished_app.fail(words::texts(finished_app.language()).add_saved_failed.into());
+                    }
                     return;
                 }
                 Ok(Err(error)) => error.message(),
@@ -187,7 +274,7 @@ pub(crate) fn open(app: &Rc<App>) {
     title_entry.grab_focus();
 }
 
-fn add_lookup(app: &Rc<App>, content: &gtk::Box, form: &Form) {
+fn add_lookup(app: &Rc<App>, content: &gtk::Box, form: &Form, cover_row: &CoverRow) {
     content.append(&label("Buscar metadados online", &["h2"]));
     let row = hbox(8);
     let field = gtk::DropDown::from_strings(&["Título", "Autor", "ISBN"]);
@@ -228,7 +315,7 @@ fn add_lookup(app: &Rc<App>, content: &gtk::Box, form: &Form) {
     });
     let (weak_results, weak_scroll, weak_note) = (results.downgrade(), scroll.downgrade(), note.downgrade());
     let weak_app = Rc::downgrade(app);
-    let form = form.clone();
+    let (form, cover_row) = (form.clone(), cover_row.clone());
     search.connect_clicked(move |search| {
         let (Some(app), Some(results), Some(scroll), Some(note)) =
             (weak_app.upgrade(), weak_results.upgrade(), weak_scroll.upgrade(), weak_note.upgrade()) else { return };
@@ -248,7 +335,8 @@ fn add_lookup(app: &Rc<App>, content: &gtk::Box, form: &Form) {
         };
         let query = term.text().to_string();
         let key = app.environment.google_key.clone();
-        let (search, field, term, form) = (search.clone(), field.clone(), term.clone(), form.clone());
+        let (search, field, term, form, cover_row) =
+            (search.clone(), field.clone(), term.clone(), form.clone(), cover_row.clone());
         app.background(async move {
             let found = gio::spawn_blocking(move || lookup_books(selected, &query, key)).await;
             search.set_sensitive(true);
@@ -272,9 +360,10 @@ fn add_lookup(app: &Rc<App>, content: &gtk::Box, form: &Form) {
                         } else {
                             format!("{} — {} · {}{}", item.draft.title, author, item.source, year)
                         };
-                        let (form, note) = (form.clone(), note.clone());
+                        let (form, note, cover_row) = (form.clone(), note.clone(), cover_row.clone());
                         let result = button(&text, &[], move || {
                             form.fill(&item.draft);
+                            cover_row.offer(item.cover_url.clone());
                             note.set_text("Dados preenchidos. Confira a edição antes de salvar.");
                         });
                         if let Some(child) = result.child().and_downcast::<gtk::Label>() {

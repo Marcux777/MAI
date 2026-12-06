@@ -102,6 +102,8 @@ pub struct Library {
     pub(crate) roots: AuthorizedRoots,
     pub(crate) op_lock: OperationLock,
     pub(crate) import: Mutex<ImportSession>,
+    /// Uma troca de capa por vez (arquivo e banco andam juntos).
+    pub(crate) cover_lock: Mutex<()>,
 }
 
 impl std::fmt::Debug for Library {
@@ -144,6 +146,7 @@ impl Library {
             roots,
             op_lock: OperationLock::new(),
             import: Mutex::new(ImportSession::default()),
+            cover_lock: Mutex::new(()),
         }
     }
 

@@ -95,13 +95,22 @@ impl UpdateSource {
                 && url.port_or_known_default() == origin.port_or_known_default();
             return if same { Ok(()) } else { Err(ReleaseError::BadUrl) };
         }
-        let host_ok = url.host_str().is_some_and(|host| self.allowed_hosts.contains(&host));
-        let port_ok = url.port().is_none() || url.port() == Some(443);
-        if url.scheme() == "https" && host_ok && port_ok {
-            Ok(())
-        } else {
-            Err(ReleaseError::BadUrl)
-        }
+        check_https_url(url.as_str(), |host| self.allowed_hosts.contains(&host)).map(|_| ()).map_err(|_| ReleaseError::BadUrl)
+    }
+}
+
+/// A regra comum de endereço remoto (releases e capas): HTTPS, porta padrão, sem usuário nem senha e host aceito
+/// por `host_ok`. Vale para o primeiro endereço e para cada salto de redirecionamento.
+pub(crate) fn check_https_url(url: &str, host_ok: impl Fn(&str) -> bool) -> Result<Url, ()> {
+    let url = Url::parse(url).map_err(|_| ())?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(());
+    }
+    let port_ok = url.port().is_none() || url.port() == Some(443);
+    if url.scheme() == "https" && port_ok && url.host_str().is_some_and(host_ok) {
+        Ok(url)
+    } else {
+        Err(())
     }
 }
 

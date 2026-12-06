@@ -61,6 +61,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         actions.append(&label("Sem arquivo no acervo", &["muted"]));
     }
     actions.append(&widgets::tag("Estante", &["muted", "small"]));
+    actions.append(&super::cover::menu(app, &detail, book.cover_path.is_some()));
     // Mantém as posições das duas opções que a ficha já oferecia.
     const STATUSES: [ReadingStatus; 5] = [
         ReadingStatus::WantToRead, ReadingStatus::Read, ReadingStatus::Reading,

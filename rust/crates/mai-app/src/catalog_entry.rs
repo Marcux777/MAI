@@ -23,6 +23,8 @@ pub struct BookDraft {
 
 pub struct BookMatch {
     pub draft: BookDraft,
+    /// Capa oferecida pelo provedor; só é baixada se a pessoa escolher "usar esta capa".
+    pub cover_url: Option<String>,
     pub source: &'static str,
 }
 
@@ -162,7 +164,7 @@ fn book_match(candidate: Candidate, isbn: Option<&str>, is_google: bool) -> Opti
         draft.pages = candidate.pages.filter(|pages| *pages > 0);
         draft.language = candidate.language.unwrap_or_default();
     }
-    Some(BookMatch { draft, source: if is_google { "Google Books" } else { "Open Library" } })
+    Some(BookMatch { draft, cover_url: candidate.cover_url, source: if is_google { "Google Books" } else { "Open Library" } })
 }
 
 #[cfg(test)]

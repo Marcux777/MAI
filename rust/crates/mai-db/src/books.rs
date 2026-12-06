@@ -906,6 +906,27 @@ pub fn register_edition_tx(conn: &Connection, title: &str, metadata: &BookPatch)
     Ok(edition_id)
 }
 
+/// `cover_path` e `created_at` de uma edição. A pasta de capas se nomeia pelos dois.
+pub type CoverState = (Option<String>, Option<String>);
+
+/// Estado da capa da edição, ou `None` se ela não existe.
+pub fn cover_state_conn(conn: &Connection, edition_id: i64) -> Result<Option<CoverState>, PortError> {
+    conn.query_row("SELECT cover_path, created_at FROM edition WHERE id = ?1", params![edition_id], |r| {
+        Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?))
+    })
+    .optional()
+    .map_err(|e| PortError::Storage(e.to_string()))
+}
+
+/// Grava (ou limpa) o `cover_path`. Devolve quantas linhas mudaram (0 se a edição não existe).
+pub fn set_cover_path_tx(conn: &Connection, edition_id: i64, path: Option<&str>) -> Result<usize, PortError> {
+    conn.execute(
+        "UPDATE edition SET cover_path = ?1, updated_at = ?2 WHERE id = ?3",
+        params![path, now_utc_sqlite(), edition_id],
+    )
+    .map_err(|e| PortError::Storage(e.to_string()))
+}
+
 pub fn update_editions_bulk_tx(conn: &Connection, bulk: &BulkUpdate) -> Result<usize, PortError> {
     if bulk.rating_set {
         validate_rating(bulk.rating)?;
