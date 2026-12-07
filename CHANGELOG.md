@@ -7,6 +7,15 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-07
+
+### Fixed
+- Busca automática de metadados que terminava sem gravar nada: sem chave, o Google Books (cota esgotada o dia todo)
+  fica de fora; no Open Library, sem resultado para título e autor, a busca tenta só o título.
+- Open Library não mistura mais editora, idioma e ISBN de outras edições (um livro em português saía "em inglês").
+- OpenAlex não grava sozinho: o resultado vai para a revisão, sem o idioma dele.
+- Autor vazio ou "Desconhecido" é preenchido também em livro cadastrado à mão.
+
 ## [0.4.1] - 2026-12-07
 
 ### Fixed
