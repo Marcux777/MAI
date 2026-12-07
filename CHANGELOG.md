@@ -7,6 +7,18 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-07
+
+### Added
+- Tipo e dados bibliográficos em CSL por edição: tipo (artigo de periódico, trabalho de evento, livro, capítulo,
+  tese, relatório…), periódico, data, volume, número, páginas e chave de citação (`sobrenome` + `ano` + `palavra`),
+  vindos do Crossref, DataCite e OpenAlex. Livros já identificados com DOI ou arXiv são completados uma vez.
+  A ficha do livro mostra esses dados.
+
+### Changed
+- A estrutura do acervo muda: ao abrir, a MAI pede "Atualizar este acervo", com cópia de segurança antes.
+- Dos resultados do Crossref e do OpenAlex guardados, só os nomes dos autores (sem ORCID nem afiliação).
+
 ## [0.4.2] - 2026-12-07
 
 ### Fixed
