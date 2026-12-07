@@ -7,6 +7,12 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-07
+
+### Fixed
+- A busca automática de metadados parava em "Buscando dados: 0 de N" logo no primeiro lote (erro interno na tela);
+  agora a passada anda e termina.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added
