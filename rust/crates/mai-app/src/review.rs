@@ -7,7 +7,7 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
 use mai_core::duplicates::{suggest_duplicates, BookKey};
-use mai_core::matching::{ACCEPT_THRESHOLD, REVIEW_MIN_SCORE};
+use mai_core::matching::REVIEW_MIN_SCORE;
 use mai_core::ports::PortError;
 use mai_db::books::{MERGE_BUSY_ORGANIZER, MERGE_SAME_EDITION};
 use mai_runtime::catalog;
@@ -155,10 +155,11 @@ fn is_backup_name(name: &str, stem: &str) -> bool {
 }
 
 impl Library {
-    /// Os livros pendentes de revisão (`0,65 ≤ pontuação < 0,85`, com os limites de `mai_core::matching`).
+    /// Os livros pendentes de revisão: toda nota a partir de `REVIEW_MIN_SCORE` que não foi gravada sozinha (nota alta
+    /// sem título e autor batendo, ou sem folga sobre outra obra, também vem para cá).
     pub fn review_queue(&self, limit: usize, offset: usize) -> Result<ReviewQueue, AppError> {
         let (total, rows) = self.pool().read(|conn| {
-            mai_db::books::list_pending_reviews_conn(conn, REVIEW_MIN_SCORE, ACCEPT_THRESHOLD, false, limit, offset)
+            mai_db::books::list_pending_reviews_conn(conn, REVIEW_MIN_SCORE, 1.0, true, limit, offset)
         })?;
         let items = rows
             .into_iter()
@@ -399,7 +400,7 @@ mod tests {
             .unwrap();
     }
 
-    /// T7: a fila só tem os livros entre 0,65 e 0,85; resolver por candidato, recusar e corrigir à mão tiram o item
+    /// T7: a fila só tem os livros não gravados com nota a partir de 0,65; resolver por candidato, recusar e corrigir à mão tiram o item
     /// dela; ISBN que já é de outro livro vira oferta de mesclagem e não grava nada.
     #[test]
     fn review_queue_resolves_by_candidate_rejects_corrects_by_hand_and_offers_a_merge_for_a_taken_isbn() {
@@ -412,6 +413,14 @@ mod tests {
         for (id, score) in [(by_candidate, 0.7), (rejected, 0.66), (manual, 0.8), (too_low, 0.5), (sure, 0.9)] {
             queue_item(lib, id, score);
         }
+        // O gravado sozinho não entra na fila.
+        lib.pool()
+            .write_immediate(|conn| {
+                conn.execute("UPDATE identify_result SET auto_accepted = 1 WHERE edition_id = ?1", params![sure])
+                    .map(|_| ())
+                    .map_err(|e| PortError::Storage(e.to_string()))
+            })
+            .unwrap();
         let queue = lib.review_queue(QUEUE_PAGE, 0).unwrap();
         assert_eq!(queue.total, 3);
         let ids: Vec<i64> = queue.items.iter().map(|i| i.edition_id).collect();

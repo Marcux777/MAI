@@ -306,13 +306,13 @@ pub fn reconcile(mut scored: Vec<ScoredCandidate>) -> ReconcileOutcome {
     scored.sort_by(|a, b| b.score.total_cmp(&a.score));
 
     let top_score = scored[0].score;
-    // Grava sozinho só com nota alta e folga sobre o concorrente mais próximo. Outra edição da mesma obra (título e
-    // autor também iguais aos do livro) não é concorrente.
+    // Grava sozinho só com nota alta, título e autor batendo, e folga sobre o concorrente mais próximo. Outra edição
+    // da mesma obra (título e autor também iguais aos do livro) não é concorrente.
     let same_work = |c: &ScoredCandidate| c.title_sim >= SAME_WORK_SIM && c.author_sim >= SAME_WORK_SIM;
     let rival = scored[1..].iter().find(|c| !(same_work(&scored[0]) && same_work(c)));
     let clear = rival.is_none_or(|c| top_score - c.score >= ACCEPT_MARGIN - 1e-9);
 
-    if top_score >= ACCEPT_THRESHOLD && clear {
+    if top_score >= ACCEPT_THRESHOLD && same_work(&scored[0]) && clear {
         let chosen = Some(scored[0].candidate.clone());
         return ReconcileOutcome {
             chosen,
@@ -606,8 +606,11 @@ mod tests {
         // Duas edições da mesma obra empatadas não se atrapalham; outra obra a menos de 0,05 manda para a revisão.
         assert!(reconcile(vec![scored(1.0, 1.0, 1.0), scored(1.0, 1.0, 1.0)]).chosen.is_some());
         assert!(reconcile(vec![scored(1.0, 1.0, 1.0), scored(0.95, 0.9, 1.0)]).chosen.is_some());
-        let close = reconcile(vec![scored(0.90, 1.0, 0.8), scored(0.87, 0.8, 1.0)]);
+        let close = reconcile(vec![scored(1.0, 1.0, 1.0), scored(0.96, 0.92, 1.0)]);
         assert!(close.chosen.is_none() && close.needs_review);
+        // Título que bate só em parte ("Dune Messiah" × "Dune"), mesmo com nota acima de 0,85: revisão.
+        let partial = reconcile(vec![scored(0.855, 0.9, 1.0)]);
+        assert!(partial.chosen.is_none() && partial.needs_review);
     }
 
     #[test]
