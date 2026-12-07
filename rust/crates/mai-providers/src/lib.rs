@@ -23,12 +23,14 @@ pub use openalex::OpenAlexProvider;
 pub use scholarly::{candidate_csl, candidate_description};
 pub use openlibrary::OpenLibraryProvider;
 
-/// Campos de busca no catálogo online, sem misturar título, autor e ISBN.
+/// Campos de busca no catálogo online, sem misturar título, autor, ISBN e DOI.
+/// O DOI vai só ao Crossref e ao DataCite; o Open Library e o Google Books não o recebem.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CatalogField {
     Title,
     Author,
     Isbn,
+    Doi,
 }
 
 #[derive(Debug, Clone)]

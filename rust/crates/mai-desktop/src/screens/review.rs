@@ -256,6 +256,8 @@ fn form(app: &Rc<App>, screen: &Screen, edition_id: i64, detail: mai_core::domai
             title: fields.0.text().into(),
             authors: fields.1.text().split(';').map(str::trim).filter(|a| !a.is_empty()).map(str::to_owned).collect(),
             isbn: fields.2.text().into(),
+            // A correção da revisão não mexe no DOI.
+            doi: String::new(),
             publisher: fields.3.text().into(),
             year,
             pages,

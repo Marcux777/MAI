@@ -83,6 +83,7 @@ impl GoogleBooksProvider {
             CatalogField::Title => "intitle",
             CatalogField::Author => "inauthor",
             CatalogField::Isbn => return Ok(self.get_by_isbn(text)?.into_iter().collect()),
+            CatalogField::Doi => return Ok(Vec::new()),
         };
         let phrase = text.replace('"', " ");
         self.search_query(&format!("{prefix}:\"{phrase}\""))

@@ -59,6 +59,7 @@ impl OpenLibraryProvider {
             CatalogField::Title => self.search_parameter("title", text),
             CatalogField::Author => self.search_parameter("author", text),
             CatalogField::Isbn => Ok(self.get_by_isbn(text)?.into_iter().collect()),
+            CatalogField::Doi => Ok(Vec::new()),
         }
     }
 

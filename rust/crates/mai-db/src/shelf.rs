@@ -52,3 +52,16 @@ pub fn edition_ids_by_isbn_conn(conn: &Connection, digits: &str) -> Result<Vec<i
         .map_err(storage)?;
     Ok(rows)
 }
+
+/// Edições com o DOI `doi` (já normalizado, em minúsculas; DOI não diferencia maiúsculas).
+pub fn edition_ids_by_doi_conn(conn: &Connection, doi: &str) -> Result<Vec<i64>, PortError> {
+    let mut stmt = conn
+        .prepare("SELECT DISTINCT edition_id FROM identifier WHERE UPPER(scheme) = 'DOI' AND LOWER(value) = ?1")
+        .map_err(storage)?;
+    let rows = stmt
+        .query_map(params![doi], |r| r.get(0))
+        .map_err(storage)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage)?;
+    Ok(rows)
+}

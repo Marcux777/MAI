@@ -18,6 +18,7 @@ struct Form {
     title: gtk::Entry,
     authors: gtk::Entry,
     isbn: gtk::Entry,
+    doi: gtk::Entry,
     publisher: gtk::Entry,
     year: gtk::Entry,
     pages: gtk::Entry,
@@ -46,6 +47,7 @@ impl Form {
             year: entry(4, "catalog-year", "Ano", None, 4),
             pages: entry(5, "catalog-pages", "Páginas", None, 9),
             language: entry(6, "catalog-language", "Idioma", None, 32),
+            doi: entry(7, "catalog-doi", "DOI", Some("Opcional, como 10.1000/xyz123"), 200),
         }
     }
 
@@ -54,6 +56,7 @@ impl Form {
             title: self.title.text().into(),
             authors: self.authors.text().split(';').map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned).collect(),
             isbn: self.isbn.text().into(),
+            doi: self.doi.text().into(),
             publisher: self.publisher.text().into(),
             year: entry_number(&self.year).map_err(|_| "Informe o ano em números ou deixe em branco.")?,
             pages: entry_number(&self.pages).map_err(|_| "Informe o número de páginas ou deixe em branco.")?,
@@ -65,6 +68,7 @@ impl Form {
         self.title.set_text(&draft.title);
         self.authors.set_text(&draft.authors.join("; "));
         self.isbn.set_text(&draft.isbn);
+        self.doi.set_text(&draft.doi);
         self.publisher.set_text(&draft.publisher);
         self.year.set_text(&draft.year.map(|n| n.to_string()).unwrap_or_default());
         self.pages.set_text(&draft.pages.map(|n| n.to_string()).unwrap_or_default());
@@ -137,8 +141,8 @@ impl CoverRow {
         }
         let caption = gtk::Label::new(Some(texts.add_label));
         caption.set_halign(gtk::Align::Start);
-        grid.attach(&caption, 0, 7, 1, 1);
-        grid.attach(&row, 1, 7, 1, 1);
+        grid.attach(&caption, 0, 8, 1, 1);
+        grid.attach(&row, 1, 8, 1, 1);
         Self { image, offered, from_result }
     }
 
@@ -195,7 +199,7 @@ pub(crate) fn open(app: &Rc<App>) {
     feedback.set_widget_name("catalog-feedback");
     feedback.set_visible(false);
     footer.append(&feedback);
-    for field in [&form.title, &form.authors, &form.isbn, &form.publisher, &form.year, &form.pages, &form.language] {
+    for field in [&form.title, &form.authors, &form.isbn, &form.doi, &form.publisher, &form.year, &form.pages, &form.language] {
         let weak_feedback = feedback.downgrade();
         field.connect_changed(move |_| {
             if let Some(feedback) = weak_feedback.upgrade() {
@@ -277,10 +281,10 @@ pub(crate) fn open(app: &Rc<App>) {
 fn add_lookup(app: &Rc<App>, content: &gtk::Box, form: &Form, cover_row: &CoverRow) {
     content.append(&label("Buscar metadados online", &["h2"]));
     let row = hbox(8);
-    let field = gtk::DropDown::from_strings(&["Título", "Autor", "ISBN"]);
+    let field = gtk::DropDown::from_strings(&["Título", "Autor", "ISBN", "DOI"]);
     field.update_property(&[gtk::accessible::Property::Label("Buscar por")]);
     let term = gtk::Entry::builder().hexpand(true).max_length(200).build();
-    term.set_placeholder_text(Some("Título, autor ou ISBN"));
+    term.set_placeholder_text(Some("Título, autor, ISBN ou DOI"));
     term.update_property(&[gtk::accessible::Property::Label("Termo de busca")]);
     let search = gtk::Button::with_label("Buscar");
     row.append(&field);
@@ -288,7 +292,8 @@ fn add_lookup(app: &Rc<App>, content: &gtk::Box, form: &Form, cover_row: &CoverR
     row.append(&search);
     content.append(&row);
     let destinations = label(
-        "O termo digitado é enviado ao Open Library e ao Google Books. Nada do seu acervo é enviado.",
+        "O termo digitado é enviado ao Open Library e ao Google Books; um DOI vai só ao Crossref e, se preciso, ao \
+         DataCite. Nada do seu acervo é enviado.",
         &["muted", "small"],
     );
     destinations.set_widget_name("lookup-destinations");
@@ -331,6 +336,7 @@ fn add_lookup(app: &Rc<App>, content: &gtk::Box, form: &Form, cover_row: &CoverR
         let selected = match field.selected() {
             1 => CatalogField::Author,
             2 => CatalogField::Isbn,
+            3 => CatalogField::Doi,
             _ => CatalogField::Title,
         };
         let query = term.text().to_string();
