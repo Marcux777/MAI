@@ -127,21 +127,20 @@ impl MetadataProvider for OpenLibraryProvider {
                 return Ok(vec![cand]);
             }
         }
-        let mut parts = Vec::new();
-        if let Some(ref title) = local.title {
-            if !title.trim().is_empty() {
-                parts.push(title.trim().to_string());
-            }
+        let title = local.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
+        let author = local.authors.first().map(|a| a.trim()).filter(|a| !a.is_empty());
+        let both = match (title, author) {
+            (Some(title), Some(author)) => format!("{title} {author}"),
+            (Some(only), None) | (None, Some(only)) => return self.search_query(only),
+            (None, None) => return Ok(Vec::new()),
+        };
+        let found = self.search_query(&both)?;
+        // O Open Library exige todas as palavras: um autor diferente do registro (comum em PDF) zera a
+        // busca. Sem resultado, tenta só o título, que já tinha saído no pedido anterior.
+        match (found.is_empty(), title) {
+            (true, Some(title)) => self.search_query(title),
+            _ => Ok(found),
         }
-        if let Some(author) = local.authors.first() {
-            if !author.trim().is_empty() {
-                parts.push(author.trim().to_string());
-            }
-        }
-        if parts.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.search_query(&parts.join(" "))
     }
 }
 

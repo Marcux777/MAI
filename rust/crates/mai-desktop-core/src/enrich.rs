@@ -15,7 +15,7 @@ pub fn texts(language: UiLanguage) -> EnrichTexts {
     match language {
         UiLanguage::Pt => EnrichTexts {
             internet_on: "Consultas ligadas. Para identificar um livro, a MAI envia o ISBN, o DOI, o id do arXiv ou o \
-                título e o primeiro autor ao Open Library, ao Google Books, ao BookBrainz, ao Crossref, ao DataCite e \
+                título e o primeiro autor ao Open Library, ao Google Books (só com chave de API), ao BookBrainz, ao Crossref, ao DataCite e \
                 ao OpenAlex, a cada um só o que ele precisa. Em Adicionar livro, envia o termo que você buscar ao Open \
                 Library e ao Google Books. Esses serviços veem o seu endereço IP. Nada mais sai do computador.",
             automatic: "Ao abrir o acervo, a MAI busca sozinha os dados dos livros ainda não identificados. Ao \
@@ -28,7 +28,7 @@ pub fn texts(language: UiLanguage) -> EnrichTexts {
         },
         UiLanguage::En => EnrichTexts {
             internet_on: "Lookups are on. To identify a book, MAI sends the ISBN, DOI, arXiv id, or the title and \
-                first author to Open Library, Google Books, BookBrainz, Crossref, DataCite and OpenAlex, each one \
+                first author to Open Library, Google Books (only with an API key), BookBrainz, Crossref, DataCite and OpenAlex, each one \
                 only what it needs. In Add book, it sends the term you search to Open Library and Google Books. These \
                 services see your IP address. Nothing else leaves your computer.",
             automatic: "When the library opens, MAI looks up the books not yet identified on its own. On import, the \

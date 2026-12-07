@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::http::{get_json_with_retry, HttpRetryConfig};
 use crate::scholarly::{article_categories, candidate, kept_fields};
 
-const USED_FIELDS: [&str; 7] = ["id", "doi", "title", "authorships", "publication_year", "type", "language"];
+const USED_FIELDS: [&str; 6] = ["id", "doi", "title", "authorships", "publication_year", "type"];
 
 #[derive(Debug, Clone)]
 pub struct OpenAlexProvider {
@@ -53,7 +53,7 @@ fn parse(work: &Value) -> Option<Candidate> {
         .filter_map(|a| a["author"]["display_name"].as_str().map(str::to_string))
         .collect();
     found.year = work["publication_year"].as_i64().and_then(|y| i32::try_from(y).ok());
-    found.language = work["language"].as_str().map(str::to_string);
+    // O idioma do OpenAlex é detectado pelo título e erra em livros (português lido como francês): não entra.
     found.categories = article_categories(matches!(work["type"].as_str(), Some("article" | "preprint")));
     found.payload_json = kept_fields(work, &USED_FIELDS);
     Some(found)

@@ -235,7 +235,7 @@ mod scholarly_tests {
             "descriptions": [{"descriptionType": "Abstract", "description": "Texto"}]
         }}})).await;
         Mock::given(method("GET")).and(path("/openalex")).and(query_param("search", "deep learning"))
-            .and(query_param("select", "id,doi,title,authorships,publication_year,type,language"))
+            .and(query_param("select", "id,doi,title,authorships,publication_year,type"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"results": [{
                 "title": "Deep Learning", "doi": "https://doi.org/10.1000/DL", "type": "article",
                 "authorships": [{"author": {"display_name": "Ian Goodfellow"}}], "publication_year": 2016

@@ -45,22 +45,28 @@ pub fn local_extractor() -> LocalFileExtractor {
 
 /// Os catálogos com os endereços fixos (o ambiente não redireciona a interface) e o cliente
 /// restrito. Crossref vem antes do DataCite: este só é consultado quando aquele não tem o DOI.
-/// `online` é conferida antes de cada pedido.
+/// `online` é conferida antes de cada pedido. Sem chave, o Google Books fica de fora: a cota sem chave é
+/// dividida entre todos os usuários e responde 429 quase o dia todo, o que deixava todo livro pendente.
 pub fn online_providers(google_key: Option<String>, online: Arc<AtomicBool>) -> Vec<Box<dyn MetadataProvider>> {
+    let google_key = google_key.filter(|key| !key.trim().is_empty());
+    let with_google = google_key.is_some();
     let config = ProviderConfig {
         google_books_key: google_key,
         strict: true,
         online: Some(online),
         ..ProviderConfig::default()
     };
-    vec![
+    let mut providers: Vec<Box<dyn MetadataProvider>> = vec![
         Box::new(config.crossref()),
         Box::new(config.datacite()),
         Box::new(config.openlibrary()),
-        Box::new(config.google_books()),
         Box::new(config.bookbrainz()),
         Box::new(config.openalex()),
-    ]
+    ];
+    if with_google {
+        providers.insert(3, Box::new(config.google_books()));
+    }
+    providers
 }
 
 /// A importação é um pedido da pessoa: nenhum provedor fica de fora. O modo online é conferido

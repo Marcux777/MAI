@@ -155,7 +155,15 @@ pub fn search_catalogs(
     if reconcile(round.scored.clone()).chosen.is_none() {
         round.by_title();
     }
-    SearchFound { complete: round.asked > 0 && !round.missed, outcome: reconcile(round.scored) }
+    let complete = round.asked > 0 && !round.missed;
+    let mut outcome = reconcile(round.scored);
+    // O OpenAlex só é consultado pelo título e chama livros de "article": o resultado dele vai para a
+    // revisão e nunca é gravado sozinho.
+    if outcome.chosen.as_ref().is_some_and(|c| c.source == "openalex") {
+        outcome.chosen = None;
+        outcome.needs_review = true;
+    }
+    SearchFound { complete, outcome }
 }
 
 fn cleaned(value: Option<String>, max_chars: usize) -> Option<String> {

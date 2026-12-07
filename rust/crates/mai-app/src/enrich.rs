@@ -448,7 +448,8 @@ mod tests {
         let second = book(&library, "Segundo", "");
         reply(&server, ("limit", "5"), docs(json!([]))).await;
         let (library, asked) = pass(library, &server, true, Some(1)).await;
-        assert_eq!(asked, 1, "Parar depois do 1º livro");
+        // Título com autor e, sem resultado, só o título: os dois pedidos são do 1º livro.
+        assert_eq!(asked, 2, "Parar depois do 1º livro");
         assert_eq!((row(&library, second).2.as_deref(), row(&library, first).2), (Some("none"), None));
 
         // D8: título que é só o nome do arquivo não sai na passada automática.
