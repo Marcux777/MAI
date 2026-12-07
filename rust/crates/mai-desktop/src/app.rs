@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,13 +13,14 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use mai_app::{
-    AppDirs, DesktopConfig, ImportResult, ImportStatus, Library, LibraryConfig, OrganizationRecord, Privacy,
+    AppDirs, DesktopConfig, EnrichSession, ImportResult, ImportStatus, Library, LibraryConfig, OrganizationRecord, Privacy,
     UpdatesConfig,
 };
 use mai_core::domain::EditionDetail;
 use mai_desktop_core::{self as core, Book, Discover, Filter, Generation, ReadingStatuses, Screen, Snapshot};
 use mai_core::reading::{ReadingStatus, UiLanguage};
 
+use crate::enrich::MetadataRun;
 use crate::updates::UpdateCard;
 use crate::widgets::{self, classed, hbox, label, vbox};
 use crate::{screens, theme};
@@ -87,6 +89,8 @@ pub(crate) struct State {
     pub detail: Option<Rc<EditionDetail>>,
     pub book_tab: String,
     pub imports: Imports,
+    /// A passada de busca automática em curso, se houver.
+    pub metadata: Option<MetadataRun>,
     /// Livro nos detalhes rápidos (janela sobre a tela), se aberto.
     pub quick: Option<i64>,
     /// `updates.toml` e o cartão de atualização (SPEC-UPD).
@@ -113,7 +117,7 @@ pub struct App {
     layer: RefCell<Option<gtk::Widget>>,
     opener: RefCell<Option<glib::WeakRef<gtk::Widget>>>,
     content: gtk::Box,
-    status: gtk::Box,
+    pub(crate) status: gtk::Box,
     tabs: Vec<(Screen, gtk::Button)>,
     theme_button: gtk::Button,
     search: gtk::SearchEntry,
@@ -124,6 +128,12 @@ pub struct App {
     pub(crate) jobs: Cell<usize>,
     /// Parte de `jobs` que é da atualização (a própria busca ou instalação).
     pub(crate) update_jobs: Cell<usize>,
+    /// Parte de `jobs` que é da busca automática de metadados.
+    pub(crate) metadata_jobs: Cell<usize>,
+    /// Modo online, "Parar" e provedores parados: valem até o app fechar.
+    pub(crate) enrich: Arc<EnrichSession>,
+    /// Um lote ainda está com o acervo na mão.
+    pub(crate) metadata_busy: Arc<AtomicBool>,
     /// Aplicar ou desfazer organização em curso: fechar a janela pergunta antes (P2.6).
     pub(crate) organizing: Cell<bool>,
     pub(crate) update_layer: RefCell<Option<gtk::Widget>>,
@@ -155,6 +165,7 @@ impl App {
             Err(_) => (UpdatesConfig::default(), true),
         };
         let language = core::language_from_locale(|key| (environment.lookup)(key));
+        let enrich = Arc::new(EnrichSession::new(environment.online && online_lookups));
         let css = theme::install();
         theme::apply(&css, config.dark.unwrap_or(true));
 
@@ -228,6 +239,7 @@ impl App {
                 detail: None,
                 book_tab: "geral".into(),
                 imports: Imports::default(),
+                metadata: None,
                 quick: None,
                 updates,
                 updates_broken,
@@ -252,6 +264,9 @@ impl App {
             detail_turn: RefCell::default(),
             jobs: Cell::new(0),
             update_jobs: Cell::new(0),
+            metadata_jobs: Cell::new(0),
+            enrich,
+            metadata_busy: Arc::default(),
             organizing: Cell::new(false),
             update_layer: RefCell::new(None),
             update_progress: RefCell::new(None),
@@ -311,7 +326,13 @@ impl App {
                 screens::organize_run::ask_to_quit(&app);
                 glib::Propagation::Stop
             }
-            _ => glib::Propagation::Proceed,
+            Some(app) => {
+                // Fechar não é queda: o livro que está sendo lido não fica marcado.
+                app.drop_metadata();
+                app.enrich.shut_down();
+                glib::Propagation::Proceed
+            }
+            None => glib::Propagation::Proceed,
         });
     }
 
@@ -345,6 +366,13 @@ impl App {
             return;
         }
         self.state.borrow_mut().online_lookups = on;
+        // Desligar vale já para o pedido seguinte; ligar com o acervo aberto começa a busca.
+        self.enrich.set_online(self.online());
+        if !self.online() {
+            self.step_metadata();
+        } else if self.state.borrow().organizer != OrganizerGate::Checking {
+            self.start_metadata();
+        }
         let path = self.environment.dirs.privacy_file();
         let app = Rc::clone(self);
         self.background(async move {
@@ -414,6 +442,9 @@ impl App {
             state.busy = true;
             state.error = None;
             // A trava do acervo anterior é solta antes de abrir outro.
+            if let Some(run) = state.metadata.take() {
+                run.cancel();
+            }
             state.library = None;
             state.snapshot = None;
             state.detail = None;
@@ -421,8 +452,16 @@ impl App {
         self.render();
         let app = Rc::clone(self);
         let dirs = self.environment.dirs.clone();
+        let metadata_busy = Arc::clone(&self.metadata_busy);
         self.background(async move {
-            let opened = gio::spawn_blocking(move || work(&dirs)).await;
+            let opened = gio::spawn_blocking(move || {
+                // O lote da busca automática solta o acervo anterior depois do livro em curso.
+                while metadata_busy.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                work(&dirs)
+            })
+            .await;
             app.state.borrow_mut().busy = false;
             match opened {
                 Ok(Ok(library)) => app.use_library(library),
@@ -483,6 +522,7 @@ impl App {
     }
 
     pub fn use_library(self: &Rc<Self>, library: Library) {
+        self.drop_metadata();
         {
             let mut state = self.state.borrow_mut();
             state.config.library = Some(library.config().clone());
@@ -521,6 +561,8 @@ impl App {
                 _ => OrganizerGate::Blocked("E_INTERNAL".to_owned()),
             };
             app.render();
+            // Só depois do reparo: um arquivo no meio de uma organização não é lido.
+            app.start_metadata();
         });
     }
 
@@ -531,6 +573,9 @@ impl App {
             if state.imports.running || self.organizing.get() {
                 state.error = Some("Espere a importação ou a organização terminar para trocar de acervo.".into());
             } else {
+                if let Some(run) = state.metadata.take() {
+                    run.cancel();
+                }
                 state.library = None;
                 state.snapshot = None;
                 state.detail = None;
@@ -754,14 +799,16 @@ impl App {
         };
         self.render_status();
         let Some((path, library)) = next else { return };
+        self.pause_metadata();
         let app = Rc::clone(self);
         let online = self.online();
+        let online_flag = self.enrich.online_flag();
         let key = self.environment.google_key.clone();
         self.background(async move {
             let source = path.clone();
             let result = gio::spawn_blocking(move || {
                 let extractor = mai_app::local_extractor();
-                let providers = if online { mai_app::online_providers(key, std::sync::Arc::new(true.into())) } else { Vec::new() };
+                let providers = if online { mai_app::online_providers(key, online_flag) } else { Vec::new() };
                 let refs: Vec<_> = providers.iter().map(|p| p.as_ref()).collect();
                 library.import_file(&path, &extractor, &refs)
             })
@@ -782,14 +829,20 @@ impl App {
             } else {
                 app.render_status();
                 app.refresh();
+                app.step_metadata();
             }
         });
     }
 
-    fn render_status(self: &Rc<Self>) {
+    pub(crate) fn render_status(self: &Rc<Self>) {
         while let Some(child) = self.status.first_child() {
             self.status.remove(&child);
         }
+        self.append_import_status();
+        self.append_metadata_status();
+    }
+
+    fn append_import_status(self: &Rc<Self>) {
         let state = self.state.borrow();
         let imports = &state.imports;
         let pending = imports.queue.len() + usize::from(imports.running);

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod cover;
+pub mod enrich;
 pub mod organize;
 pub mod review;
 pub mod update;

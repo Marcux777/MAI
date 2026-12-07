@@ -31,11 +31,59 @@ pub struct EnrichSession {
     online: Arc<AtomicBool>,
     halted: AtomicBool,
     failures: Mutex<HashMap<String, u32>>,
+    reading: Mutex<Reading>,
+}
+
+/// O marcador de leitura em aberto, para que fechar o app não pareça uma queda.
+#[derive(Default)]
+struct Reading {
+    closing: bool,
+    current: Option<(PathBuf, i64)>,
+}
+
+impl Reading {
+    fn clear(&mut self) {
+        if let Some((file, id)) = self.current.take() {
+            let mut ids = reading_ids(&file);
+            ids.remove(&id);
+            write_ids(&file, &ids);
+        }
+    }
 }
 
 impl EnrichSession {
     pub fn new(online: bool) -> Self {
-        Self { online: Arc::new(AtomicBool::new(online)), halted: AtomicBool::new(false), failures: Mutex::default() }
+        Self {
+            online: Arc::new(AtomicBool::new(online)),
+            halted: AtomicBool::new(false),
+            failures: Mutex::default(),
+            reading: Mutex::default(),
+        }
+    }
+
+    /// O app está fechando: a leitura em curso deixa de estar marcada e nenhuma outra começa.
+    pub fn shut_down(&self) {
+        let mut reading = self.reading.lock().unwrap_or_else(|e| e.into_inner());
+        reading.closing = true;
+        reading.clear();
+        self.halt();
+    }
+
+    /// Marca o livro antes de abrir o arquivo. `false` se o app já está fechando.
+    fn begin_reading(&self, file: PathBuf, id: i64) -> bool {
+        let mut reading = self.reading.lock().unwrap_or_else(|e| e.into_inner());
+        if reading.closing {
+            return false;
+        }
+        let mut ids = reading_ids(&file);
+        ids.insert(id);
+        write_ids(&file, &ids);
+        reading.current = Some((file, id));
+        true
+    }
+
+    fn end_reading(&self) {
+        self.reading.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     /// A chave que o cliente de metadados confere antes de cada pedido.
@@ -145,13 +193,12 @@ impl Library {
             Some(path) => {
                 let roots: Vec<PathBuf> =
                     self.roots.source_roots.iter().chain(&self.roots.organizer_roots).cloned().collect();
-                let marker = self.reading_file();
-                let mut reading = reading_ids(&marker);
-                reading.insert(edition_id);
-                write_ids(&marker, &reading);
+                // Se a leitura derrubar o processo, a marca fica e o livro é pulado depois.
+                if !session.begin_reading(self.reading_file(), edition_id) {
+                    return Ok(());
+                }
                 let read = extract_in_roots(&roots, path, extractor);
-                reading.remove(&edition_id);
-                write_ids(&marker, &reading);
+                session.end_reading();
                 // Arquivo sumido ou movido: falha passageira deste livro. Ilegível: só o banco.
                 read.map_err(|_| AppError::NotFound)?.ok()
             }
@@ -413,8 +460,14 @@ mod tests {
              INSERT INTO file(edition_id, path, ext) VALUES ({from_file}, '{}', 'pdf');",
             source.display()
         ));
-        // E o livro que estava sendo lido quando o app caiu é pulado.
-        fs::write(library.reading_file(), format!("{first}\n")).unwrap();
+        // Fechar durante uma leitura não deixa marca; uma queda deixa, e o livro é pulado.
+        let closing = EnrichSession::new(true);
+        assert!(closing.begin_reading(library.reading_file(), first));
+        closing.shut_down();
+        assert!(!library.reading_file().exists() && !closing.begin_reading(library.reading_file(), first));
+        let crashed = EnrichSession::new(true);
+        assert!(crashed.begin_reading(library.reading_file(), first));
+        drop(crashed);
         assert_eq!(library.pending_metadata().unwrap(), [from_file]);
         let (library, asked) = pass(library, &server, true, None).await;
         assert_eq!(asked, 0);

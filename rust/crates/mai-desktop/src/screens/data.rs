@@ -46,17 +46,13 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     let words = vbox(4);
     words.set_hexpand(true);
     words.append(&label("Internet", &["h2"]));
-    words.append(&label(
-        if online {
-            "Consultas ligadas. Ao importar um arquivo, a MAI envia o ISBN ou o título e o primeiro autor ao \
-             Open Library, ao Google Books e ao BookBrainz. Em Adicionar livro, envia o termo que você buscar \
-             ao Open Library e ao Google Books. Esses serviços veem o seu endereço IP. Nada mais sai do computador."
-        } else {
-            "Consultas desligadas. Nada sai do computador: os arquivos são catalogados só com os dados \
-             que eles trazem, e a busca em Adicionar livro fica indisponível."
-        },
-        &["muted", "small"],
-    ));
+    let lookup = core::enrich::texts(app.language());
+    words.append(&label(if online { lookup.internet_on } else { lookup.internet_off }, &["muted", "small"]));
+    if online {
+        let automatic = label(lookup.automatic, &["muted", "small"]);
+        automatic.set_widget_name("automatic-lookup");
+        words.append(&automatic);
+    }
     if online {
         let destinations = label(internet_note(app.language()), &["muted", "small"]);
         destinations.set_widget_name("internet-destinations");
@@ -127,10 +123,14 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
 
     // Duas colunas: o que já funciona hoje.
     let import = panel("Importar arquivos");
+    let identified = format!(
+        "EPUB, PDF e MOBI são copiados para a pasta de importação e identificados nas fontes abertas ({}). \
+         Os originais não são movidos.",
+        core::enrich::texts(app.language()).sources
+    );
     import.append(&label(
         if online {
-            "EPUB, PDF e MOBI são copiados para a pasta de importação e identificados nas fontes abertas \
-             (Open Library, Google Books, BookBrainz). Os originais não são movidos."
+            identified.as_str()
         } else {
             "EPUB, PDF e MOBI são copiados para a pasta de importação e catalogados com os dados do próprio \
              arquivo (consultas online desligadas). Os originais não são movidos."

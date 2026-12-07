@@ -77,7 +77,8 @@ impl App {
 
     /// Reinício bloqueado por trabalho em andamento (R14), sem contar a própria atualização.
     fn restart_blocked(&self) -> bool {
-        !self.settled_except(self.update_jobs.get())
+        // A busca de metadados não prende o reinício: ao fechar, ela para onde está.
+        !self.settled_except(self.update_jobs.get() + self.metadata_jobs.get())
     }
 
     pub(crate) fn render_update(self: &Rc<Self>, focus: bool) {
