@@ -1,15 +1,26 @@
 pub mod bookbrainz;
 pub mod covers;
+pub mod crossref;
+pub mod datacite;
 pub mod google_books;
 pub mod http;
+pub mod openalex;
 pub mod openlibrary;
 pub mod parsing;
 pub mod releases;
+mod scholarly;
 
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub use bookbrainz::BookBrainzProvider;
+pub use crossref::CrossrefProvider;
+pub use datacite::DataCiteProvider;
 pub use google_books::GoogleBooksProvider;
+pub use http::{is_busy, HttpRetryConfig};
+pub use openalex::OpenAlexProvider;
+pub use scholarly::candidate_description;
 pub use openlibrary::OpenLibraryProvider;
 
 /// Campos de busca no catálogo online, sem misturar título, autor e ISBN.
@@ -27,6 +38,13 @@ pub struct ProviderConfig {
     pub google_books_base_url: String,
     pub google_books_key: Option<String>,
     pub bookbrainz_base_url: String,
+    pub crossref_base_url: String,
+    pub datacite_base_url: String,
+    pub openalex_base_url: String,
+    /// Cliente da interface (M4). O `mai-api`, a CLI e a busca manual seguem sem ele.
+    pub strict: bool,
+    /// Chave do modo online, conferida antes de cada pedido do cliente `strict`.
+    pub online: Option<Arc<AtomicBool>>,
 }
 
 impl Default for ProviderConfig {
@@ -37,6 +55,11 @@ impl Default for ProviderConfig {
             google_books_base_url: "https://www.googleapis.com/books/v1/volumes".to_string(),
             google_books_key: None,
             bookbrainz_base_url: "https://bookbrainz.org/ws/1".to_string(),
+            crossref_base_url: "https://api.crossref.org/works".to_string(),
+            datacite_base_url: "https://api.datacite.org/dois".to_string(),
+            openalex_base_url: "https://api.openalex.org/works".to_string(),
+            strict: false,
+            online: None,
         }
     }
 }
@@ -76,20 +99,53 @@ impl ProviderConfig {
         cfg
     }
 
+    fn tuned(&self, mut config: HttpRetryConfig) -> HttpRetryConfig {
+        if self.strict {
+            config.strict = true;
+            config.timeout = http::STRICT_TIMEOUT;
+            config.max_retries = 0;
+            config.online = self.online.clone();
+        }
+        config
+    }
+
+    /// Os catálogos novos não repetem pedidos.
+    fn single_attempt(&self) -> HttpRetryConfig {
+        self.tuned(HttpRetryConfig { timeout: self.timeout, max_retries: 0, ..HttpRetryConfig::default() })
+    }
+
+    pub fn crossref(&self) -> CrossrefProvider {
+        CrossrefProvider { base_url: self.crossref_base_url.clone(), retry_config: self.single_attempt() }
+    }
+
+    pub fn datacite(&self) -> DataCiteProvider {
+        DataCiteProvider { base_url: self.datacite_base_url.clone(), retry_config: self.single_attempt() }
+    }
+
+    pub fn openalex(&self) -> OpenAlexProvider {
+        OpenAlexProvider { base_url: self.openalex_base_url.clone(), retry_config: self.single_attempt() }
+    }
+
     pub fn openlibrary(&self) -> OpenLibraryProvider {
-        OpenLibraryProvider::new(self.openlibrary_base_url.clone(), self.timeout)
+        let mut provider = OpenLibraryProvider::new(self.openlibrary_base_url.clone(), self.timeout);
+        provider.retry_config = self.tuned(provider.retry_config);
+        provider
     }
 
     pub fn google_books(&self) -> GoogleBooksProvider {
-        GoogleBooksProvider::new(
+        let mut provider = GoogleBooksProvider::new(
             self.google_books_base_url.clone(),
             self.google_books_key.clone(),
             self.timeout,
-        )
+        );
+        provider.retry_config = self.tuned(provider.retry_config);
+        provider
     }
 
     pub fn bookbrainz(&self) -> BookBrainzProvider {
-        BookBrainzProvider::new(self.bookbrainz_base_url.clone(), self.timeout)
+        let mut provider = BookBrainzProvider::new(self.bookbrainz_base_url.clone(), self.timeout);
+        provider.retry_config = self.tuned(provider.retry_config);
+        provider
     }
 }
 
@@ -125,5 +181,127 @@ mod catalog_tests {
             assert_eq!(open[0].title.as_deref(), Some("Open Library"));
             assert_eq!(google[0].title.as_deref(), Some("Google Books"));
         }
+    }
+}
+
+#[cfg(test)]
+mod scholarly_tests {
+    use super::*;
+    use mai_core::domain::{Candidate, LocalMetadata};
+    use mai_core::ports::{MetadataProvider, PortError};
+    use serde_json::{json, Value};
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn local(title: Option<&str>, identifiers: &[&str]) -> LocalMetadata {
+        LocalMetadata {
+            title: title.map(str::to_string),
+            authors: Vec::new(),
+            identifiers: identifiers.iter().map(|s| s.to_string()).collect(),
+            language: None,
+            year: None,
+            pages: None,
+        }
+    }
+
+    async fn run<P: MetadataProvider + 'static>(provider: P, local: LocalMetadata) -> Result<Vec<Candidate>, PortError> {
+        tokio::task::spawn_blocking(move || provider.search(&local)).await.unwrap()
+    }
+
+    async fn serve(server: &MockServer, at: &str, body: Value) {
+        Mock::given(method("GET")).and(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(server).await;
+    }
+
+    #[tokio::test]
+    async fn t3_crossref_datacite_and_openalex_are_parsed() {
+        let server = MockServer::start().await;
+        let config = ProviderConfig {
+            crossref_base_url: format!("{}/works", server.uri()),
+            datacite_base_url: format!("{}/dois", server.uri()),
+            openalex_base_url: format!("{}/openalex", server.uri()),
+            ..Default::default()
+        };
+        serve(&server, "/works/10.1000%2Fabc", json!({"message": {
+            "DOI": "10.1000/ABC", "title": ["Um artigo"], "author": [{"given": "Ada", "family": "Lovelace"}],
+            "issued": {"date-parts": [[1843]]}, "publisher": "Editora", "language": "en",
+            "type": "journal-article", "abstract": "<jats:p>Resumo</jats:p>", "reference": ["fora"]
+        }})).await;
+        serve(&server, "/dois/10.48550%2FarXiv.1706.03762", json!({"data": {"attributes": {
+            "doi": "10.48550/arxiv.1706.03762", "titles": [{"title": "Attention"}],
+            "creators": [{"givenName": "Ashish", "familyName": "Vaswani", "name": "Vaswani, Ashish"}],
+            "publicationYear": 2017, "publisher": {"name": "arXiv"}, "types": {"resourceTypeGeneral": "Preprint"},
+            "descriptions": [{"descriptionType": "Abstract", "description": "Texto"}]
+        }}})).await;
+        Mock::given(method("GET")).and(path("/openalex")).and(query_param("search", "deep learning"))
+            .and(query_param("select", "id,doi,title,authorships,publication_year,type,language"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"results": [{
+                "title": "Deep Learning", "doi": "https://doi.org/10.1000/DL", "type": "article",
+                "authorships": [{"author": {"display_name": "Ian Goodfellow"}}], "publication_year": 2016
+            }]})))
+            .expect(1).mount(&server).await;
+
+        let article = &run(config.crossref(), local(None, &["doi:10.1000/abc"])).await.unwrap()[0];
+        assert_eq!((article.title.as_deref(), article.authors[0].as_str(), article.year), (Some("Um artigo"), "Ada Lovelace", Some(1843)));
+        assert_eq!(article.ids["DOI"], "10.1000/abc");
+        assert_eq!(article.categories, ["Artigo"]);
+        assert_eq!(candidate_description(article).as_deref(), Some("Resumo"));
+        assert!(!article.payload_json.as_deref().unwrap().contains("reference"));
+
+        let preprint = &run(config.datacite(), local(None, &["arxiv:1706.03762"])).await.unwrap()[0];
+        assert_eq!((preprint.ids["ARXIV"].as_str(), preprint.publisher.as_deref()), ("1706.03762", Some("arXiv")));
+        assert_eq!(preprint.authors, ["Ashish Vaswani"]);
+        assert_eq!(candidate_description(preprint).as_deref(), Some("Texto"));
+
+        let found = &run(config.openalex(), local(Some("Deep: Learning!"), &[])).await.unwrap()[0];
+        assert_eq!((found.ids["DOI"].as_str(), found.year), ("10.1000/dl", Some(2016)));
+        assert!(run(config.crossref(), local(Some("sem DOI"), &[])).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn t3_the_strict_client_refuses_other_hosts_and_http_and_reports_only_the_kind_of_failure() {
+        let (server, outside) = (MockServer::start().await, MockServer::start().await);
+        serve(&outside, "/x", json!({"message": {"title": ["de fora"]}})).await;
+        for (doi, status) in [("redirect", 302), ("busy", 429), ("down", 500), ("missing", 400)] {
+            Mock::given(method("GET")).and(path(format!("/works/10.1000%2F{doi}")))
+                .respond_with(ResponseTemplate::new(status).insert_header("location", format!("{}/x", outside.uri()).as_str()))
+                .mount(&server).await;
+        }
+        let config = ProviderConfig {
+            crossref_base_url: format!("{}/works", server.uri()),
+            strict: true,
+            ..Default::default()
+        };
+        let strict = |origin: String| {
+            let mut provider = config.crossref();
+            provider.retry_config.test_origin = Some(origin);
+            provider
+        };
+        let search = |doi: &str| run(strict(server.uri()), local(None, &[&format!("doi:10.1000/{doi}")]));
+
+        let refused = search("redirect").await.unwrap_err();
+        assert_eq!(refused.to_string(), PortError::External("provider failure: redirect refused".into()).to_string());
+        assert!(outside.received_requests().await.unwrap().is_empty());
+        assert!(is_busy(&search("busy").await.unwrap_err()));
+        assert!(!is_busy(&search("down").await.unwrap_err()));
+        assert!(search("missing").await.unwrap().is_empty(), "outro 4xx conta como resposta");
+
+        // Sem a exceção de teste, `http` e host fora da lista nem chegam a sair.
+        let before = server.received_requests().await.unwrap().len();
+        let mut real = config.crossref();
+        for base in [format!("{}/works", server.uri()), "http://api.crossref.org/works".into(), "https://example.org/works".into()] {
+            real.base_url = base;
+            let error = run(real.clone(), local(None, &["doi:10.1000/x"])).await.unwrap_err();
+            assert!(error.to_string().contains("address refused"), "{error}");
+        }
+        assert_eq!(server.received_requests().await.unwrap().len(), before);
+
+        let offline = ProviderConfig { online: Some(Arc::new(AtomicBool::new(false))), ..config.clone() };
+        let mut provider = offline.crossref();
+        provider.retry_config.test_origin = Some(server.uri());
+        let error = run(provider, local(None, &["doi:10.1000/x"])).await.unwrap_err();
+        assert!(error.to_string().contains("offline"), "{error}");
+        assert_eq!(server.received_requests().await.unwrap().len(), before);
     }
 }

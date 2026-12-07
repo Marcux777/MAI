@@ -1,21 +1,62 @@
+use std::collections::HashMap;
 use std::io::Read;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mai_core::ports::PortError;
 use rand::Rng;
 use reqwest::blocking::Client;
+use reqwest::redirect::Policy;
 use reqwest::StatusCode;
 use serde_json::Value;
+
+use crate::releases::check_https_url;
 
 /// Maior resposta aceita de um catálogo. As buscas pedem no máximo 5 resultados; o limite só
 /// existe para um servidor que responda sem parar não ocupar a memória.
 pub const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
 
+/// M4: os únicos hosts do cliente `strict`, na primeira URL e em cada salto.
+const STRICT_HOSTS: [&str; 6] = [
+    "openlibrary.org",
+    "www.googleapis.com",
+    "bookbrainz.org",
+    "api.crossref.org",
+    "api.datacite.org",
+    "api.openalex.org",
+];
+const STRICT_MAX_REDIRECTS: usize = 5;
+/// M2: no máximo um pedido por segundo a cada host.
+const STRICT_MIN_INTERVAL: Duration = Duration::from_secs(1);
+pub const STRICT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Erros do cliente `strict`: só o tipo da falha, nunca o endereço (o DOI vai no caminho).
+pub const FAILURE_BUSY: &str = "provider failure: busy";
+const FAILURE_PREFIX: &str = "provider failure: ";
+
+fn failure(kind: &str) -> PortError {
+    PortError::External(format!("{FAILURE_PREFIX}{kind}"))
+}
+
+/// 429 ou 503: o provedor pede para parar.
+pub fn is_busy(error: &PortError) -> bool {
+    matches!(error, PortError::External(text)
+        if text == FAILURE_BUSY || text.starts_with("HTTP 429") || text.starts_with("HTTP 503"))
+}
+
 #[derive(Debug, Clone)]
 pub struct HttpRetryConfig {
     pub timeout: Duration,
     pub max_retries: usize,
+    /// Cliente da interface (M4): HTTPS, lista fechada de hosts, ritmo por host e erros sem URL.
+    pub strict: bool,
+    /// Chave do modo online, conferida logo antes de cada pedido do cliente `strict`.
+    pub online: Option<Arc<AtomicBool>>,
+    /// Só nos testes deste crate: a origem local aceita no lugar dos hosts da lista.
+    #[cfg(test)]
+    pub test_origin: Option<String>,
 }
 
 impl Default for HttpRetryConfig {
@@ -23,8 +64,89 @@ impl Default for HttpRetryConfig {
         Self {
             timeout: Duration::from_secs(15),
             max_retries: 2,
+            strict: false,
+            online: None,
+            #[cfg(test)]
+            test_origin: None,
         }
     }
+}
+
+impl HttpRetryConfig {
+    fn allows(&self, url: &str) -> bool {
+        #[cfg(test)]
+        if let Some(origin) = &self.test_origin {
+            return url.starts_with(&format!("{origin}/"));
+        }
+        check_https_url(url, |host| STRICT_HOSTS.contains(&host)).is_ok()
+    }
+
+    fn https_only(&self) -> bool {
+        #[cfg(test)]
+        if self.test_origin.is_some() {
+            return false;
+        }
+        true
+    }
+}
+
+fn wait_for_turn(host: &str) {
+    static NEXT: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    let slot = {
+        let mut next = NEXT.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        let slot = next.get(host).copied().map_or(now, |at| at.max(now));
+        next.insert(host.to_string(), slot + STRICT_MIN_INTERVAL);
+        slot
+    };
+    thread::sleep(slot.saturating_duration_since(Instant::now()));
+}
+
+/// Um GET do cliente `strict`: sem repetição; outro 4xx (menos 429) conta como resposta vazia.
+fn execute_strict(url: &str, query: &[(String, String)], cfg: &HttpRetryConfig) -> Result<Option<Value>, PortError> {
+    if !cfg.allows(url) {
+        return Err(failure("address refused"));
+    }
+    let policy_cfg = cfg.clone();
+    let policy = Policy::custom(move |attempt| {
+        if attempt.previous().len() > STRICT_MAX_REDIRECTS || !policy_cfg.allows(attempt.url().as_str()) {
+            attempt.error("redirect refused")
+        } else {
+            attempt.follow()
+        }
+    });
+    let client = Client::builder()
+        .timeout(cfg.timeout)
+        .https_only(cfg.https_only())
+        .redirect(policy)
+        .referer(false)
+        .user_agent(user_agent())
+        .build()
+        .map_err(|_| failure("client"))?;
+    let host = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+    wait_for_turn(&host);
+    if cfg.online.as_ref().is_some_and(|online| !online.load(Ordering::SeqCst)) {
+        return Err(failure("offline"));
+    }
+    let response = client.get(url).query(query).send().map_err(|e| {
+        failure(if e.is_redirect() {
+            "redirect refused"
+        } else if e.is_timeout() {
+            "timeout"
+        } else {
+            "network"
+        })
+    })?;
+    match response.status() {
+        status if status.is_success() => read_json(response, "provider").map(Some).map_err(|_| failure("invalid response")),
+        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => Err(PortError::External(FAILURE_BUSY.into())),
+        status if status.is_client_error() => Ok(None),
+        _ => Err(failure("status")),
+    }
+}
+
+fn user_agent() -> String {
+    format!("MAI/{} (local-first book manager)", env!("CARGO_PKG_VERSION"))
 }
 
 /// Executes a blocking HTTP GET returning JSON on an isolated OS thread so it never panics
@@ -45,9 +167,12 @@ fn execute_get_json(
     query: &[(String, String)],
     cfg: &HttpRetryConfig,
 ) -> Result<Option<Value>, PortError> {
+    if cfg.strict {
+        return execute_strict(url, query, cfg);
+    }
     let client = Client::builder()
         .timeout(cfg.timeout)
-        .user_agent("MAI/0.1 (local-first book manager)")
+        .user_agent(user_agent())
         .build()
         .map_err(|e| PortError::External(format!("failed to build reqwest client: {e}")))?;
 
@@ -131,7 +256,7 @@ mod tests {
     use std::time::Instant;
 
     fn once() -> HttpRetryConfig {
-        HttpRetryConfig { timeout: Duration::from_secs(5), max_retries: 0 }
+        HttpRetryConfig { timeout: Duration::from_secs(5), max_retries: 0, ..HttpRetryConfig::default() }
     }
 
     /// Servidor local de uma conexão que responde `head` e depois despeja `megabytes` de espaços.

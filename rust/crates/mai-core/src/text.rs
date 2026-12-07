@@ -29,6 +29,21 @@ pub fn normalize(text: &str) -> String {
         .join(" ")
 }
 
+/// Texto vindo de fora (provedor ou arquivo): sem caracteres de controle ou de formato (menos a
+/// quebra de linha, quando `multiline`) e cortado em `max_chars`.
+pub fn clean_remote(text: &str, max_chars: usize, multiline: bool) -> String {
+    let kept: String = text
+        .chars()
+        .map(|c| if !multiline && c.is_whitespace() { ' ' } else { c })
+        .filter(|&c| {
+            (multiline && c == '\n')
+                || !matches!(get_general_category(c), GeneralCategory::Control | GeneralCategory::Format)
+        })
+        .take(max_chars)
+        .collect();
+    kept.trim().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::normalize;

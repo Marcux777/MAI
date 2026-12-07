@@ -28,6 +28,7 @@ impl GoogleBooksProvider {
             retry_config: HttpRetryConfig {
                 timeout,
                 max_retries: 2,
+                ..HttpRetryConfig::default()
             },
         }
     }
