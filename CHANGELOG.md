@@ -15,9 +15,13 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ### Changed
 - Nota da identificação automática: título 45%, autor 45% e ano 10%, só sobre o que os dois lados têm; o que falta
-  não pesa contra. Livro sem autor vai no máximo para a revisão. Editora e idioma não pontuam. Grava sozinho com
-  nota de 0,85 e folga de 0,05 sobre outra obra; outra edição da mesma obra não atrapalha (Sapiens e Clean Code
-  deixam de ir para a revisão).
+  não pesa contra. Livro sem autor vai no máximo para a revisão. Editora e idioma não pontuam. Grava sozinho só com
+  título e autor batendo, nota de 0,85 e folga de 0,05 sobre outra obra; outra edição da mesma obra não atrapalha
+  (Sapiens e Clean Code deixam de ir para a revisão).
+
+### Fixed
+- A fila de revisão mostra todo livro não gravado com nota a partir de 0,65; resultados do OpenAlex com nota acima
+  de 0,85 sumiam dela.
 
 ## [0.5.0] - 2026-12-07
 
