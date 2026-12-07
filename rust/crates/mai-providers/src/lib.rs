@@ -224,7 +224,8 @@ mod scholarly_tests {
             ..Default::default()
         };
         serve(&server, "/works/10.1000%2Fabc", json!({"message": {
-            "DOI": "10.1000/ABC", "title": ["Um artigo"], "author": [{"given": "Ada", "family": "Lovelace"}],
+            "DOI": "10.1000/ABC", "title": ["Um artigo"],
+            "author": [{"given": "Ada", "family": "Lovelace", "ORCID": "https://orcid.org/0000", "affiliation": [{"name": "X"}]}],
             "issued": {"date-parts": [[1843]]}, "publisher": "Editora", "language": "en",
             "type": "journal-article", "abstract": "<jats:p>Resumo</jats:p>",
             "reference": (0..200).map(|i| json!({"key": i, "unstructured": "x".repeat(400)})).collect::<Vec<_>>(),
@@ -259,6 +260,7 @@ mod scholarly_tests {
             ("article-journal", Some("Nature"), Some("521"), Some("7553"), Some("436-444"))
         );
         assert!(!csl.json.contains("reference") && csl.json.len() < mai_core::csl::MAX_CSL_BYTES);
+        assert!(!article.payload_json.as_deref().unwrap().contains("orcid"), "do autor, só os nomes");
 
         let preprint = &run(config.datacite(), local(None, &["arxiv:1706.03762"])).await.unwrap()[0];
         assert_eq!((preprint.ids["ARXIV"].as_str(), preprint.publisher.as_deref()), ("1706.03762", Some("arXiv")));
@@ -270,6 +272,7 @@ mod scholarly_tests {
 
         let found = &run(config.openalex(), local(Some("Deep: Learning!"), &[])).await.unwrap()[0];
         assert_eq!((found.ids["DOI"].as_str(), found.year), ("10.1000/dl", Some(2016)));
+        assert!(!found.payload_json.as_deref().unwrap().contains("authorships"));
         let csl = candidate_csl(found).unwrap();
         assert_eq!(
             (csl.item_type, csl.container_title.as_deref(), csl.volume.as_deref(), csl.issue.as_deref(), csl.page.as_deref()),

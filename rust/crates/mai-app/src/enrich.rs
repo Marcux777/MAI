@@ -561,6 +561,9 @@ mod tests {
 
         let (library, asked) = pass(library, &server, true, None).await;
         assert_eq!(asked, 0, "o DOI desconhecido não é consultado de novo");
+        // Mesclagem: o registro mínimo de "Sumiu" dá lugar ao de "Um artigo", e a chave vem depois de apagá-lo.
+        library.pool().write_immediate(|conn| mai_db::books::merge_editions_tx(conn, ids[2], ids[0]).map(|_| ())).unwrap();
+        assert_eq!(keys(&library)[1..], [article("lovelace1843artigoa"), ("book".into(), None, None)]);
         assert!(library.pending_metadata().unwrap().is_empty());
     }
 

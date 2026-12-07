@@ -1449,8 +1449,12 @@ pub fn merge_editions_tx(conn: &Connection, keep_id: i64, drop_id: i64) -> Resul
            rating     = COALESCE(rating,   (SELECT rating   FROM edition WHERE id = ?2)),
            -- CSL: só o que está vazio em A; o tipo vem junto com o registro. A chave de citação de B não vem
            -- (B ainda existe aqui e o índice é único).
-           item_type  = CASE WHEN csl_json IS NULL THEN (SELECT item_type FROM edition WHERE id = ?2) ELSE item_type END,
-           csl_json   = COALESCE(csl_json, (SELECT csl_json FROM edition WHERE id = ?2)),
+           -- O registro mínimo de A (sem título) dá lugar ao de B.
+           item_type  = CASE WHEN (csl_json IS NULL OR json_extract(csl_json, '$.title') IS NULL)
+                             AND (SELECT csl_json FROM edition WHERE id = ?2) IS NOT NULL
+                        THEN (SELECT item_type FROM edition WHERE id = ?2) ELSE item_type END,
+           csl_json   = CASE WHEN csl_json IS NULL OR json_extract(csl_json, '$.title') IS NULL
+                        THEN COALESCE((SELECT csl_json FROM edition WHERE id = ?2), csl_json) ELSE csl_json END,
            container_title = COALESCE(NULLIF(container_title, ''), (SELECT NULLIF(container_title, '') FROM edition WHERE id = ?2)),
            issued     = COALESCE(issued, (SELECT issued FROM edition WHERE id = ?2)),
            volume     = COALESCE(NULLIF(volume, ''), (SELECT NULLIF(volume, '') FROM edition WHERE id = ?2)),
@@ -1514,6 +1518,8 @@ pub fn merge_editions_tx(conn: &Connection, keep_id: i64, drop_id: i64) -> Resul
         .map_err(storage)?;
 
     conn.execute("DELETE FROM edition WHERE id = ?1", params![drop_id]).map_err(storage)?;
+    // Com B apagado, A ganha a chave de citação se recebeu o registro dele.
+    crate::csl::ensure_key_from_record_tx(conn, keep_id)?;
     if keep_work != drop_work {
         let removed = conn
             .execute(

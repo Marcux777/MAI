@@ -86,6 +86,24 @@ pub fn mark_csl_done_tx(conn: &Connection, edition_id: i64, minimal_json: &str) 
     Ok(changed == 1)
 }
 
+/// A chave de uma edição que tem registro completo e ainda não tem chave (depois de uma mesclagem).
+pub fn ensure_key_from_record_tx(conn: &Connection, edition_id: i64) -> Result<(), PortError> {
+    type Parts = (Option<String>, Option<String>, Option<i32>, Option<String>);
+    let parts: Option<Parts> = conn
+        .query_row(
+            "SELECT json_extract(csl_json, '$.author[0].family'), json_extract(csl_json, '$.author[0].literal'),
+                    json_extract(csl_json, '$.issued.\"date-parts\"[0][0]'), json_extract(csl_json, '$.title')
+             FROM edition WHERE id = ?1 AND citation_key IS NULL AND json_extract(csl_json, '$.title') IS NOT NULL",
+            params![edition_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()
+        .map_err(storage)?;
+    let Some((family, literal, year, title)) = parts else { return Ok(()) };
+    let family = family.or_else(|| literal.and_then(|l| l.split_whitespace().last().map(str::to_string)));
+    ensure_citation_key_tx(conn, edition_id, &citation_key_base(family.as_deref(), year, title.as_deref()))
+}
+
 /// Chave de citação única: `base`, depois `base` + `a`, `b`… Nunca troca uma chave existente.
 pub fn ensure_citation_key_tx(conn: &Connection, edition_id: i64, base: &str) -> Result<(), PortError> {
     let taken: Vec<String> = {

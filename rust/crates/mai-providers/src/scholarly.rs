@@ -119,6 +119,15 @@ pub fn candidate_csl(candidate: &Candidate) -> Option<Csl> {
         isbn: candidate.ids.get("ISBN13").or_else(|| candidate.ids.get("ISBN10")).cloned(),
         ..Default::default()
     };
+    // Payload cortado (grande demais na busca) ou sem tipo: sem registro agora; a K5 completa depois pelo DOI.
+    let typed = match candidate.source.as_str() {
+        "crossref" | "openalex" => payload["type"].is_string(),
+        "datacite" => payload.as_object().is_some_and(|o| !o.is_empty()),
+        _ => true,
+    };
+    if !typed {
+        return None;
+    }
     match candidate.source.as_str() {
         "crossref" => {
             input.item_type = payload["type"].as_str().map(csl::crossref_type);

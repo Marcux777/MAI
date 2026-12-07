@@ -3,7 +3,7 @@
 use mai_core::domain::{Candidate, LocalMetadata};
 use mai_core::ids::doi_of;
 use mai_core::ports::{MetadataProvider, PortError};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::http::{get_json_with_retry, HttpRetryConfig};
 use crate::scholarly::{article_categories, candidate, doi_url, kept_fields};
@@ -61,6 +61,15 @@ fn parse(work: &Value) -> Option<Candidate> {
         work["type"].as_str(),
         Some("journal-article" | "proceedings-article" | "posted-content")
     ));
-    found.payload_json = kept_fields(work, &USED_FIELDS);
+    // Do autor, só os nomes (sem ORCID nem afiliação).
+    let mut kept = work.clone();
+    if let Some(authors) = kept["author"].as_array_mut() {
+        *authors = authors
+            .iter()
+            .take(50)
+            .map(|a| json!({"family": a["family"], "given": a["given"], "name": a["name"]}))
+            .collect();
+    }
+    found.payload_json = kept_fields(&kept, &USED_FIELDS);
     Some(found)
 }
