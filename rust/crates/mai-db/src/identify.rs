@@ -216,9 +216,10 @@ fn fill_empty_tx(
                 .map_err(storage)?;
             }
         }
-        if !chosen.authors.is_empty() && book.authors.iter().all(|a| a == UNKNOWN_AUTHOR) {
-            crate::books::set_work_authors_tx(conn, work_id, &chosen.authors)?;
-        }
+    }
+    // Autor vazio ou "Desconhecido" não é dado da pessoa: preenche mesmo num livro editado.
+    if editions == 1 && !chosen.authors.is_empty() && book.authors.iter().all(|a| a == UNKNOWN_AUTHOR) {
+        crate::books::set_work_authors_tx(conn, work_id, &chosen.authors)?;
     }
     let siblings: Vec<i64> = {
         let mut stmt = conn.prepare("SELECT id FROM edition WHERE work_id = ?1").map_err(storage)?;

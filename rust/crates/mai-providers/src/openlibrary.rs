@@ -144,13 +144,22 @@ impl MetadataProvider for OpenLibraryProvider {
     }
 }
 
+/// O único valor distinto de uma lista de textos; `None` se a lista tem zero ou mais de um.
+fn only_value(list: Option<&Value>) -> Option<String> {
+    let mut values = list?.as_array()?.iter().filter_map(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+    let first = values.next()?;
+    values.all(|v| v.eq_ignore_ascii_case(first)).then(|| first.to_string())
+}
+
 fn doc_to_candidate(doc: &Value, isbn_hint: Option<&str>) -> Candidate {
     let mut ids = BTreeMap::new();
     if let Some(isbn) = isbn_hint {
         add_identifier_str(&mut ids, Some("ISBN13"), Some(isbn));
     }
-    for (k, v) in extract_isbn_from_list(doc.get("isbn")) {
-        ids.insert(k, v);
+    // A lista `isbn` da busca junta as edições da obra: o primeiro é de uma edição qualquer. Com o ISBN
+    // pedido, vale só ele; sem ele, só uma lista de um único livro.
+    if isbn_hint.is_none() {
+        ids.extend(extract_isbn_from_list(doc.get("isbn")));
     }
 
     add_identifier_str(
@@ -191,18 +200,10 @@ fn doc_to_candidate(doc: &Value, isbn_hint: Option<&str>) -> Candidate {
         doc.get("number_of_pages_median")
             .or_else(|| doc.get("number_of_pages")),
     );
-    let publisher = doc
-        .get("publisher")
-        .and_then(|v| v.as_array())
-        .and_then(|a| a.first())
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-    let language = doc
-        .get("language")
-        .and_then(|v| v.as_array())
-        .and_then(|a| a.first())
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
+    // A busca do Open Library devolve a obra com as editoras e idiomas de todas as edições: o primeiro
+    // da lista é de uma edição qualquer (Dom Casmurro saía em inglês). Só entra quando há um só.
+    let publisher = only_value(doc.get("publisher"));
+    let language = only_value(doc.get("language"));
 
     let categories = merge_categories(&[
         as_string_list(doc.get("subject")),

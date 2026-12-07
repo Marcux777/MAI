@@ -201,27 +201,26 @@ pub fn extract_isbn_from_list(values: Option<&Value>) -> BTreeMap<String, String
         Value::Array(arr) => arr.iter().collect(),
         other => vec![other],
     };
-
-    for item in &items {
-        if let Some(raw) = first_identifier(Some(item)) {
-            let cleaned = normalize_identifier_value("ISBN13", &raw);
-            if cleaned.len() == 13 && cleaned.chars().all(|c| c.is_ascii_digit()) {
-                ids.entry("ISBN13".to_string()).or_insert(cleaned);
-                return ids;
-            }
+    // A lista pode juntar várias edições: só vale um ISBN quando há um único de cada tamanho.
+    let distinct = |scheme: &str, len: usize| -> Vec<String> {
+        let mut found: Vec<String> = items
+            .iter()
+            .filter_map(|item| first_identifier(Some(item)))
+            .map(|raw| normalize_identifier_value(scheme, &raw))
+            .filter(|v| v.len() == len && (scheme != "ISBN13" || v.chars().all(|c| c.is_ascii_digit())))
+            .collect();
+        found.sort();
+        found.dedup();
+        found
+    };
+    let thirteen = distinct("ISBN13", 13);
+    if let [only] = thirteen.as_slice() {
+        ids.insert("ISBN13".to_string(), only.clone());
+    } else if thirteen.is_empty() {
+        if let [only] = distinct("ISBN10", 10).as_slice() {
+            ids.insert("ISBN10".to_string(), only.clone());
         }
     }
-
-    for item in &items {
-        if let Some(raw) = first_identifier(Some(item)) {
-            let cleaned = normalize_identifier_value("ISBN10", &raw);
-            if cleaned.len() == 10 {
-                ids.entry("ISBN10".to_string()).or_insert(cleaned);
-                break;
-            }
-        }
-    }
-
     ids
 }
 
