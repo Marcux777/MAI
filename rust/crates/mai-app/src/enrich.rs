@@ -262,8 +262,9 @@ impl Library {
     }
 }
 
-/// M10 e D8: o título que pode sair da máquina. Um título que é só o nome do arquivo, num livro que
-/// a pessoa nunca editou, não sai na passada automática.
+/// M10 e D8: o título que pode sair da máquina. Um título que é só o nome do arquivo não sai na
+/// passada automática, a menos que a pessoa tenha editado os dados da obra (`work.updated_at`);
+/// nota, status de leitura e capa não contam.
 fn searchable_title(book: &PendingBook, from_file: Option<&str>, stem: Option<&str>) -> Option<String> {
     let mine = book.title.trim();
     if !is_provisional_title(mine, stem) {
@@ -272,7 +273,7 @@ fn searchable_title(book: &PendingBook, from_file: Option<&str>, stem: Option<&s
     if let Some(title) = from_file.filter(|t| !is_provisional_title(t, stem)) {
         return Some(title.trim().to_string());
     }
-    let edited = book.stamp != (None, None);
+    let edited = book.stamp.1.is_some();
     (edited && !mine.is_empty() && mine != UNTITLED).then(|| mine.to_string())
 }
 
@@ -469,6 +470,13 @@ mod tests {
         assert!(crashed.begin_reading(library.reading_file(), first));
         drop(crashed);
         assert_eq!(library.pending_metadata().unwrap(), [from_file]);
+        // Dar nota não é confirmar o título.
+        library
+            .pool()
+            .write_immediate(|conn| {
+                mai_db::books::update_edition_tx(conn, from_file, &BookPatch { rating: Some(Some(5.0)), ..Default::default() })
+            })
+            .unwrap();
         let (library, asked) = pass(library, &server, true, None).await;
         assert_eq!(asked, 0);
         assert_eq!(row(&library, from_file).2, None);
