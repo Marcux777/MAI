@@ -7,6 +7,17 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-07
+
+### Added
+- Busca automática de metadados: ao abrir, com o modo online ligado, a MAI completa em segundo plano os livros nunca
+  pesquisados, com "Buscando dados: X de N · Parar" e retomada na abertura seguinte. Só preenche campos vazios e não
+  sobrescreve o que foi editado; confiança média vai para a revisão.
+- Artigos científicos: DOI e arXiv lidos do PDF, com dados do Crossref e do DataCite; PDF sem identificador é buscado
+  pelo título no OpenAlex. Livros didáticos pelo ISBN, com o volume na série.
+- Privacidade: título que é só o nome do arquivo não sai na busca automática; a tela Dados diz o que é enviado e para
+  onde. O cliente de metadados do desktop aceita só HTTPS e uma lista fechada de sites, também nos redirecionamentos.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added
