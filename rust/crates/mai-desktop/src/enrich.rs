@@ -74,10 +74,12 @@ impl App {
     /// O próximo lote, se nada o impede.
     pub(crate) fn step_metadata(self: &Rc<Self>) {
         let Some(library) = self.library() else { return };
+        // Lido antes do `borrow_mut`: `online()` também lê o estado, e o pânico do empréstimo duplo
+        // matava a tarefa e deixava a barra parada em "0 de N".
+        let stop = !self.online() || self.enrich.halted();
         let next = {
             let mut state = self.state.borrow_mut();
             let importing = state.imports.running;
-            let stop = !self.online() || self.enrich.halted();
             let Some(run) = state.metadata.as_mut() else { return };
             if run.batch_running {
                 return;
