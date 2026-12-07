@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use mai_core::domain::{Candidate, LocalMetadata};
-use mai_core::isbn::isbn13;
+use mai_core::ids::isbn_of;
 use mai_core::ports::{MetadataProvider, PortError};
 use serde_json::Value;
 
@@ -63,7 +63,7 @@ impl MetadataProvider for BookBrainzProvider {
     }
 
     fn search(&self, local: &LocalMetadata) -> Result<Vec<Candidate>, PortError> {
-        if let Some(isbn) = local.identifiers.iter().find_map(|raw| isbn13(raw)) {
+        if let Some(isbn) = isbn_of(&local.identifiers) {
             if let Some(cand) = self.get_by_isbn(&isbn)? {
                 return Ok(vec![cand]);
             }

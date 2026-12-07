@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::domain::{Candidate, LocalMetadata, ReconcileOutcome, ScoredCandidate};
-use crate::isbn::isbn13;
+use crate::ids::{arxiv_of, doi_of, isbn_of, normalize_arxiv, normalize_doi};
 use crate::text::normalize;
 
 pub const ACCEPT_THRESHOLD: f64 = 0.85;
@@ -201,8 +201,40 @@ pub fn wratio(s1: &str, s2: &str) -> f64 {
     best.max(pr).max(ptsor).max(ptser)
 }
 
+/// Título que o app põe quando não há nenhum, e o autor equivalente.
+pub const UNTITLED: &str = "Sem titulo";
+pub const UNKNOWN_AUTHOR: &str = "Desconhecido";
+const SAME_WORK_TITLE_SIM: f64 = 0.6;
+
+/// Título provisório (M7): vazio, "Sem titulo" ou o próprio nome do arquivo sem a extensão
+/// (com ou sem o prefixo de 32 hexadecimais, e com `_`/`-` valendo espaço).
+pub fn is_provisional_title(title: &str, file_stem: Option<&str>) -> bool {
+    let plain = |text: &str| normalize(&text.replace(['_', '-', '.'], " "));
+    let title_plain = plain(title);
+    if title_plain.is_empty() || title.trim() == UNTITLED {
+        return true;
+    }
+    file_stem.is_some_and(|stem| {
+        let bare = stem
+            .split_once('_')
+            .filter(|(head, _)| head.len() == 32 && head.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map_or(stem, |(_, rest)| rest);
+        title_plain == plain(stem) || title_plain == plain(bare)
+    })
+}
+
 pub fn score_candidate(local: &LocalMetadata, candidate: &Candidate) -> (f64, f64, f64) {
-    let local_isbn = local.identifiers.iter().find_map(|raw| isbn13(raw));
+    let provisional = local.title.as_deref().is_none_or(|title| is_provisional_title(title, None));
+    score_candidate_with(local, candidate, provisional)
+}
+
+/// Como `score_candidate`, para quem sabe o nome do arquivo e pode dizer se o título é provisório.
+pub fn score_candidate_with(
+    local: &LocalMetadata,
+    candidate: &Candidate,
+    provisional_title: bool,
+) -> (f64, f64, f64) {
+    let local_isbn = isbn_of(&local.identifiers);
     let remote_isbn = candidate.ids.get("ISBN13");
     if let (Some(l_isbn), Some(r_isbn)) = (local_isbn.as_deref(), remote_isbn.map(|s| s.as_str())) {
         if l_isbn == r_isbn {
@@ -220,6 +252,16 @@ pub fn score_candidate(local: &LocalMetadata, candidate: &Candidate) -> (f64, f6
     ) {
         title_sim = wratio(&normalize(lt), &normalize(ct));
         score += 0.35 * title_sim;
+    }
+
+    // M6: DOI ou arXiv iguais só valem 1,0 se o título não contradiz; um DOI tirado do texto
+    // pode ser o de uma referência.
+    let same_doi = doi_of(&local.identifiers)
+        .is_some_and(|doi| candidate.ids.get("DOI").and_then(|v| normalize_doi(v)) == Some(doi));
+    let same_arxiv = arxiv_of(&local.identifiers)
+        .is_some_and(|id| candidate.ids.get("ARXIV").and_then(|v| normalize_arxiv(v)) == Some(id));
+    if (same_doi || same_arxiv) && (provisional_title || title_sim >= SAME_WORK_TITLE_SIM) {
+        return (1.0, 1.0, 1.0);
     }
 
     if !local.authors.is_empty() && !candidate.authors.is_empty() {
@@ -588,5 +630,45 @@ mod tests {
         assert_eq!(out.ranked[2].candidate.source, "nan");
         assert_eq!(out.ranked[2].score, 0.0);
         assert!(out.needs_review);
+    }
+
+    #[test]
+    fn t2_an_equal_doi_scores_one_only_when_the_title_does_not_contradict_it() {
+        let candidate = Candidate {
+            source: "crossref".into(),
+            title: Some("Attention Is All You Need".into()),
+            authors: vec!["Ashish Vaswani".into()],
+            year: None,
+            publisher: None,
+            language: None,
+            ids: BTreeMap::from([("DOI".to_string(), "10.1000/attention".to_string())]),
+            cover_url: None,
+            pages: None,
+            author_ids: BTreeMap::new(),
+            categories: Vec::new(),
+            series: None,
+            series_position: None,
+            payload_json: None,
+        };
+        let local = |title: &str| LocalMetadata {
+            title: Some(title.into()),
+            authors: Vec::new(),
+            identifiers: vec!["doi:10.1000/attention".into()],
+            language: None,
+            year: None,
+            pages: None,
+        };
+
+        assert_eq!(score_candidate(&local("Attention is all you need"), &candidate).0, 1.0);
+
+        let other = local("Manual de culinária mineira");
+        let (score, title_sim, author_sim) = score_candidate(&other, &candidate);
+        assert!(score < 0.65, "{score}");
+        let outcome = reconcile(vec![ScoredCandidate { stage: "search".into(), candidate: candidate.clone(), score, title_sim, author_sim }]);
+        assert!(outcome.chosen.is_none() && !outcome.needs_review);
+
+        assert!(super::is_provisional_title("1706 03762v5", Some("1706.03762v5")));
+        assert_eq!(super::score_candidate_with(&local("1706 03762v5"), &candidate, true).0, 1.0);
+        assert!(!super::is_provisional_title("Attention Is All You Need", Some("1706.03762v5")));
     }
 }

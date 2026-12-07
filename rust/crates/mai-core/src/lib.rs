@@ -1,5 +1,6 @@
 pub mod domain;
 pub mod duplicates;
+pub mod ids;
 pub mod isbn;
 pub mod matching;
 pub mod namer;

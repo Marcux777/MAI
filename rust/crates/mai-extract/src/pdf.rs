@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use lopdf::content::Content;
 use lopdf::{Document, Encoding, Object, ObjectId};
+use quick_xml::events::Event;
 use mai_core::domain::ExtractedMetadata;
+use mai_core::ids::{find_arxiv, find_doi, ARXIV_PREFIX, DOI_PREFIX};
 use mai_core::ports::PortError;
 use regex::Regex;
 
@@ -108,7 +110,15 @@ pub fn extract_pdf_meta_pinned(
 
     let first_page_text = page_texts.first().map(|s| s.as_str()).unwrap_or("");
     let (inferred_title, inferred_authors) = infer_pdf_title_and_authors(first_page_text);
-    let identifiers = extract_isbn_tokens_from_pdf(path, &info, &page_texts, config, source)?;
+    let mut identifiers = extract_isbn_tokens_from_pdf(path, &info, &page_texts, config, source)?;
+    // M5: um DOI (XMP, depois Info, depois páginas 1 e 2) e o carimbo do arXiv.
+    let first_pages = page_texts.iter().take(2);
+    let doi = xmp_packet(&doc)
+        .and_then(|xmp| doi_from_xmp(&xmp))
+        .or_else(|| doi_from_info(&doc))
+        .or_else(|| first_pages.clone().find_map(|text| find_doi(text)));
+    identifiers.extend(doi.map(|doi| format!("{DOI_PREFIX}{doi}")));
+    identifiers.extend(first_pages.clone().find_map(|text| find_arxiv(text)).map(|id| format!("{ARXIV_PREFIX}{id}")));
 
     let resolved_title = choose_pdf_title(info.title.as_deref(), inferred_title.as_deref(), path);
     let resolved_authors = choose_pdf_authors(info.author.as_deref(), inferred_authors);
@@ -312,6 +322,80 @@ fn read_pdf_info(doc: &Document) -> PdfInfo {
     info.keywords = get_dict_string(dict, b"Keywords");
     info.creation_date = get_dict_string(dict, b"CreationDate");
     info
+}
+
+/// XMP é lido até 1 MiB já descomprimido. A biblioteca não tem teto na descompressão, então o
+/// teto vem da entrada: só um `FlateDecode` sem parâmetros e com no máximo 8 KiB, o que limita a
+/// saída a cerca de 8 MiB; outro filtro ou cadeia de filtros fica sem leitura.
+const MAX_XMP_BYTES: usize = 1024 * 1024;
+const MAX_XMP_COMPRESSED_BYTES: usize = 8 * 1024;
+const MAX_INFO_TEXT_BYTES: usize = 4 * 1024;
+
+fn xmp_packet(doc: &Document) -> Option<String> {
+    let reference = doc.catalog().ok()?.get(b"Metadata").ok()?.as_reference().ok()?;
+    let stream = doc.get_object(reference).ok()?.as_stream().ok()?;
+    let bytes = if stream.dict.get(b"Filter").is_err() {
+        (stream.content.len() <= MAX_XMP_BYTES).then(|| stream.content.clone())?
+    } else {
+        let flate_only = stream.filters().ok().is_some_and(|filters| filters == [b"FlateDecode".as_slice()]);
+        if !flate_only || stream.dict.get(b"DecodeParms").is_ok() || stream.content.len() > MAX_XMP_COMPRESSED_BYTES {
+            return None;
+        }
+        stream.decompressed_content().ok()?
+    };
+    (bytes.len() <= MAX_XMP_BYTES).then(|| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn is_doi_property(name: &[u8]) -> bool {
+    [b"prism:doi".as_slice(), b"dc:identifier", b"pdfx:doi", b"crossmark:doi"]
+        .iter()
+        .any(|property| name.eq_ignore_ascii_case(property))
+}
+
+/// O primeiro DOI em `prism:doi`, `dc:identifier`, `pdfx:doi` ou `crossmark:DOI`, como elemento
+/// (inclusive dentro de listas RDF) ou como atributo.
+pub fn doi_from_xmp(xml: &str) -> Option<String> {
+    let mut reader = quick_xml::Reader::from_str(xml);
+    let mut inside: Option<Vec<u8>> = None;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(element)) | Ok(Event::Empty(element)) => {
+                for attribute in element.attributes().flatten() {
+                    if is_doi_property(attribute.key.as_ref()) {
+                        if let Some(doi) = find_doi(&String::from_utf8_lossy(&attribute.value)) {
+                            return Some(doi);
+                        }
+                    }
+                }
+                if inside.is_none() && is_doi_property(element.name().as_ref()) {
+                    inside = Some(element.name().as_ref().to_vec());
+                }
+            }
+            Ok(Event::Text(text)) if inside.is_some() => {
+                if let Some(doi) = find_doi(&String::from_utf8_lossy(&text)) {
+                    return Some(doi);
+                }
+            }
+            Ok(Event::End(element)) if inside.as_deref() == Some(element.name().as_ref()) => inside = None,
+            Ok(Event::Eof) | Err(_) => return None,
+            _ => {}
+        }
+    }
+}
+
+fn doi_from_info(doc: &Document) -> Option<String> {
+    let info = match doc.trailer.get(b"Info").ok()? {
+        Object::Reference(id) => doc.get_dictionary(*id).ok()?,
+        Object::Dictionary(dict) => dict,
+        _ => return None,
+    };
+    let mut entries: Vec<(&Vec<u8>, &Object)> = info.iter().collect();
+    // Uma chave `doi` própria vale mais que um DOI citado no assunto.
+    entries.sort_by_key(|(key, _)| !key.eq_ignore_ascii_case(b"doi"));
+    entries.into_iter().find_map(|(_, value)| match value {
+        Object::String(bytes, _) => find_doi(&decode_pdf_bytes(&bytes[..bytes.len().min(MAX_INFO_TEXT_BYTES)])),
+        _ => None,
+    })
 }
 
 fn get_dict_string(dict: &lopdf::Dictionary, key: &[u8]) -> Option<String> {
@@ -629,5 +713,77 @@ mod tests {
             Ok(meta) => assert!(meta.drm),
             Err(error) => assert!(matches!(error, PortError::InvalidInput(_)), "{error:?}"),
         }
+    }
+
+    /// PDF de uma página com o texto dado, o Info e, se houver, o XMP (comprimido ou não).
+    fn article(lines: &[&str], info_subject: Option<&str>, xmp: Option<(&str, bool)>) -> Vec<u8> {
+        use lopdf::content::Operation;
+        use lopdf::{dictionary, Stream};
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Courier" });
+        let mut operations = vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec!["F1".into(), 12.into()]),
+        ];
+        for line in lines {
+            operations.push(Operation::new("Td", vec![0.into(), (-14).into()]));
+            operations.push(Operation::new("Tj", vec![Object::string_literal(*line)]));
+        }
+        operations.push(Operation::new("ET", vec![]));
+        let content = doc.add_object(Stream::new(dictionary! {}, Content { operations }.encode().unwrap()));
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages_id, "Contents" => content,
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+        });
+        doc.objects.insert(pages_id, Object::Dictionary(dictionary! {
+            "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1,
+        }));
+        let mut catalog = dictionary! { "Type" => "Catalog", "Pages" => pages_id };
+        if let Some((packet, compress)) = xmp {
+            let mut stream = Stream::new(dictionary! { "Type" => "Metadata", "Subtype" => "XML" }, packet.as_bytes().to_vec());
+            if compress {
+                stream.compress().unwrap();
+                assert!(stream.dict.get(b"Filter").is_ok(), "o pacote precisa sair comprimido");
+            }
+            catalog.set("Metadata", doc.add_object(stream));
+        }
+        let catalog = doc.add_object(catalog);
+        doc.trailer.set("Root", catalog);
+        if let Some(subject) = info_subject {
+            let info = doc.add_object(dictionary! { "Subject" => Object::string_literal(subject) });
+            doc.trailer.set("Info", info);
+        }
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        bytes
+    }
+
+    fn ids_of(bytes: &[u8]) -> Vec<String> {
+        extract(bytes).unwrap().identifiers
+    }
+
+    #[test]
+    fn t1_doi_and_arxiv_come_from_xmp_info_and_the_first_pages_and_the_isbn_stays() {
+        let page = ["ISBN 978-0-306-40615-7", "https://doi.org/10.1000/Page.One.", "10.1000/second", "arXiv:2101.00001v2 [cs.LG]"];
+        assert_eq!(
+            ids_of(&article(&page, None, None)),
+            ["978-0-306-40615-7", "doi:10.1000/page.one", "arxiv:2101.00001"]
+        );
+        assert_eq!(ids_of(&article(&page[1..2], Some("doi:10.2000/info"), None)), ["doi:10.2000/info"]);
+
+        let xmp = "<x:xmpmeta><rdf:Description xmlns:prism='p'><dc:identifier>urn:uuid:1</dc:identifier>\
+                   <prism:doi>10.3000/XMP</prism:doi></rdf:Description></x:xmpmeta>";
+        for compress in [false, true] {
+            let padded = format!("{xmp}{}", " ".repeat(2000));
+            assert_eq!(
+                ids_of(&article(&page[1..2], Some("10.2000/info"), Some((&padded, compress)))),
+                ["doi:10.3000/xmp"],
+                "comprimido: {compress}"
+            );
+        }
+        // Acima de 1 MiB já descomprimido o XMP não é lido.
+        let huge = format!("{xmp}{}", " ".repeat(2 * 1024 * 1024));
+        assert_eq!(ids_of(&article(&[], None, Some((&huge, true)))), Vec::<String>::new());
     }
 }

@@ -5,6 +5,7 @@ use std::io::Read;
 use std::path::Path;
 
 use mai_core::domain::ExtractedMetadata;
+use mai_core::ids::{normalize_arxiv, normalize_doi, ARXIV_PREFIX, DOI_PREFIX};
 use mai_core::ports::PortError;
 use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::attributes::Attribute;
@@ -108,13 +109,27 @@ pub fn extract_epub_meta(path: &Path, chars_per_page: usize) -> Result<Extracted
     Ok(ExtractedMetadata {
         title: parsed.title,
         authors: parsed.authors,
-        identifiers: parsed.identifiers,
+        identifiers: with_doi_and_arxiv(parsed.identifiers),
         language: parsed.language,
         year: None,
         pages,
         format: Some("EPUB".to_string()),
         drm,
     })
+}
+
+/// M5: um `dc:identifier` que seja DOI ou arXiv ganha também a forma canônica.
+fn with_doi_and_arxiv(mut identifiers: Vec<String>) -> Vec<String> {
+    let doi = identifiers.iter().find_map(|raw| normalize_doi(raw));
+    let arxiv = identifiers
+        .iter()
+        .find_map(|raw| raw.trim().to_ascii_lowercase().strip_prefix(ARXIV_PREFIX).and_then(normalize_arxiv));
+    let canonical = [doi.map(|d| format!("{DOI_PREFIX}{d}")), arxiv.map(|a| format!("{ARXIV_PREFIX}{a}"))];
+    for value in canonical.into_iter().flatten() {
+        identifiers.retain(|raw| raw.trim() != value);
+        identifiers.push(value);
+    }
+    identifiers
 }
 
 fn archive_contains(archive: &mut ZipArchive<File>, name: &str) -> bool {
