@@ -7,6 +7,16 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
+### Added
+- Capas na ficha do livro: anexar PNG ou JPEG, buscar no Open Library ou no Google Books, remover e "Desfazer" a
+  última troca. A capa fica no acervo e funciona sem internet; com o modo offline ligado, a busca não sai do computador.
+- Organizador pela tela: aplicar a prévia com confirmação e progresso, lista das últimas 10 organizações com "Desfazer".
+  Nada é sobrescrito; uma organização interrompida é concluída ou desfeita ao abrir o acervo.
+- Fila de revisão para livros com confiança entre 0,65 e 0,85 (aceitar, recusar ou corrigir) e mesclagem de
+  duplicatas, com cópia de segurança automática antes de cada mesclagem.
+
 ## [0.2.0] - 2026-12-06
 
 ### Added
