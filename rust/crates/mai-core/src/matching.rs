@@ -6,6 +6,10 @@ use crate::text::normalize;
 
 pub const ACCEPT_THRESHOLD: f64 = 0.85;
 pub const REVIEW_MIN_SCORE: f64 = 0.65;
+/// Folga mínima do primeiro resultado sobre o concorrente para gravar sozinho.
+const ACCEPT_MARGIN: f64 = 0.05;
+/// Título e autor a partir disso: o resultado é a mesma obra do livro.
+const SAME_WORK_SIM: f64 = 0.95;
 const UNBASE_SCALE: f64 = 0.95;
 
 /// Computes Longest Common Subsequence length over `char` slices in O(N*M) time, O(min(N,M)) space.
@@ -242,7 +246,6 @@ pub fn score_candidate_with(
         }
     }
 
-    let mut score = 0.0;
     let mut title_sim = 0.0;
     let mut author_sim = 0.0;
 
@@ -251,7 +254,6 @@ pub fn score_candidate_with(
         candidate.title.as_deref().filter(|s| !s.is_empty()),
     ) {
         title_sim = wratio(&normalize(lt), &normalize(ct));
-        score += 0.35 * title_sim;
     }
 
     // M6: DOI ou arXiv iguais só valem 1,0 se o título não contradiz; um DOI tirado do texto
@@ -264,33 +266,22 @@ pub fn score_candidate_with(
         return (1.0, 1.0, 1.0);
     }
 
-    if !local.authors.is_empty() && !candidate.authors.is_empty() {
-        author_sim = token_sort_ratio(&local.authors.join(" "), &candidate.authors.join(" "));
-        score += 0.35 * author_sim;
-    }
-
-    if let (Some(ly), Some(cy)) = (local.year, candidate.year) {
-        if (ly - cy).abs() <= 1 {
-            score += 0.10;
+    // Score (2026-12-07): título 45%, autor 45% e ano 10%, só sobre o que os dois lados têm; resultado sem autor
+    // conta como autor diferente. Sem autor local, só o título, até 0,70 (no máximo revisão). Editora e idioma
+    // não pontuam.
+    let score = if local.authors.is_empty() {
+        0.70 * title_sim
+    } else {
+        if !candidate.authors.is_empty() {
+            author_sim = token_sort_ratio(&local.authors.join(" "), &candidate.authors.join(" "));
         }
-    }
-
-    if let (Some(ll), Some(cl)) = (
-        local.language.as_deref().filter(|s| !s.is_empty()),
-        candidate.language.as_deref().filter(|s| !s.is_empty()),
-    ) {
-        if normalize(ll) == normalize(cl) {
-            score += 0.05;
-        }
-    }
-
-    if candidate
-        .publisher
-        .as_deref()
-        .is_some_and(|p| !p.is_empty())
-    {
-        score += 0.05;
-    }
+        let year = match (local.year, candidate.year) {
+            (Some(ly), Some(cy)) => Some(if (ly - cy).abs() <= 1 { 1.0 } else { 0.0 }),
+            _ => None,
+        };
+        let weight = 0.90 + year.map_or(0.0, |_| 0.10);
+        (0.45 * title_sim + 0.45 * author_sim + year.map_or(0.0, |y| 0.10 * y)) / weight
+    };
 
     (score, title_sim, author_sim)
 }
@@ -315,11 +306,13 @@ pub fn reconcile(mut scored: Vec<ScoredCandidate>) -> ReconcileOutcome {
     scored.sort_by(|a, b| b.score.total_cmp(&a.score));
 
     let top_score = scored[0].score;
-    let margin_accept = scored[0].title_sim >= 0.95
-        && scored[0].author_sim >= 0.95
-        && (scored.len() < 2 || (scored[0].score - scored[1].score) >= 0.05);
+    // Grava sozinho só com nota alta e folga sobre o concorrente mais próximo. Outra edição da mesma obra (título e
+    // autor também iguais aos do livro) não é concorrente.
+    let same_work = |c: &ScoredCandidate| c.title_sim >= SAME_WORK_SIM && c.author_sim >= SAME_WORK_SIM;
+    let rival = scored[1..].iter().find(|c| !(same_work(&scored[0]) && same_work(c)));
+    let clear = rival.is_none_or(|c| top_score - c.score >= ACCEPT_MARGIN - 1e-9);
 
-    if top_score >= ACCEPT_THRESHOLD || margin_accept {
+    if top_score >= ACCEPT_THRESHOLD && clear {
         let chosen = Some(scored[0].candidate.clone());
         return ReconcileOutcome {
             chosen,
@@ -329,7 +322,7 @@ pub fn reconcile(mut scored: Vec<ScoredCandidate>) -> ReconcileOutcome {
         };
     }
 
-    let needs_review = (REVIEW_MIN_SCORE..ACCEPT_THRESHOLD).contains(&top_score);
+    let needs_review = top_score >= REVIEW_MIN_SCORE;
     ReconcileOutcome {
         chosen: None,
         top_score,
@@ -557,9 +550,13 @@ mod tests {
                 author_sim: as2,
             },
         ]);
-        assert_eq!(outcome.chosen, Some(top));
-        assert!(outcome.top_score < 0.85);
+        assert_eq!(outcome.chosen, Some(top.clone()));
+        // Título e autor iguais valem 1,0 mesmo sem ano: o que falta não pesa contra.
+        assert_eq!(outcome.top_score, 1.0);
         assert!(!outcome.needs_review);
+        // Sem autor no livro: só o título, até 0,70 (revisão, nunca grava sozinho).
+        let no_author = LocalMetadata { authors: vec![], ..local.clone() };
+        assert_eq!(score_candidate(&no_author, &top).0, 0.70);
 
         // Verify [0.65, 0.85) review queue boundary
         let dummy = Candidate {
@@ -588,6 +585,7 @@ mod tests {
         assert!(r_845.chosen.is_none());
         assert!(r_845.needs_review);
 
+        let dummy_for_margin = dummy.clone();
         let r_649 = reconcile(vec![ScoredCandidate {
             stage: "s".to_string(),
             candidate: dummy,
@@ -597,6 +595,19 @@ mod tests {
         }]);
         assert!(r_649.chosen.is_none());
         assert!(!r_649.needs_review);
+
+        let scored = |score: f64, title_sim: f64, author_sim: f64| ScoredCandidate {
+            stage: "s".to_string(),
+            candidate: dummy_for_margin.clone(),
+            score,
+            title_sim,
+            author_sim,
+        };
+        // Duas edições da mesma obra empatadas não se atrapalham; outra obra a menos de 0,05 manda para a revisão.
+        assert!(reconcile(vec![scored(1.0, 1.0, 1.0), scored(1.0, 1.0, 1.0)]).chosen.is_some());
+        assert!(reconcile(vec![scored(1.0, 1.0, 1.0), scored(0.95, 0.9, 1.0)]).chosen.is_some());
+        let close = reconcile(vec![scored(0.90, 1.0, 0.8), scored(0.87, 0.8, 1.0)]);
+        assert!(close.chosen.is_none() && close.needs_review);
     }
 
     #[test]

@@ -1212,7 +1212,7 @@
         "publisher": "Garnier"
       },
       "expected": {
-        "score": 0.790625,
+        "score": 0.859375,
         "title_sim": 1.0,
         "author_sim": 0.6875
       }
@@ -1240,7 +1240,7 @@
         "publisher": null
       },
       "expected": {
-        "score": 0.7150000000000001,
+        "score": 0.855,
         "title_sim": 0.9,
         "author_sim": 1.0
       }
@@ -1268,7 +1268,7 @@
         "publisher": "Pub"
       },
       "expected": {
-        "score": 0.7894,
+        "score": 0.8578,
         "title_sim": 0.684,
         "author_sim": 1.0
       }

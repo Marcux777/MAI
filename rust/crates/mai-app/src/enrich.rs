@@ -463,9 +463,9 @@ mod tests {
         reply(&server, ("q", "isbn:9780306406157"), docs(json!([{"title": "Do Catálogo", "publisher": ["Plenum"]}]))).await;
         reply(&server, ("q", "Sem Nada Ana Souza"), docs(json!([]))).await;
         reply(&server, ("q", "Fora do Ar Ana Souza"), ResponseTemplate::new(503)).await;
-        // Mesmo título, autora diferente e ano ausente: cai na faixa de revisão.
+        // Mesmo título, outra autora e ano ausente: cai na faixa de revisão.
         reply(&server, ("q", "Quase Igual Ana Souza"), docs(json!([
-            {"title": "Quase Igual", "author_name": ["Ana Sousa"], "publisher": ["X"]}
+            {"title": "Quase Igual", "author_name": ["Ana Silva"], "publisher": ["X"]}
         ]))).await;
         let (_tmp, library) = library();
         // O mais antigo fica por último: depois do 503 o provedor para até a próxima abertura.
