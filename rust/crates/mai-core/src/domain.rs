@@ -209,6 +209,9 @@ pub struct EditionDetail {
     pub providers: Vec<ProviderRow>,
     pub external_ratings: Vec<ExternalRatingRow>,
     pub history: Vec<HistoryRow>,
+    /// Tipo e dados bibliográficos (decisao-csl, K6).
+    #[serde(default)]
+    pub csl: crate::csl::CslFacts,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

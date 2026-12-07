@@ -13,7 +13,11 @@ use mai_core::matching::{is_provisional_title, UNKNOWN_AUTHOR, UNTITLED};
 use mai_core::ports::{FileExtractor, MetadataProvider, PortError};
 use mai_core::text::clean_remote;
 use mai_db::identify::{pending_book_conn, pending_editions_conn, record_search_tx, PendingBook, SearchResult};
-use mai_providers::{candidate_description, is_busy};
+use mai_core::csl;
+use mai_core::ids::doi_of;
+use mai_core::matching::score_candidate_with;
+use mai_db::csl::{csl_pending_conn, csl_target_conn, mark_csl_done_tx, set_csl_tx};
+use mai_providers::{candidate_csl, candidate_description, is_busy};
 use mai_runtime::ingest::{extract_in_roots, normalize_categories};
 use mai_runtime::lookup::{search_catalogs, SearchGate, SearchQuery};
 
@@ -149,6 +153,9 @@ impl Library {
     pub fn pending_metadata(&self) -> Result<Vec<i64>, AppError> {
         let crashed = reading_ids(&self.reading_file());
         let mut ids = self.pool().read(pending_editions_conn)?;
+        // Depois dos pendentes, os já identificados com DOI ou arXiv ainda sem registro CSL (K5).
+        let seen: BTreeSet<i64> = ids.iter().copied().collect();
+        ids.extend(self.pool().read(csl_pending_conn)?.into_iter().filter(|id| !seen.contains(id)));
         ids.retain(|id| !crashed.contains(id));
         Ok(ids)
     }
@@ -185,7 +192,7 @@ impl Library {
         session: &EnrichSession,
     ) -> Result<(), AppError> {
         let Some(book) = self.pool().read(|conn| pending_book_conn(conn, edition_id))? else {
-            return Ok(());
+            return self.fill_csl(edition_id, providers, session);
         };
         let path = book.file_path.as_deref().map(PathBuf::from);
         let extracted = match &path {
@@ -256,8 +263,69 @@ impl Library {
             tags: &tags,
             file_stem: stem,
         };
+        let csl = chosen.and_then(candidate_csl);
         let _guard = self.op_lock.acquire_blocking();
-        self.pool().write_immediate(|conn| record_search_tx(conn, edition_id, &book.stamp, &result))?;
+        self.pool().write_immediate(|conn| {
+            let recorded = record_search_tx(conn, edition_id, &book.stamp, &result)?;
+            if let (true, Some(csl)) = (recorded, &csl) {
+                set_csl_tx(conn, edition_id, csl)?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// K5: registro CSL de um livro já identificado, só pelo DOI ou arXiv (Crossref, depois DataCite). Resposta
+    /// completa sempre grava (o registro, ou o mínimo quando o DOI não existe ou é de outra obra); falha
+    /// passageira não grava nada e o livro volta na próxima abertura.
+    fn fill_csl(&self, edition_id: i64, providers: &[&dyn MetadataProvider], session: &EnrichSession) -> Result<(), AppError> {
+        let Some(target) = self.pool().read(|conn| csl_target_conn(conn, edition_id))? else {
+            return Ok(());
+        };
+        let identifiers: Vec<String> = target
+            .identifiers
+            .iter()
+            .map(|(scheme, value)| if scheme == "DOI" { format!("{DOI_PREFIX}{value}") } else { format!("{ARXIV_PREFIX}{value}") })
+            .collect();
+        let only_ids = LocalMetadata { title: None, authors: Vec::new(), identifiers, language: None, year: None, pages: None };
+        let mut found = None;
+        for name in ["crossref", "datacite"] {
+            if name == "crossref" && doi_of(&only_ids.identifiers).is_none() {
+                continue;
+            }
+            let Some(provider) = providers.iter().find(|p| p.name() == name) else {
+                return Ok(());
+            };
+            if !session.allows(name) {
+                return Ok(());
+            }
+            match provider.search(&only_ids) {
+                Ok(candidates) => {
+                    session.report(name, None);
+                    if let Some(candidate) = candidates.into_iter().next() {
+                        found = Some(candidate);
+                        break;
+                    }
+                }
+                Err(error) => {
+                    session.report(name, Some(&error));
+                    return Ok(());
+                }
+            }
+        }
+        // Um DOI tirado do texto pode ser o de uma referência: o título tem de conferir.
+        let title = target.title.trim();
+        let local = LocalMetadata { title: (!title.is_empty()).then(|| title.to_string()), ..only_ids.clone() };
+        let csl = found
+            .filter(|candidate| score_candidate_with(&local, candidate, local.title.is_none()).0 >= 1.0)
+            .as_ref()
+            .and_then(candidate_csl);
+        let doi = doi_of(&only_ids.identifiers);
+        let _guard = self.op_lock.acquire_blocking();
+        self.pool().write_immediate(|conn| match &csl {
+            Some(csl) => set_csl_tx(conn, edition_id, csl).map(|_| ()),
+            None => mark_csl_done_tx(conn, edition_id, &csl::minimal(&target.item_type, doi.as_deref())).map(|_| ()),
+        })?;
         Ok(())
     }
 }
@@ -285,7 +353,7 @@ mod tests {
     use mai_core::domain::{BookPatch, ExtractedMetadata};
     use mai_providers::ProviderConfig;
     use serde_json::json;
-    use wiremock::matchers::{method, query_param};
+    use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -354,10 +422,16 @@ mod tests {
         let uri = server.uri();
         let before = server.received_requests().await.unwrap().len();
         let library = tokio::task::spawn_blocking(move || {
-            let config = ProviderConfig { openlibrary_base_url: uri, ..Default::default() };
+            let config = ProviderConfig {
+                crossref_base_url: format!("{uri}/works"),
+                datacite_base_url: format!("{uri}/dois"),
+                openlibrary_base_url: uri,
+                ..Default::default()
+            };
             let mut openlibrary = config.openlibrary();
             openlibrary.retry_config.max_retries = 0;
-            let providers: [&dyn MetadataProvider; 1] = [&openlibrary];
+            let (crossref, datacite) = (config.crossref(), config.datacite());
+            let providers: [&dyn MetadataProvider; 3] = [&openlibrary, &crossref, &datacite];
             let session = EnrichSession::new(online);
             let done = Cell::new(0);
             let ids = library.pending_metadata().unwrap();
@@ -421,6 +495,73 @@ mod tests {
         let (library, asked) = pass(library, &server, true, None).await;
         assert_eq!(asked, 1, "só o que falhou é buscado de novo");
         assert_eq!(library.pending_metadata().unwrap(), [down]);
+    }
+
+    /// TC3 (decisao-csl): um acervo da 0.4.2 ganha as colunas CSL; os livros já identificados com DOI recebem o
+    /// registro uma vez só, com chave de citação única.
+    #[tokio::test]
+    async fn tc3_an_old_library_gets_the_csl_columns_and_each_doi_is_asked_once() {
+        let server = MockServer::start().await;
+        let work = |doi: &str, title: &str| json!({"message": {
+            "DOI": doi, "title": [title], "author": [{"given": "Ada", "family": "Lovelace"}],
+            "issued": {"date-parts": [[1843, 10]]}, "type": "journal-article",
+            "container-title": ["Nature"], "volume": "521", "issue": "7553", "page": "436-444"
+        }});
+        for (at, body) in [("/works/10.1000%2Fa1", work("10.1000/a1", "Um artigo")), ("/works/10.1000%2Fa2", work("10.1000/a2", "Artigo novo"))] {
+            Mock::given(method("GET")).and(path(at)).respond_with(ResponseTemplate::new(200).set_body_json(body)).mount(&server).await;
+        }
+        let (_tmp, library) = library();
+        let ids: Vec<i64> = ["Um artigo", "Artigo novo", "Sumiu", "Sem DOI"].iter().map(|t| book(&library, t, "")).collect();
+        let mut statements = String::new();
+        for (id, doi) in ids.iter().zip(["10.1000/a1", "10.1000/a2", "10.1000/sumiu"]) {
+            statements.push_str(&format!("INSERT INTO identifier(edition_id, scheme, value) VALUES ({id}, 'DOI', '{doi}');"));
+        }
+        for id in &ids {
+            statements.push_str(&format!(
+                "INSERT INTO identify_result(edition_id, auto_accepted, chosen_provider, top_score, candidates_json)
+                 VALUES ({id}, 1, 'openlibrary', 1, '[]');"
+            ));
+        }
+        // A estrutura da 0.4.2: sem as colunas e os índices CSL.
+        statements.push_str("DROP INDEX idx_edition_container_title; DROP INDEX idx_edition_issued; DROP INDEX idx_edition_citation_key;");
+        for column in ["item_type", "csl_json", "container_title", "issued", "volume", "issue", "page", "citation_key"] {
+            statements.push_str(&format!("ALTER TABLE edition DROP COLUMN {column};"));
+        }
+        sql(&library, &statements);
+        let config = library.config().clone();
+        drop(library);
+        let home = config.db_path.ancestors().find(|p| p.ends_with("home")).unwrap().to_path_buf();
+        let dirs = AppDirs { config: home.join("config"), data: home.join("data"), home };
+        let plan = Library::upgrade_plan(&config).unwrap().unwrap();
+        let (library, _backup) = Library::open_upgrading(&dirs, config, &plan, &dirs.default_backups()).unwrap();
+        let keys = |library: &Library| -> Vec<(String, Option<String>, Option<String>)> {
+            library
+                .pool()
+                .read(|conn| {
+                    let mut stmt = conn
+                        .prepare("SELECT item_type, container_title, citation_key FROM edition ORDER BY id")
+                        .map_err(|e| PortError::Storage(e.to_string()))?;
+                    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(|e| PortError::Storage(e.to_string()))?;
+                    rows.collect::<Result<_, _>>().map_err(|e| PortError::Storage(e.to_string()))
+                })
+                .unwrap()
+        };
+        assert_eq!(keys(&library), vec![("book".to_string(), None, None); 4], "livros antigos viram `book`, nada perdido");
+
+        let (library, asked) = pass(library, &server, true, None).await;
+        assert_eq!(asked, 4, "Crossref para os três DOIs; o desconhecido também no DataCite");
+        let article = |key: &str| ("article-journal".to_string(), Some("Nature".to_string()), Some(key.to_string()));
+        assert_eq!(
+            keys(&library),
+            // Os mais recentes primeiro: o 2º livro pega a chave, o 1º ganha o `a`.
+            [article("lovelace1843artigoa"), article("lovelace1843artigo"), ("book".into(), None, None), ("book".into(), None, None)]
+        );
+        let detail = library.pool().read(|conn| mai_db::books::get_detail_conn(conn, ids[0])).unwrap().unwrap();
+        assert_eq!((detail.csl.issued.as_deref(), detail.csl.page.as_deref()), (Some("1843-10"), Some("436-444")));
+
+        let (library, asked) = pass(library, &server, true, None).await;
+        assert_eq!(asked, 0, "o DOI desconhecido não é consultado de novo");
+        assert!(library.pending_metadata().unwrap().is_empty());
     }
 
     #[test]

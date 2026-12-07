@@ -7,7 +7,9 @@ use serde_json::Value;
 use crate::http::{get_json_with_retry, HttpRetryConfig};
 use crate::scholarly::{article_categories, candidate, kept_fields};
 
-const USED_FIELDS: [&str; 6] = ["id", "doi", "title", "authorships", "publication_year", "type"];
+const USED_FIELDS: [&str; 8] = [
+    "id", "doi", "title", "authorships", "publication_year", "type", "biblio", "primary_location",
+];
 
 #[derive(Debug, Clone)]
 pub struct OpenAlexProvider {

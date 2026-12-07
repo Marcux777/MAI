@@ -203,6 +203,20 @@ fn overview(detail: &EditionDetail) -> gtk::Box {
         facts.append(&label(&value, &["strong"]));
     };
     let none = || "Não informado".to_string();
+    let csl = &detail.csl;
+    fact("Tipo", mai_core::csl::type_label(&csl.item_type).into());
+    for (name, value) in [
+        ("Periódico ou evento", &csl.container_title),
+        ("Data", &csl.issued),
+        ("Volume", &csl.volume),
+        ("Número", &csl.issue),
+        ("Páginas", &csl.page),
+        ("Chave de citação", &csl.citation_key),
+    ] {
+        if let Some(value) = value {
+            fact(name, value.clone());
+        }
+    }
     fact(
         "Etiquetas",
         if detail.tags.is_empty() { none() } else { detail.tags.join(" · ") },

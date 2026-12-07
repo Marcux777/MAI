@@ -552,6 +552,7 @@ pub fn get_detail_conn(
         providers,
         external_ratings,
         history,
+        csl: crate::csl::csl_view_conn(conn, id)?.unwrap_or_default(),
     }))
 }
 
@@ -1446,6 +1447,15 @@ pub fn merge_editions_tx(conn: &Connection, keep_id: i64, drop_id: i64) -> Resul
            pub_year   = COALESCE(pub_year, (SELECT pub_year FROM edition WHERE id = ?2)),
            pages      = COALESCE(pages,    (SELECT pages    FROM edition WHERE id = ?2)),
            rating     = COALESCE(rating,   (SELECT rating   FROM edition WHERE id = ?2)),
+           -- CSL: só o que está vazio em A; o tipo vem junto com o registro. A chave de citação de B não vem
+           -- (B ainda existe aqui e o índice é único).
+           item_type  = CASE WHEN csl_json IS NULL THEN (SELECT item_type FROM edition WHERE id = ?2) ELSE item_type END,
+           csl_json   = COALESCE(csl_json, (SELECT csl_json FROM edition WHERE id = ?2)),
+           container_title = COALESCE(NULLIF(container_title, ''), (SELECT NULLIF(container_title, '') FROM edition WHERE id = ?2)),
+           issued     = COALESCE(issued, (SELECT issued FROM edition WHERE id = ?2)),
+           volume     = COALESCE(NULLIF(volume, ''), (SELECT NULLIF(volume, '') FROM edition WHERE id = ?2)),
+           issue      = COALESCE(NULLIF(issue, ''),  (SELECT NULLIF(issue, '')  FROM edition WHERE id = ?2)),
+           page       = COALESCE(NULLIF(page, ''),   (SELECT NULLIF(page, '')   FROM edition WHERE id = ?2)),
            updated_at = ?3
          WHERE id = ?1",
         params![keep_id, drop_id, now],

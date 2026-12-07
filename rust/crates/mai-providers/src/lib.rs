@@ -20,7 +20,7 @@ pub use datacite::DataCiteProvider;
 pub use google_books::GoogleBooksProvider;
 pub use http::{is_busy, HttpRetryConfig};
 pub use openalex::OpenAlexProvider;
-pub use scholarly::candidate_description;
+pub use scholarly::{candidate_csl, candidate_description};
 pub use openlibrary::OpenLibraryProvider;
 
 /// Campos de busca no catálogo online, sem misturar título, autor e ISBN.
@@ -226,19 +226,23 @@ mod scholarly_tests {
         serve(&server, "/works/10.1000%2Fabc", json!({"message": {
             "DOI": "10.1000/ABC", "title": ["Um artigo"], "author": [{"given": "Ada", "family": "Lovelace"}],
             "issued": {"date-parts": [[1843]]}, "publisher": "Editora", "language": "en",
-            "type": "journal-article", "abstract": "<jats:p>Resumo</jats:p>", "reference": ["fora"]
+            "type": "journal-article", "abstract": "<jats:p>Resumo</jats:p>",
+            "reference": (0..200).map(|i| json!({"key": i, "unstructured": "x".repeat(400)})).collect::<Vec<_>>(),
+            "container-title": ["Nature"], "volume": "521", "issue": "7553", "page": "436-444", "ISSN": ["0028-0836"]
         }})).await;
         serve(&server, "/dois/10.48550%2FarXiv.1706.03762", json!({"data": {"attributes": {
             "doi": "10.48550/arxiv.1706.03762", "titles": [{"title": "Attention"}],
             "creators": [{"givenName": "Ashish", "familyName": "Vaswani", "name": "Vaswani, Ashish"}],
-            "publicationYear": 2017, "publisher": {"name": "arXiv"}, "types": {"resourceTypeGeneral": "Preprint"},
+            "publicationYear": 2017, "publisher": {"name": "arXiv"}, "types": {"resourceTypeGeneral": "Preprint", "citeproc": "article"},
             "descriptions": [{"descriptionType": "Abstract", "description": "Texto"}]
         }}})).await;
         Mock::given(method("GET")).and(path("/openalex")).and(query_param("search", "deep learning"))
-            .and(query_param("select", "id,doi,title,authorships,publication_year,type"))
+            .and(query_param("select", "id,doi,title,authorships,publication_year,type,biblio,primary_location"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"results": [{
                 "title": "Deep Learning", "doi": "https://doi.org/10.1000/DL", "type": "article",
-                "authorships": [{"author": {"display_name": "Ian Goodfellow"}}], "publication_year": 2016
+                "authorships": [{"author": {"display_name": "Ian Goodfellow"}}], "publication_year": 2016,
+                "biblio": {"volume": "7", "issue": null, "first_page": "10", "last_page": "20"},
+                "primary_location": {"source": {"display_name": "Journal of DL"}}
             }]})))
             .expect(1).mount(&server).await;
 
@@ -248,14 +252,29 @@ mod scholarly_tests {
         assert_eq!(article.categories, ["Artigo"]);
         assert_eq!(candidate_description(article).as_deref(), Some("Resumo"));
         assert!(!article.payload_json.as_deref().unwrap().contains("reference"));
+        // TC1: o registro CSL do artigo, sem as referências.
+        let csl = candidate_csl(article).unwrap();
+        assert_eq!(
+            (csl.item_type, csl.container_title.as_deref(), csl.volume.as_deref(), csl.issue.as_deref(), csl.page.as_deref()),
+            ("article-journal", Some("Nature"), Some("521"), Some("7553"), Some("436-444"))
+        );
+        assert!(!csl.json.contains("reference") && csl.json.len() < mai_core::csl::MAX_CSL_BYTES);
 
         let preprint = &run(config.datacite(), local(None, &["arxiv:1706.03762"])).await.unwrap()[0];
         assert_eq!((preprint.ids["ARXIV"].as_str(), preprint.publisher.as_deref()), ("1706.03762", Some("arXiv")));
         assert_eq!(preprint.authors, ["Ashish Vaswani"]);
         assert_eq!(candidate_description(preprint).as_deref(), Some("Texto"));
+        // TC2: preprint do arXiv é `article`; o OpenAlex traz volume e páginas.
+        let csl = candidate_csl(preprint).unwrap();
+        assert_eq!((csl.item_type, csl.first_family.as_deref(), csl.issued.as_deref()), ("article", Some("Vaswani"), Some("2017")));
 
         let found = &run(config.openalex(), local(Some("Deep: Learning!"), &[])).await.unwrap()[0];
         assert_eq!((found.ids["DOI"].as_str(), found.year), ("10.1000/dl", Some(2016)));
+        let csl = candidate_csl(found).unwrap();
+        assert_eq!(
+            (csl.item_type, csl.container_title.as_deref(), csl.volume.as_deref(), csl.issue.as_deref(), csl.page.as_deref()),
+            ("article-journal", Some("Journal of DL"), Some("7"), None, Some("10-20"))
+        );
         assert!(run(config.crossref(), local(Some("sem DOI"), &[])).await.unwrap().is_empty());
     }
 

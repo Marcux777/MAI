@@ -8,7 +8,10 @@ use serde_json::Value;
 use crate::http::{get_json_with_retry, HttpRetryConfig};
 use crate::scholarly::{article_categories, candidate, doi_url, kept_fields};
 
-const USED_FIELDS: [&str; 9] = ["DOI", "title", "author", "issued", "publisher", "language", "type", "abstract", "ISBN"];
+const USED_FIELDS: [&str; 14] = [
+    "DOI", "title", "author", "issued", "publisher", "language", "type", "abstract", "ISBN", "container-title", "volume",
+    "issue", "page", "ISSN",
+];
 
 #[derive(Debug, Clone)]
 pub struct CrossrefProvider {

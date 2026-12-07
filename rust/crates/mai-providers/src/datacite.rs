@@ -66,6 +66,22 @@ fn parse(attributes: &Value) -> Option<Candidate> {
         .flatten()
         .find(|d| d["descriptionType"] == "Abstract")
         .and_then(|d| d["description"].as_str());
-    found.payload_json = serde_json::to_string(&json!({ "doi": attributes["doi"], "description": description })).ok();
+    // Para o registro CSL: só nomes dos autores (sem ORCID nem afiliação), tipo, periódico e ano.
+    let creators: Vec<Value> = attributes["creators"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(50)
+        .map(|c| json!({ "familyName": c["familyName"], "givenName": c["givenName"], "name": c["name"] }))
+        .collect();
+    found.payload_json = serde_json::to_string(&json!({
+        "doi": attributes["doi"],
+        "description": description,
+        "citeproc": attributes["types"]["citeproc"],
+        "container": attributes["container"],
+        "creators": creators,
+        "publicationYear": attributes["publicationYear"],
+    }))
+    .ok();
     Some(found)
 }

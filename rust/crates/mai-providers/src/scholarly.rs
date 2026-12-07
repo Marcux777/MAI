@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use mai_core::csl::{self, Csl, CslInput, CslName};
 use mai_core::domain::Candidate;
 use mai_core::ids::normalize_doi;
 use mai_core::ports::PortError;
@@ -82,4 +83,98 @@ pub fn candidate_description(candidate: &Candidate) -> Option<String> {
         _ => return None,
     };
     Some(text).filter(|t| !t.trim().is_empty())
+}
+
+fn text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Array(list) => list.first().and_then(text),
+        _ => None,
+    }
+}
+
+fn date_parts(value: &Value) -> Option<(i32, Option<u32>, Option<u32>)> {
+    let parts = value["date-parts"][0].as_array()?;
+    let part = |i: usize| parts.get(i).and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()));
+    let year = i32::try_from(part(0)?).ok()?;
+    let small = |i: usize| part(i).and_then(|v| u32::try_from(v).ok());
+    Some((year, small(1), small(2)))
+}
+
+fn literal_names(names: &[String]) -> Vec<CslName> {
+    names.iter().map(|n| CslName { literal: Some(n.clone()), ..Default::default() }).collect()
+}
+
+/// O registro CSL do candidato, montado do que o catálogo já mandou (sem pedido novo). Livros do Open Library,
+/// Google Books e BookBrainz saem como `book`; Crossref, DataCite e OpenAlex com o tipo e o periódico.
+pub fn candidate_csl(candidate: &Candidate) -> Option<Csl> {
+    let payload: Value = candidate.payload_json.as_deref().and_then(|p| serde_json::from_str(p).ok()).unwrap_or(Value::Null);
+    let mut input = CslInput {
+        title: candidate.title.clone(),
+        authors: literal_names(&candidate.authors),
+        issued: candidate.year.map(|y| (y, None, None)),
+        publisher: candidate.publisher.clone(),
+        doi: candidate.ids.get("DOI").cloned(),
+        isbn: candidate.ids.get("ISBN13").or_else(|| candidate.ids.get("ISBN10")).cloned(),
+        ..Default::default()
+    };
+    match candidate.source.as_str() {
+        "crossref" => {
+            input.item_type = payload["type"].as_str().map(csl::crossref_type);
+            input.authors = payload["author"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|a| CslName {
+                    family: a["family"].as_str().map(str::to_string),
+                    given: a["given"].as_str().map(str::to_string),
+                    literal: a["name"].as_str().map(str::to_string),
+                })
+                .collect();
+            input.issued = date_parts(&payload["issued"]).or(input.issued);
+            input.container_title = text(&payload["container-title"]);
+            input.volume = text(&payload["volume"]);
+            input.issue = text(&payload["issue"]);
+            input.page = text(&payload["page"]);
+            input.issn = text(&payload["ISSN"]);
+        }
+        "datacite" => {
+            input.item_type = payload["citeproc"].as_str().and_then(csl::csl_type).or(Some("article"));
+            let creators: Vec<CslName> = payload["creators"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| match (c["familyName"].as_str(), c["givenName"].as_str()) {
+                    (Some(family), given) => CslName { family: Some(family.into()), given: given.map(str::to_string), literal: None },
+                    _ => CslName { literal: c["name"].as_str().map(str::to_string), ..Default::default() },
+                })
+                .collect();
+            if !creators.is_empty() {
+                input.authors = creators;
+            }
+            input.container_title = payload["container"]["title"].as_str().map(str::to_string);
+            input.volume = text(&payload["container"]["volume"]);
+            input.issue = text(&payload["container"]["issue"]);
+            input.page = match (text(&payload["container"]["firstPage"]), text(&payload["container"]["lastPage"])) {
+                (Some(first), Some(last)) => Some(format!("{first}-{last}")),
+                (first, _) => first,
+            };
+        }
+        "openalex" => {
+            input.item_type = payload["type"].as_str().map(csl::openalex_type);
+            input.container_title = payload["primary_location"]["source"]["display_name"].as_str().map(str::to_string);
+            input.volume = text(&payload["biblio"]["volume"]);
+            input.issue = text(&payload["biblio"]["issue"]);
+            input.page = match (text(&payload["biblio"]["first_page"]), text(&payload["biblio"]["last_page"])) {
+                (Some(first), Some(last)) if first != last => Some(format!("{first}-{last}")),
+                (first, _) => first,
+            };
+        }
+        _ => {
+            input.item_type = Some(csl::DEFAULT_TYPE);
+            input.number_of_pages = candidate.pages;
+        }
+    }
+    csl::build(&input)
 }

@@ -141,6 +141,35 @@ fn table_columns(conn: &Connection, table: &str) -> Result<Vec<String>, PortErro
     Ok(cols)
 }
 
+const CSL_INDEXES_SQL: &str = "
+CREATE INDEX IF NOT EXISTS idx_edition_container_title ON edition(container_title);
+CREATE INDEX IF NOT EXISTS idx_edition_issued ON edition(issued);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_edition_citation_key ON edition(citation_key) WHERE citation_key IS NOT NULL;
+";
+
+/// As colunas CSL da `edition`, com o mesmo texto do `schema.sql` (decisao-csl, K1).
+fn csl_columns() -> [(&'static str, String); 8] {
+    let types = mai_core::csl::CSL_TYPES.iter().map(|t| format!("'{t}'")).collect::<Vec<_>>().join(", ");
+    [
+        ("item_type", format!("TEXT NOT NULL DEFAULT 'book' CHECK (item_type IN ({types}))")),
+        (
+            "csl_json",
+            "TEXT CHECK (csl_json IS NULL OR (length(csl_json) <= 65536 AND json_valid(csl_json) AND json_type(csl_json) = 'object'))".into(),
+        ),
+        ("container_title", "TEXT".into()),
+        (
+            "issued",
+            "TEXT CHECK (issued IS NULL OR issued GLOB '[0-9][0-9][0-9][0-9]' OR issued GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]' \
+             OR issued GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')"
+                .into(),
+        ),
+        ("volume", "TEXT".into()),
+        ("issue", "TEXT".into()),
+        ("page", "TEXT".into()),
+        ("citation_key", "TEXT CHECK (citation_key IS NULL OR citation_key <> '')".into()),
+    ]
+}
+
 fn ensure_additive_columns(conn: &Connection) -> Result<(), PortError> {
     let ed_cols = table_columns(conn, "edition")?;
     if !ed_cols.iter().any(|c| c == "rating") {
@@ -157,6 +186,16 @@ fn ensure_additive_columns(conn: &Connection) -> Result<(), PortError> {
         )
         .map_err(|e| PortError::Storage(format!("failed to add edition.read_status: {e}")))?;
     }
+
+    for (column, ddl) in csl_columns() {
+        if !ed_cols.iter().any(|c| c == column) {
+            conn.execute(&format!("ALTER TABLE edition ADD COLUMN {column} {ddl}"), [])
+                .map_err(|e| PortError::Storage(format!("failed to add edition.{column}: {e}")))?;
+        }
+    }
+    // Depois das colunas: num acervo antigo, o `schema.sql` não as cria (o `CREATE TABLE` já existe).
+    conn.execute_batch(CSL_INDEXES_SQL)
+        .map_err(|e| PortError::Storage(format!("failed to create the CSL indexes: {e}")))?;
 
     let task_cols = table_columns(conn, "task")?;
     if !task_cols.iter().any(|c| c == "attempts") {

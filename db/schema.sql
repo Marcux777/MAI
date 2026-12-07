@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS work (
   updated_at   TEXT
 );
 
+-- As colunas de `item_type` em diante são o registro bibliográfico em CSL (decisao-csl). Acervos antigos ganham
+-- estas colunas e os índices em `ensure_additive_columns`, com o mesmo texto.
 CREATE TABLE IF NOT EXISTS edition (
   id           INTEGER PRIMARY KEY,
   work_id      INTEGER NOT NULL REFERENCES work(id) ON DELETE CASCADE,
@@ -26,7 +28,23 @@ CREATE TABLE IF NOT EXISTS edition (
   rating       REAL CHECK (rating IS NULL OR (rating >= 0 AND rating <= 5)),
   read_status  TEXT NOT NULL DEFAULT 'unread' CHECK (read_status IN ('unread', 'read')),
   created_at   TEXT DEFAULT CURRENT_TIMESTAMP,
-  updated_at   TEXT
+  updated_at   TEXT,
+  item_type    TEXT NOT NULL DEFAULT 'book' CHECK (item_type IN (
+    'article', 'article-journal', 'article-magazine', 'article-newspaper', 'bill', 'book', 'broadcast',
+    'chapter', 'classic', 'collection', 'dataset', 'document', 'entry', 'entry-dictionary',
+    'entry-encyclopedia', 'event', 'figure', 'graphic', 'hearing', 'interview', 'legal_case', 'legislation',
+    'manuscript', 'map', 'motion_picture', 'musical_score', 'pamphlet', 'paper-conference', 'patent',
+    'performance', 'periodical', 'personal_communication', 'post', 'post-weblog', 'regulation', 'report',
+    'review', 'review-book', 'software', 'song', 'speech', 'standard', 'thesis', 'treaty', 'webpage'
+  )),
+  csl_json     TEXT CHECK (csl_json IS NULL OR (length(csl_json) <= 65536 AND json_valid(csl_json) AND json_type(csl_json) = 'object')),
+  container_title TEXT,
+  issued       TEXT CHECK (issued IS NULL OR issued GLOB '[0-9][0-9][0-9][0-9]' OR issued GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'
+                 OR issued GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  volume       TEXT,
+  issue        TEXT,
+  page         TEXT,
+  citation_key TEXT CHECK (citation_key IS NULL OR citation_key <> '')
 );
 
 -- Autores e relacionamento N:N
