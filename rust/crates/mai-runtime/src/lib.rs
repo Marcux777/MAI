@@ -48,6 +48,7 @@ pub mod fs_anchored;
 pub mod ingest;
 #[cfg(target_os = "linux")]
 pub mod lock;
+pub mod lookup;
 /// File names received from outside (upload and import).
 pub mod names;
 #[cfg(target_os = "linux")]

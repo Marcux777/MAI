@@ -2,6 +2,7 @@ pub mod books;
 pub mod catalog_lock;
 pub mod collections;
 pub mod fts;
+pub mod identify;
 pub mod organize;
 pub mod pool;
 pub mod reading;

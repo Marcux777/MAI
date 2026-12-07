@@ -761,7 +761,7 @@ impl App {
             let source = path.clone();
             let result = gio::spawn_blocking(move || {
                 let extractor = mai_app::local_extractor();
-                let providers = if online { mai_app::online_providers(key) } else { Vec::new() };
+                let providers = if online { mai_app::online_providers(key, std::sync::Arc::new(true.into())) } else { Vec::new() };
                 let refs: Vec<_> = providers.iter().map(|p| p.as_ref()).collect();
                 library.import_file(&path, &extractor, &refs)
             })

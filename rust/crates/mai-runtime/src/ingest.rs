@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use mai_core::domain::{Candidate, LocalMetadata, RuntimeStatusSnapshot, ScoredCandidate};
-use mai_core::matching::{reconcile, score_candidate};
+use mai_core::domain::{Candidate, ExtractedMetadata, LocalMetadata, RuntimeStatusSnapshot, ScoredCandidate};
+use mai_core::matching::{is_provisional_title, reconcile, score_candidate, REVIEW_MIN_SCORE};
 use mai_core::ports::{FileExtractor, MetadataProvider, PortError};
 use mai_core::text::normalize;
 use mai_db::fts::FtsIndexer;
@@ -14,6 +14,7 @@ use tokio::sync::broadcast;
 use crate::error::RuntimeError;
 use crate::fs_anchored::{compute_sha256_file, open_regular_in_roots, AuthorizedRoots};
 use crate::lock::OperationLock;
+use crate::lookup::{search_catalogs, SearchGate, SearchQuery};
 
 #[derive(Debug, Clone)]
 pub struct IngestOutcome {
@@ -128,7 +129,7 @@ fn clean_tag_strings(values: &[String]) -> Vec<String> {
     out
 }
 
-fn normalize_categories(categories: &[String]) -> Vec<String> {
+pub fn normalize_categories(categories: &[String]) -> Vec<String> {
     let mut parts = Vec::new();
     for raw in categories {
         if raw.trim().is_empty() {
@@ -144,6 +145,16 @@ fn normalize_categories(categories: &[String]) -> Vec<String> {
     clean_tag_strings(&parts)
 }
 
+/// M10: os metadados de um arquivo do acervo, lidos pelo descritor já validado, sem gravar nada.
+pub fn extract_in_roots(
+    roots: &[PathBuf],
+    path: &Path,
+    extractor: &dyn FileExtractor,
+) -> Result<Result<ExtractedMetadata, PortError>, RuntimeError> {
+    let (file, _) = open_regular_in_roots(roots, path)?;
+    with_pinned_source(&file, path, |p| extractor.extract_pinned(p, std::os::fd::AsFd::as_fd(&file)))
+}
+
 pub fn ingest_file_blocking(
     pool: &DbPool,
     roots: &AuthorizedRoots,
@@ -152,6 +163,34 @@ pub fn ingest_file_blocking(
     providers: &[&dyn MetadataProvider],
     path: &Path,
     status_tx: Option<&broadcast::Sender<RuntimeStatusSnapshot>>,
+) -> Result<IngestOutcome, RuntimeError> {
+    ingest(pool, roots, op_lock, extractor, providers, path, status_tx, None)
+}
+
+/// Importação pela interface (M9): busca na ordem de `search_catalogs` e marca "sem resultado"
+/// só quando a busca foi completa. O `mai-api` segue em `ingest_file_blocking`.
+pub fn ingest_file_searching_blocking(
+    pool: &DbPool,
+    roots: &AuthorizedRoots,
+    op_lock: &OperationLock,
+    extractor: &dyn FileExtractor,
+    providers: &[&dyn MetadataProvider],
+    path: &Path,
+    gate: &dyn SearchGate,
+) -> Result<IngestOutcome, RuntimeError> {
+    ingest(pool, roots, op_lock, extractor, providers, path, None, Some(gate))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ingest(
+    pool: &DbPool,
+    roots: &AuthorizedRoots,
+    op_lock: &OperationLock,
+    extractor: &dyn FileExtractor,
+    providers: &[&dyn MetadataProvider],
+    path: &Path,
+    status_tx: Option<&broadcast::Sender<RuntimeStatusSnapshot>>,
+    gate: Option<&dyn SearchGate>,
 ) -> Result<IngestOutcome, RuntimeError> {
     let _guard = op_lock.acquire_blocking();
 
@@ -229,8 +268,17 @@ pub fn ingest_file_blocking(
         pages: extracted.pages,
     };
 
+    let planned = gate.map(|gate| {
+        let query = SearchQuery {
+            local: &local,
+            provisional_title: local.title.as_deref().is_none_or(|t| is_provisional_title(t, Some(&hint))),
+            send_title: true,
+            is_pdf: path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")),
+        };
+        search_catalogs(providers, &query, gate)
+    });
     let mut scored: Vec<ScoredCandidate> = Vec::new();
-    for provider in providers {
+    for provider in providers.iter().filter(|_| planned.is_none()) {
         match provider.search(&local) {
             Ok(cands) => {
                 for cand in cands {
@@ -258,7 +306,8 @@ pub fn ingest_file_blocking(
         return Err(RuntimeError::UnexpectedConcurrentInodeChange);
     }
 
-    let outcome = reconcile(scored);
+    let complete = planned.as_ref().is_some_and(|found| found.complete);
+    let outcome = planned.map_or_else(|| reconcile(scored), |found| found.outcome);
     let chosen = outcome.chosen.as_ref();
     let auto_accepted = chosen.is_some();
 
@@ -272,6 +321,7 @@ pub fn ingest_file_blocking(
         chosen,
         &outcome.ranked,
         outcome.top_score,
+        complete && outcome.top_score < REVIEW_MIN_SCORE,
     )?;
 
     if let Some(stx) = status_tx {
@@ -304,6 +354,7 @@ fn persist_ingested_book(
     chosen: Option<&Candidate>,
     ranked: &[ScoredCandidate],
     top_score: f64,
+    no_result: bool,
 ) -> Result<(i64, i64), RuntimeError> {
     let now = now_utc_sqlite();
     let path_str = path.to_str().ok_or(RuntimeError::PathTraversalOrSymlink)?;
@@ -473,7 +524,9 @@ fn persist_ingested_book(
         }
 
         let candidates_json = mai_core::domain::candidates_to_json(ranked);
-        let chosen_provider = chosen.map(|c| c.source.as_str());
+        let chosen_provider = chosen
+            .map(|c| c.source.as_str())
+            .or_else(|| no_result.then_some(mai_db::identify::NO_RESULT));
         conn.execute(
             "INSERT INTO identify_result(edition_id, auto_accepted, chosen_provider, top_score, candidates_json, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",

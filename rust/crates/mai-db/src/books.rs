@@ -10,6 +10,7 @@ use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 
 use crate::fts::FtsIndexer;
+use crate::identify::{back_to_pending_tx, search_key_conn};
 use crate::time::{normalize_timestamp_opt, now_utc_sqlite};
 
 fn placeholders(n: usize) -> String {
@@ -763,6 +764,7 @@ pub fn update_edition_tx(
     };
 
     let now = now_utc_sqlite();
+    let searched_by = search_key_conn(conn, edition_id)?;
 
     if let Some(ref title) = patch.title {
         conn.execute(
@@ -860,6 +862,16 @@ pub fn update_edition_tx(
                 .and_then(|(_, p)| p)
         };
         set_work_series_tx(conn, work_id, current_series.as_deref(), current_pos)?;
+    }
+
+    // Toda edição pela pessoa marca a edição, inclusive autores, marcadores, identificadores e
+    // série: é o que impede a busca automática de trocar o que foi corrigido.
+    if *patch != BookPatch::default() {
+        conn.execute("UPDATE edition SET updated_at = ?1 WHERE id = ?2", params![&now, edition_id])
+            .map_err(|e| PortError::Storage(e.to_string()))?;
+    }
+    if search_key_conn(conn, edition_id)? != searched_by {
+        back_to_pending_tx(conn, edition_id)?;
     }
 
     let work_changed = patch.title.is_some()

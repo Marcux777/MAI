@@ -5,14 +5,16 @@ use std::fs;
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use mai_core::ports::{FileExtractor, MetadataProvider};
+use mai_core::ports::{FileExtractor, MetadataProvider, PortError};
 use mai_db::organize::SqliteOrganizeStore;
 use mai_extract::LocalFileExtractor;
 use mai_providers::ProviderConfig;
 use mai_runtime::fs_anchored::{lock_staging_dir_and_clean, StagingDirLock};
-use mai_runtime::ingest::ingest_file_blocking;
+use mai_runtime::ingest::ingest_file_searching_blocking;
+use mai_runtime::lookup::SearchGate;
 use mai_runtime::names::upload_file_name;
 use mai_runtime::watcher::SUPPORTED_EXTENSIONS;
 
@@ -41,17 +43,36 @@ pub fn local_extractor() -> LocalFileExtractor {
     LocalFileExtractor::default()
 }
 
-/// Os três provedores com os endereços fixos: o ambiente não redireciona a interface.
-pub fn online_providers(google_key: Option<String>) -> Vec<Box<dyn MetadataProvider>> {
+/// Os catálogos com os endereços fixos (o ambiente não redireciona a interface) e o cliente
+/// restrito. Crossref vem antes do DataCite: este só é consultado quando aquele não tem o DOI.
+/// `online` é conferida antes de cada pedido.
+pub fn online_providers(google_key: Option<String>, online: Arc<AtomicBool>) -> Vec<Box<dyn MetadataProvider>> {
     let config = ProviderConfig {
         google_books_key: google_key,
+        strict: true,
+        online: Some(online),
         ..ProviderConfig::default()
     };
     vec![
+        Box::new(config.crossref()),
+        Box::new(config.datacite()),
         Box::new(config.openlibrary()),
         Box::new(config.google_books()),
         Box::new(config.bookbrainz()),
+        Box::new(config.openalex()),
     ]
+}
+
+/// A importação é um pedido da pessoa: nenhum provedor fica de fora. O modo online é conferido
+/// pelo próprio cliente.
+struct EveryProvider;
+
+impl SearchGate for EveryProvider {
+    fn allows(&self, _: &str) -> bool {
+        true
+    }
+
+    fn report(&self, _: &str, _: Option<&PortError>) {}
 }
 
 
@@ -144,14 +165,14 @@ impl Library {
         staged.publish(&final_name).map_err(|e| failed(e.sanitized_code()))?;
 
         let target = self.config.uploads_dir.join(&final_name);
-        let outcome = ingest_file_blocking(
+        let outcome = ingest_file_searching_blocking(
             self.pool(),
             &self.roots,
             &self.op_lock,
             extractor,
             providers,
             &target,
-            None,
+            &EveryProvider,
         );
         // A cópia só sai se o catálogo não a referencia; na dúvida, fica.
         staged.settle_under_lock(&self.op_lock, || {
