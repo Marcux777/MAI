@@ -78,11 +78,14 @@ pub(crate) fn build(app: &Rc<App>, book: &Book) -> (gtk::Widget, gtk::Widget) {
         button(if searching { "Buscando…" } else { "Buscar metadados" }, &[], move || app.research_metadata(id))
     };
     research.set_widget_name("quick-research");
+    let other_running = app.research_running() && !searching;
     research.set_sensitive(app.online() && !app.research_running());
-    research.set_tooltip_text(Some(if app.online() {
-        "Identifica o livro nos catálogos online e preenche só os campos vazios."
-    } else {
+    research.set_tooltip_text(Some(if !app.online() {
         "Ligue as consultas online na tela Dados para buscar."
+    } else if other_running {
+        "Outro livro está sendo buscado. Espere terminar para buscar este."
+    } else {
+        "Identifica o livro nos catálogos online e preenche só os campos vazios."
     }));
     actions.append(&research);
     let close_text = {
