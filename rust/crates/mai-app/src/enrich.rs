@@ -12,7 +12,10 @@ use mai_core::ids::{ARXIV_PREFIX, DOI_PREFIX};
 use mai_core::matching::{is_provisional_title, UNKNOWN_AUTHOR, UNTITLED};
 use mai_core::ports::{FileExtractor, MetadataProvider, PortError};
 use mai_core::text::clean_remote;
-use mai_db::identify::{pending_book_conn, pending_editions_conn, record_search_tx, PendingBook, SearchResult};
+use mai_db::identify::{
+    pending_book_conn, pending_editions_conn, record_search_tx, reopen_search_tx, restore_search_tx, search_state_conn,
+    PendingBook, SearchResult, SearchState,
+};
 use mai_core::csl;
 use mai_core::ids::doi_of;
 use mai_core::matching::score_candidate_with;
@@ -188,6 +191,33 @@ impl Library {
             progress();
         }
         handled
+    }
+
+    /// "Buscar metadados" pedido pela pessoa para um livro do acervo, já identificado ou não: a mesma busca
+    /// da passada automática, que só preenche campos vazios e manda o resultado incerto para a revisão. Se a
+    /// busca não gravar nada (sem rede, provedor parado) ou não achar o livro, o resultado anterior volta.
+    /// Devolve o que a busca nova deu.
+    pub fn research_book(
+        &self,
+        edition_id: i64,
+        extractor: &dyn FileExtractor,
+        providers: &[&dyn MetadataProvider],
+        session: &EnrichSession,
+    ) -> Result<SearchState, AppError> {
+        let stored = {
+            let _guard = self.op_lock.acquire_blocking();
+            self.pool().write_immediate(|conn| reopen_search_tx(conn, edition_id))?
+        };
+        let searched = self.enrich_book(edition_id, extractor, providers, session);
+        let _guard = self.op_lock.acquire_blocking();
+        let state = self.pool().write_immediate(|conn| {
+            let state = search_state_conn(conn, edition_id)?;
+            if let (Some(stored), SearchState::None | SearchState::NotFound) = (&stored, state) {
+                restore_search_tx(conn, edition_id, stored)?;
+            }
+            Ok(state)
+        })?;
+        searched.map(|()| state)
     }
 
     fn enrich_book(
@@ -632,5 +662,31 @@ mod tests {
         assert_eq!(asked, 0);
         assert_eq!(row(&library, from_file).2, None);
         assert_eq!(library.pending_metadata().unwrap(), [from_file]);
+    }
+
+    /// "Buscar metadados" de um livro já identificado: sem resposta ou sem resultado, a identificação fica.
+    #[tokio::test]
+    async fn research_without_an_answer_or_a_result_keeps_the_previous_identification() {
+        let server = MockServer::start().await;
+        reply(&server, ("limit", "5"), docs(json!([]))).await;
+        let uri = server.uri();
+        let (_tmp, library) = library();
+        tokio::task::spawn_blocking(move || {
+            let id = book(&library, "Livro", "");
+            sql(&library, &format!(
+                "INSERT INTO identify_result(edition_id, auto_accepted, chosen_provider, top_score, candidates_json)
+                 VALUES ({id}, 1, 'openlibrary', 1.0, '[]')"
+            ));
+            let config = ProviderConfig { openlibrary_base_url: uri, ..Default::default() };
+            let mut openlibrary = config.openlibrary();
+            openlibrary.retry_config.max_retries = 0;
+            let found = library.research_book(id, &NoMetadata, &[&openlibrary], &EnrichSession::new(false)).unwrap();
+            assert_eq!((found, row(&library, id).2.as_deref()), (SearchState::None, Some("openlibrary")));
+            // O catálogo responde, sem o livro.
+            let found = library.research_book(id, &NoMetadata, &[&openlibrary], &EnrichSession::new(true)).unwrap();
+            assert_eq!((found, row(&library, id).2.as_deref()), (SearchState::NotFound, Some("openlibrary")));
+        })
+        .await
+        .unwrap();
     }
 }

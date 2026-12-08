@@ -28,6 +28,7 @@ pub use config::{validate_folder, AppDirs, DesktopConfig, LibraryConfig, Privacy
 pub use catalog_entry::{lookup_books, BookDraft, BookMatch, CatalogField, LookupResults};
 pub use backup::{restore_as_new, ExportFormat};
 pub use enrich::EnrichSession;
+pub use mai_db::identify::SearchState;
 pub use error::AppError;
 pub use covers::{check_cover_bytes, fetch_online_cover, read_cover_file, CoverImage, CoverRefusal};
 pub use files::{image_dimensions, FileRefusal, MAX_COVER_BYTES, MAX_COVER_SIDE};

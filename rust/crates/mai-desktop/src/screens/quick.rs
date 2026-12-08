@@ -69,12 +69,34 @@ pub(crate) fn build(app: &Rc<App>, book: &Book) -> (gtk::Widget, gtk::Widget) {
         button("Ficha completa", &["primary"], move || app.go(Screen::Book(id)))
     };
     actions.append(&full);
+    let (searching, message) = match app.state.borrow().research.clone() {
+        Some((book_id, message)) if book_id == id => (message.is_none(), message),
+        _ => (false, None),
+    };
+    let research = {
+        let app = Rc::clone(app);
+        button(if searching { "Buscando…" } else { "Buscar metadados" }, &[], move || app.research_metadata(id))
+    };
+    research.set_widget_name("quick-research");
+    research.set_sensitive(app.online() && !app.research_running());
+    research.set_tooltip_text(Some(if app.online() {
+        "Identifica o livro nos catálogos online e preenche só os campos vazios."
+    } else {
+        "Ligue as consultas online na tela Dados para buscar."
+    }));
+    actions.append(&research);
     let close_text = {
         let app = Rc::clone(app);
         button("Fechar", &[], move || app.close_quick())
     };
     actions.append(&close_text);
     words.append(&actions);
+    if let Some(message) = message {
+        let note = label(&message, &["muted", "small"]);
+        note.set_widget_name("quick-research-note");
+        note.set_wrap(true);
+        words.append(&note);
+    }
     top.append(&words);
     let close = {
         let app = Rc::clone(app);
