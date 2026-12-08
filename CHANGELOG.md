@@ -7,6 +7,16 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08
+
+### Added
+- Livros e artigos separados na Biblioteca (filtros "Livros", "Artigos" e "Outros"), com palpite do tipo na
+  importação de PDF e "Marcar como livro/artigo" na ficha.
+- "+ Artigo por DOI": cadastra um artigo pelo DOI ou id do arXiv (Crossref, com DataCite como reserva) e, se
+  houver, baixa o PDF aberto (arXiv ou OpenAlex), pedindo confirmação antes de baixar de outro site.
+- Modo "Selecionar" na Biblioteca e "Exportar .bib…": exporta os itens marcados em BibTeX, com chaves no estilo
+  do Zotero.
+- Logo novo da MAI na barra superior e no ícone da janela.
 ## [0.5.3] - 2026-12-08
 
 ### Added
