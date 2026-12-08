@@ -7,6 +7,7 @@ use std::time::Duration;
 use lopdf::content::Content;
 use lopdf::{Document, Encoding, Object, ObjectId};
 use quick_xml::events::Event;
+use mai_core::csl::guess_pdf_type;
 use mai_core::domain::ExtractedMetadata;
 use mai_core::ids::{find_arxiv, find_doi, ARXIV_PREFIX, DOI_PREFIX};
 use mai_core::ports::PortError;
@@ -68,6 +69,15 @@ pub fn extract_pdf_meta_pinned(
     config: &ExtractConfig,
     source: Option<BorrowedFd<'_>>,
 ) -> Result<ExtractedMetadata, PortError> {
+    extract_pdf_meta_typed(path, config, source).map(|(meta, _)| meta)
+}
+
+/// LA-3: os metadados e o palpite de tipo CSL (`mai_core::csl::guess_pdf_type`) do texto já lido.
+pub fn extract_pdf_meta_typed(
+    path: &Path,
+    config: &ExtractConfig,
+    source: Option<BorrowedFd<'_>>,
+) -> Result<(ExtractedMetadata, Option<&'static str>), PortError> {
     let doc = Document::load(path)
         .map_err(|e| PortError::InvalidInput(format!("PDF inválido {}: {e}", path.display())))?;
 
@@ -123,8 +133,10 @@ pub fn extract_pdf_meta_pinned(
     let resolved_title = choose_pdf_title(info.title.as_deref(), inferred_title.as_deref(), path);
     let resolved_authors = choose_pdf_authors(info.author.as_deref(), inferred_authors);
     let year = info.creation_date.as_deref().and_then(year_from_date);
+    let texts: Vec<&str> = page_texts.iter().map(String::as_str).collect();
+    let guessed = guess_pdf_type(pages, &identifiers, &texts);
 
-    Ok(ExtractedMetadata {
+    let meta = ExtractedMetadata {
         title: resolved_title,
         authors: resolved_authors,
         identifiers,
@@ -135,7 +147,8 @@ pub fn extract_pdf_meta_pinned(
         // A lopdf 0.42 decifra sozinha o PDF de senha vazia e tira `Encrypt` do trailer:
         // `was_encrypted` guarda que o arquivo veio protegido.
         drm: doc.is_encrypted() || doc.was_encrypted(),
-    })
+    };
+    Ok((meta, guessed))
 }
 
 fn obj_as_f64(obj: &Object) -> Option<f64> {

@@ -41,4 +41,4 @@ pub use organize_preview::{OrganizationPreview, ProposedPath, ProposedStatus, DE
 pub use import::{local_extractor, online_providers, ImportResult, ImportStatus};
 pub use shelves::ShelfChoice;
 pub use library::{candidates, suggest_folders, Candidate, Library, UpgradePlan};
-pub use query::{Book, Collection, ReadingStatuses, Snapshot, Task};
+pub use query::{Book, Collection, ItemKinds, ReadingStatuses, Snapshot, Task};

@@ -77,6 +77,27 @@ pub fn set_csl_tx(conn: &Connection, edition_id: i64, csl: &Csl) -> Result<bool,
     Ok(changed == 1)
 }
 
+/// O tipo CSL de cada edição, para o filtro Livros/Artigos (LA-2).
+pub fn item_types_conn(conn: &Connection) -> Result<Vec<(i64, String)>, PortError> {
+    let mut stmt = conn.prepare("SELECT id, item_type FROM edition").map_err(storage)?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(storage)?;
+    rows.collect::<Result<_, _>>().map_err(storage)
+}
+
+/// LA-5: troca o tipo de uma edição na coluna e no `type` do registro CSL, quando ele existe. `item_type`
+/// tem de ser um tipo CSL (o `CHECK` da coluna recusa o resto). Devolve `false` se a edição não existe.
+pub fn set_item_type_tx(conn: &Connection, edition_id: i64, item_type: &str) -> Result<bool, PortError> {
+    let changed = conn
+        .execute(
+            "UPDATE edition SET item_type = ?2,
+               csl_json = CASE WHEN csl_json IS NULL THEN NULL ELSE json_set(csl_json, '$.type', ?2) END
+             WHERE id = ?1",
+            params![edition_id, item_type],
+        )
+        .map_err(storage)?;
+    Ok(changed == 1)
+}
+
 /// Marca a consulta como feita sem dados (DOI inexistente nos catálogos ou de outra obra): o registro mínimo
 /// não muda o tipo nem as colunas, e a edição não é consultada de novo.
 pub fn mark_csl_done_tx(conn: &Connection, edition_id: i64, minimal_json: &str) -> Result<bool, PortError> {

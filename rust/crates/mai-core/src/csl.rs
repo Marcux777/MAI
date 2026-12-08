@@ -50,6 +50,63 @@ pub fn type_label(item_type: &str) -> &'static str {
     }
 }
 
+/// Grupo de um tipo CSL na biblioteca (LA-1, `docs/specs/livros-e-artigos.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Kind {
+    Book,
+    Article,
+    Other,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 3] = [Kind::Book, Kind::Article, Kind::Other];
+
+    /// Nome do grupo no plural, para o filtro.
+    pub fn plural_label(self) -> &'static str {
+        match self {
+            Kind::Book => "Livros",
+            Kind::Article => "Artigos",
+            Kind::Other => "Outros",
+        }
+    }
+}
+
+/// O grupo de um tipo CSL; tipo desconhecido é `Other`.
+pub fn kind(item_type: &str) -> Kind {
+    match item_type {
+        "book" | "classic" | "collection" => Kind::Book,
+        "article" | "article-journal" | "article-magazine" | "article-newspaper" | "paper-conference" => Kind::Article,
+        _ => Kind::Other,
+    }
+}
+
+/// Maior PDF que o palpite de LA-3 ainda trata como artigo sem identificador arXiv.
+pub const ARTICLE_MAX_PAGES: i32 = 60;
+
+/// LA-3: palpite de tipo de um PDF pelo que a extração já leu (páginas, identificadores e texto das
+/// primeiras páginas). `Some("article")` quando parece artigo; `None` deixa o tipo padrão.
+pub fn guess_pdf_type(pages: Option<i32>, identifiers: &[String], first_pages: &[&str]) -> Option<&'static str> {
+    if crate::ids::isbn_of(identifiers).is_some() {
+        return None;
+    }
+    if crate::ids::arxiv_of(identifiers).is_some() {
+        return Some("article");
+    }
+    let short = pages.is_some_and(|p| (1..=ARTICLE_MAX_PAGES).contains(&p));
+    (short && first_pages.iter().any(|text| text.lines().any(is_abstract_heading))).then_some("article")
+}
+
+/// Uma linha que abre o resumo: a palavra sozinha ou seguida de `:`, `.`, `—`, `–` ou `-`.
+fn is_abstract_heading(line: &str) -> bool {
+    let lower = line.trim().to_lowercase();
+    ["abstract", "resumo", "resumen", "résumé"].iter().any(|word| {
+        lower.strip_prefix(word).is_some_and(|rest| {
+            let rest = rest.trim_start();
+            rest.is_empty() || rest.starts_with([':', '.', '—', '–', '-'])
+        })
+    })
+}
+
 /// Tipo padrão de uma edição sem registro CSL.
 pub const DEFAULT_TYPE: &str = "book";
 /// Maior registro gravado.
@@ -281,6 +338,57 @@ pub fn key_suffix(mut n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_csl_type_falls_in_one_group() {
+        assert_eq!(kind("book"), Kind::Book);
+        assert_eq!(kind("collection"), Kind::Book);
+        for t in ["article", "article-journal", "article-magazine", "article-newspaper", "paper-conference"] {
+            assert_eq!(kind(t), Kind::Article, "{t}");
+        }
+        assert_eq!(kind("thesis"), Kind::Other);
+        assert_eq!(kind("chapter"), Kind::Other);
+        assert_eq!(kind("algo-novo"), Kind::Other);
+        assert!(CSL_TYPES.iter().all(|t| Kind::ALL.contains(&kind(t))));
+    }
+
+    #[test]
+    fn a_short_pdf_with_an_abstract_heading_is_an_article() {
+        let ids: Vec<String> = Vec::new();
+        for text in [
+            "Attention Is All You Need\nAbstract\nThe dominant models",
+            "Título\nRESUMO: Este trabalho",
+            "Title\nAbstract—This paper presents",
+            "Title\n  Abstract. We study",
+            "Titre\nRésumé - Nous",
+            "Título\nResumen\nEste",
+        ] {
+            assert_eq!(guess_pdf_type(Some(12), &ids, &["capa", text]), Some("article"), "{text}");
+        }
+    }
+
+    #[test]
+    fn books_and_unclear_pdfs_keep_the_default_type() {
+        let none: Vec<String> = Vec::new();
+        let abstract_page = ["Title\nAbstract\nWe study"];
+        // ISBN manda mais que o resumo e que o arXiv.
+        let isbn = vec!["9780131103627".to_string(), "arxiv:1706.03762".to_string()];
+        assert_eq!(guess_pdf_type(Some(12), &isbn, &abstract_page), None);
+        assert_eq!(guess_pdf_type(Some(ARTICLE_MAX_PAGES + 1), &none, &abstract_page), None);
+        assert_eq!(guess_pdf_type(None, &none, &abstract_page), None);
+        assert_eq!(guess_pdf_type(Some(0), &none, &abstract_page), None);
+        assert_eq!(guess_pdf_type(Some(12), &none, &["Abstract algebra\nChapter 1"]), None);
+        assert_eq!(guess_pdf_type(Some(12), &none, &["Resumo do capítulo"]), None);
+        assert_eq!(guess_pdf_type(Some(12), &none, &["Summary\nThis report"]), None);
+        assert_eq!(guess_pdf_type(Some(12), &none, &[]), None);
+        assert_eq!(guess_pdf_type(Some(ARTICLE_MAX_PAGES), &none, &abstract_page), Some("article"));
+    }
+
+    #[test]
+    fn an_arxiv_identifier_makes_an_article_of_any_length() {
+        let ids = vec!["arxiv:1706.03762".to_string()];
+        assert_eq!(guess_pdf_type(Some(300), &ids, &[]), Some("article"));
+    }
 
     #[test]
     fn the_record_keeps_only_known_fields_and_the_key_is_ascii() {
