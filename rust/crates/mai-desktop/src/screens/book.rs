@@ -46,7 +46,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     words.append(&title);
     let mut about = vec![detail.authors.join(", ")];
     about.extend(detail.year.map(|y| y.to_string()));
-    about.extend(detail.pages.filter(|p| *p > 0).map(|p| format!("{p} páginas")));
+    about.extend(detail.pages.filter(|p| *p > 0).map(mai_desktop_core::pages_label));
     about.extend(detail.publisher.clone());
     about.extend(detail.language.clone());
     about.retain(|s| !s.is_empty());

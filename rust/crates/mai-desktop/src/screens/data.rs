@@ -259,7 +259,9 @@ fn review_panel(app: &Rc<App>) -> gtk::Box {
     let count = app.state.borrow().review_pending;
     let panel = panel(texts.title);
     panel.set_widget_name("review-panel");
-    panel.append(&label(texts.empty, &["muted"]));
+    if count == 0 {
+        panel.append(&label(texts.empty, &["muted"]));
+    }
     let handle = Rc::clone(app);
     let open = button(&review_words::pending_label(app.language(), count), &["primary"], move || super::review::open(&handle));
     open.set_widget_name("open-review");
