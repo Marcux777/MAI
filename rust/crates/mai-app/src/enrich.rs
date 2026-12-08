@@ -45,16 +45,20 @@ pub struct EnrichSession {
     pub(crate) covers_running: AtomicBool,
 }
 
-/// O marcador de leitura em aberto, para que fechar o app não pareça uma queda.
+/// O marcador de leitura em aberto, para que fechar o app não pareça uma queda. Pode haver duas leituras ao
+/// mesmo tempo: a da passada automática e a de uma busca pedida pela pessoa.
 #[derive(Default)]
 struct Reading {
     closing: bool,
-    current: Option<(PathBuf, i64)>,
+    current: Vec<(PathBuf, i64)>,
 }
 
 impl Reading {
-    fn clear(&mut self) {
-        if let Some((file, id)) = self.current.take() {
+    fn clear(&mut self, only: Option<i64>) {
+        let (done, open): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.current).into_iter().partition(|(_, id)| only.is_none_or(|only| *id == only));
+        self.current = open;
+        for (file, id) in done {
             let mut ids = reading_ids(&file);
             ids.remove(&id);
             write_ids(&file, &ids);
@@ -78,7 +82,7 @@ impl EnrichSession {
     pub fn shut_down(&self) {
         let mut reading = self.reading.lock().unwrap_or_else(|e| e.into_inner());
         reading.closing = true;
-        reading.clear();
+        reading.clear(None);
         self.halt();
     }
 
@@ -91,12 +95,12 @@ impl EnrichSession {
         let mut ids = reading_ids(&file);
         ids.insert(id);
         write_ids(&file, &ids);
-        reading.current = Some((file, id));
+        reading.current.push((file, id));
         true
     }
 
-    fn end_reading(&self) {
-        self.reading.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    fn end_reading(&self, id: i64) {
+        self.reading.lock().unwrap_or_else(|e| e.into_inner()).clear(Some(id));
     }
 
     /// A chave que o cliente de metadados confere antes de cada pedido.
@@ -250,22 +254,19 @@ impl Library {
                 let roots: Vec<PathBuf> =
                     self.roots.source_roots.iter().chain(&self.roots.organizer_roots).cloned().collect();
                 // Se a leitura derrubar o processo, a marca fica e o livro é pulado depois.
+                // O app está fechando: nada de buscar.
                 if !session.begin_reading(self.reading_file(), edition_id) {
-                    if file_required {
-                        return Ok(());
-                    }
-                    None
-                } else {
-                    let read = extract_in_roots(&roots, path, extractor);
-                    session.end_reading();
-                    match read {
-                        // Arquivo sumido ou movido: na passada automática, falha passageira deste livro; na
-                        // busca pedida pela pessoa, a busca segue só com o que o banco sabe.
-                        Err(_) if file_required => return Err(AppError::NotFound),
-                        Err(_) => None,
-                        // Ilegível: só o banco.
-                        Ok(read) => read.ok(),
-                    }
+                    return Ok(());
+                }
+                let read = extract_in_roots(&roots, path, extractor);
+                session.end_reading(edition_id);
+                match read {
+                    // Arquivo sumido ou movido: na passada automática, falha passageira deste livro; na busca
+                    // pedida pela pessoa, a busca segue só com o que o banco sabe.
+                    Err(_) if file_required => return Err(AppError::NotFound),
+                    Err(_) => None,
+                    // Ilegível: só o banco.
+                    Ok(read) => read.ok(),
                 }
             }
         };
@@ -727,6 +728,20 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    /// A passada automática e uma busca pedida podem ler arquivos ao mesmo tempo: cada fim de leitura tira só
+    /// o próprio livro do marcador, e nada sobra para parecer queda.
+    #[test]
+    fn two_overlapping_reads_each_clear_only_their_own_mark() {
+        let (_tmp, library) = library();
+        let file = library.reading_file();
+        let session = EnrichSession::new(true);
+        assert!(session.begin_reading(file.clone(), 1) && session.begin_reading(file.clone(), 2));
+        session.end_reading(1);
+        assert_eq!(reading_ids(&file), BTreeSet::from([2]));
+        session.end_reading(2);
+        assert!(reading_ids(&file).is_empty());
     }
 
     /// Defeito do QA: livro identificado com o título igual ao nome do arquivo ("dom-casmurro.epub") saía na
