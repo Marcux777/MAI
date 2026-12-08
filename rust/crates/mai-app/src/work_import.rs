@@ -1,0 +1,486 @@
+//! Artigo por DOI ou arXiv (SPEC-DB, parte A) e exportação BibTeX (parte B).
+
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use mai_core::bibtex;
+use mai_core::csl::{self, Csl, CslInput, CslName};
+use mai_core::domain::{BookPatch, Candidate, LocalMetadata};
+use mai_core::ids::{parse_work_id, WorkId, DOI_PREFIX, WORK_ID_HELP};
+use mai_core::ports::MetadataProvider;
+#[cfg(test)]
+use mai_core::ports::PortError;
+use mai_core::text::clean_remote;
+use mai_db::article::{self as rows, AttachRow};
+use mai_providers::download::{DownloadError, OpenDownload};
+use mai_providers::{candidate_csl, plugins, ProviderConfig};
+
+use crate::{AppError, Library};
+
+/// O que os catálogos sabem do trabalho, para a pessoa conferir antes de "Adicionar".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkMatch {
+    pub id: WorkId,
+    pub title: String,
+    pub authors: Vec<String>,
+    pub container: Option<String>,
+    pub year: Option<i32>,
+    /// Tipo CSL (`article-journal`, `article`, `paper-conference`…).
+    pub item_type: &'static str,
+    pub publisher: Option<String>,
+    pub source: &'static str,
+    pub csl: Csl,
+}
+
+/// DB-3: o cadastro novo, ou a edição que já tem o mesmo DOI ou arXiv.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegisterOutcome {
+    Added(i64),
+    Exists(i64),
+}
+
+/// DB-4: onde está o PDF aberto.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PdfSource {
+    Url(String),
+    /// O OpenAlex não conhece PDF aberto direto.
+    NoPdf,
+    /// O plugin OpenAlex está desligado em Dados.
+    PluginOff,
+    /// O OpenAlex não respondeu.
+    Unavailable,
+}
+
+/// DB-6: o arquivo anexado, ou a edição que já tem o mesmo PDF (`None`: arquivo solto).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachOutcome {
+    Attached,
+    SameFile(Option<i64>),
+}
+
+/// O baixador visto pelo serviço (DB-5): o real é [`OpenDownload`]; os testes usam um falso.
+pub trait PdfFetcher: Sync {
+    fn fetch(&self, url: &str, sink: &mut (dyn Write + Send)) -> Result<u64, DownloadError>;
+}
+
+impl PdfFetcher for OpenDownload {
+    fn fetch(&self, url: &str, sink: &mut (dyn Write + Send)) -> Result<u64, DownloadError> {
+        OpenDownload::fetch(self, url, sink)
+    }
+}
+
+/// O baixador de verdade, ligado à chave do modo online.
+pub fn open_download(online: bool) -> OpenDownload {
+    OpenDownload::new(Arc::new(AtomicBool::new(online)))
+}
+
+/// DB-1: o texto digitado vira DOI ou arXiv.
+pub fn parse_work(text: &str) -> Result<WorkId, AppError> {
+    let text = text.trim();
+    if text.is_empty() || text.len() > 400 || text.chars().any(char::is_control) {
+        return Err(AppError::BookInput(WORK_ID_HELP));
+    }
+    parse_work_id(text).ok_or(AppError::BookInput(WORK_ID_HELP))
+}
+
+fn strict_config(online: bool) -> ProviderConfig {
+    ProviderConfig { strict: true, online: Some(Arc::new(AtomicBool::new(online))), ..ProviderConfig::default() }
+}
+
+/// DB-2: Crossref e, sem resposta útil dele, DataCite. Offline, nada sai da máquina.
+pub fn lookup_work(id: &WorkId, online: bool) -> Result<WorkMatch, AppError> {
+    if !online {
+        return Err(AppError::Offline);
+    }
+    lookup_work_with(&strict_config(online), id)
+}
+
+pub(crate) fn lookup_work_with(config: &ProviderConfig, id: &WorkId) -> Result<WorkMatch, AppError> {
+    let doi = id.doi();
+    let local = LocalMetadata {
+        title: None,
+        authors: Vec::new(),
+        identifiers: vec![format!("{DOI_PREFIX}{doi}")],
+        language: None,
+        year: None,
+        pages: None,
+    };
+    let crossref = config.crossref().search(&local);
+    if let Ok(found) = &crossref {
+        if let Some(found) = found.iter().find_map(|c| work_match(id, c, "Crossref")) {
+            return Ok(found);
+        }
+    }
+    let datacite = config.datacite().search(&local);
+    if let Ok(found) = &datacite {
+        if let Some(found) = found.iter().find_map(|c| work_match(id, c, "DataCite")) {
+            return Ok(found);
+        }
+    }
+    if crossref.is_err() || datacite.is_err() {
+        Err(AppError::CatalogLookup)
+    } else {
+        Err(AppError::WorkUnknown)
+    }
+}
+
+/// O registro CSL do catálogo; sem tipo no payload, um registro mínimo com o que veio.
+fn work_match(id: &WorkId, candidate: &Candidate, source: &'static str) -> Option<WorkMatch> {
+    let clean = |text: &str, max: usize| Some(clean_remote(text, max, false)).map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+    let title = clean(candidate.title.as_deref()?, 400)?;
+    let authors: Vec<String> = candidate.authors.iter().filter_map(|name| clean(name, 400)).take(50).collect();
+    let fallback = || {
+        csl::build(&CslInput {
+            item_type: Some(if matches!(id, WorkId::Arxiv { .. }) { "article" } else { "article-journal" }),
+            title: Some(title.clone()),
+            authors: authors.iter().map(|n| CslName { literal: Some(n.clone()), ..Default::default() }).collect(),
+            issued: candidate.year.map(|y| (y, None, None)),
+            publisher: candidate.publisher.clone(),
+            doi: Some(id.doi()),
+            ..Default::default()
+        })
+    };
+    let csl = candidate_csl(candidate).or_else(fallback)?;
+    Some(WorkMatch {
+        id: id.clone(),
+        authors,
+        container: csl.container_title.clone(),
+        year: csl.year.or(candidate.year).filter(|y| (1..=9999).contains(y)),
+        item_type: csl.item_type,
+        publisher: candidate.publisher.as_deref().and_then(|p| clean(p, 200)),
+        source,
+        title,
+        csl,
+    })
+}
+
+/// DB-4: o endereço do PDF aberto. arXiv vai direto; DOI pergunta ao OpenAlex, se o plugin estiver ligado.
+pub fn find_open_pdf(id: &WorkId, online: bool) -> Result<PdfSource, AppError> {
+    if !online {
+        return Err(AppError::Offline);
+    }
+    match id {
+        WorkId::Arxiv { id, version } => {
+            let version = version.map(|v| format!("v{v}")).unwrap_or_default();
+            Ok(PdfSource::Url(format!("https://arxiv.org/pdf/{id}{version}")))
+        }
+        WorkId::Doi(doi) => {
+            let Some(locator) = plugins::oa_pdf_locator(&strict_config(online), Arc::new(AtomicBool::new(online))) else {
+                return Ok(PdfSource::PluginOff);
+            };
+            Ok(match locator.pdf_url(doi) {
+                Ok(Some(url)) => PdfSource::Url(url),
+                Ok(None) => PdfSource::NoPdf,
+                Err(_) => PdfSource::Unavailable,
+            })
+        }
+    }
+}
+
+/// Grava no staging e calcula o SHA-256 do que passa.
+struct HashingSink<'a> {
+    staged: &'a mut mai_runtime::StagedUploadFile,
+    digest: ring::digest::Context,
+}
+
+impl Write for HashingSink<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.staged.write_all(buf).map_err(|_| std::io::Error::other("staging"))?;
+        self.digest.update(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// O nome do arquivo vem só da chave de citação (já em `[A-Za-z0-9:_-]`), sem `:`.
+fn pdf_name(key: Option<&str>) -> String {
+    let stem: String = key.unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')).take(80).collect();
+    let stem = if stem.is_empty() { "artigo".to_owned() } else { stem };
+    format!("{}_{stem}.pdf", uuid::Uuid::new_v4().simple())
+}
+
+impl Library {
+    /// DB-3: grava a edição, os identificadores e o registro CSL numa transação. Duplicata (DOI ou arXiv) não grava.
+    pub fn register_work(&self, work: &WorkMatch) -> Result<RegisterOutcome, AppError> {
+        let doi = work.id.doi();
+        let arxiv = match &work.id {
+            WorkId::Arxiv { id, .. } => Some(id.clone()),
+            WorkId::Doi(_) => None,
+        };
+        let identifiers: Vec<(String, String)> =
+            std::iter::once(("DOI".to_owned(), doi.clone())).chain(arxiv.iter().map(|id| ("ARXIV".to_owned(), id.clone()))).collect();
+        let patch = BookPatch {
+            authors: Some(work.authors.clone()),
+            identifiers: Some(identifiers),
+            publisher: work.publisher.clone(),
+            pub_year: work.year,
+            ..Default::default()
+        };
+        self.pool()
+            .write_immediate(|conn| {
+                let mut known = mai_db::shelf::edition_ids_by_doi_conn(conn, &doi)?;
+                if let Some(id) = &arxiv {
+                    known.extend(rows::edition_ids_by_arxiv_conn(conn, id)?);
+                }
+                if let Some(existing) = known.into_iter().min() {
+                    return Ok(RegisterOutcome::Exists(existing));
+                }
+                let id = mai_db::books::register_edition_tx(conn, &work.title, &patch)?;
+                mai_db::csl::set_csl_tx(conn, id, &work.csl)?;
+                Ok(RegisterOutcome::Added(id))
+            })
+            .map_err(AppError::from)
+    }
+
+    /// DB-6: baixa `url` para o staging da pasta de importação e liga o PDF à edição, sem extração.
+    pub fn attach_pdf(&self, edition_id: i64, fetcher: &dyn PdfFetcher, url: &str) -> Result<AttachOutcome, AppError> {
+        let staging = self.prepare_import()?;
+        let mut staged = staging
+            .create_staged(&format!(".mai-upload-{}.part", uuid::Uuid::new_v4().simple()))
+            .map_err(|_| AppError::Io)?;
+        let mut sink = HashingSink { staged: &mut staged, digest: ring::digest::Context::new(&ring::digest::SHA256) };
+        let size = fetcher.fetch(url, &mut sink).map_err(AppError::Download)?;
+        let sha256 = hex(sink.digest.finish().as_ref());
+        staged.sync_all().map_err(|_| AppError::Io)?;
+
+        let key = self.pool().read(|conn| rows::citation_key_conn(conn, edition_id))?;
+        let final_name = pdf_name(key.as_deref());
+        let target = self.config.uploads_dir.join(&final_name);
+        let path = target.to_str().ok_or(AppError::Io)?.to_owned();
+
+        // A linha entra antes da publicação, sob o mesmo lock da importação: o vigia nunca vê o arquivo sem dono.
+        let _guard = self.op_lock.acquire_blocking();
+        let row = self.pool().write_immediate(|conn| rows::attach_pdf_tx(conn, edition_id, &path, size, &sha256))?;
+        if let AttachRow::SameHash(owner) = row {
+            return Ok(AttachOutcome::SameFile(owner));
+        }
+        if staged.publish(&final_name).is_err() {
+            self.pool().write_immediate(|conn| rows::detach_file_tx(conn, &path))?;
+            return Err(AppError::Io);
+        }
+        staged.persist();
+        Ok(AttachOutcome::Attached)
+    }
+
+    /// DB-8: grava o `.bib` das edições `ids` em `dest`, de forma atômica. Só cria as chaves que faltam.
+    pub fn export_bibtex(&self, ids: &[i64], dest: &Path) -> Result<bibtex::BibOutput, AppError> {
+        if ids.is_empty() {
+            return Err(AppError::Export("nenhum item selecionado"));
+        }
+        let refs = self.pool().write_immediate(|conn| {
+            for &id in ids {
+                rows::ensure_key_from_edition_tx(conn, id)?;
+            }
+            rows::bib_refs_conn(conn, ids)
+        })?;
+        let output = bibtex::entries(&refs);
+        write_atomic(dest, output.text.as_bytes())?;
+        Ok(output)
+    }
+}
+
+/// Arquivo temporário na mesma pasta (`O_EXCL`, `O_NOFOLLOW`, modo do destino ou 0644), `fsync`, `rename` e
+/// `fsync` da pasta. Destino que é link simbólico é recusado; falha não toca o arquivo anterior.
+pub(crate) fn write_atomic(dest: &Path, bytes: &[u8]) -> Result<(), AppError> {
+    let dir = dest.parent().filter(|d| !d.as_os_str().is_empty()).ok_or(AppError::Export("caminho sem pasta"))?;
+    let name = dest.file_name().and_then(|n| n.to_str()).ok_or(AppError::Export("nome de arquivo inválido"))?;
+    let mode = match fs::symlink_metadata(dest) {
+        Ok(meta) if meta.file_type().is_symlink() => return Err(AppError::Export("o destino é um atalho (link)")),
+        Ok(meta) if !meta.is_file() => return Err(AppError::Export("o destino não é um arquivo comum")),
+        Ok(meta) => meta.mode() & 0o777,
+        Err(_) => 0o644,
+    };
+    let temp = dir.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4().simple()));
+    let written = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::rename(&temp, dest)?;
+        fs::File::open(dir)?.sync_all()
+    })();
+    written.map_err(|_| {
+        let _ = fs::remove_file(&temp);
+        AppError::Export("falha ao gravar o arquivo")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    fn library() -> (tempfile::TempDir, Library) {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap().join("home");
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+        let dirs = crate::AppDirs { config: home.join("config"), data: home.join("data"), home };
+        let library = Library::create(&dirs, dirs.default_db()).unwrap();
+        (tmp, library)
+    }
+
+    fn arxiv_match() -> WorkMatch {
+        let id = parse_work("arXiv:1706.03762v5").unwrap();
+        let candidate = Candidate {
+            source: "datacite".into(),
+            title: Some("Attention Is All You Need".into()),
+            authors: vec!["Ashish Vaswani".into(), "Noam Shazeer".into()],
+            year: Some(2017),
+            publisher: Some("arXiv".into()),
+            language: None,
+            ids: Default::default(),
+            cover_url: None,
+            pages: None,
+            author_ids: Default::default(),
+            categories: Vec::new(),
+            series: None,
+            series_position: None,
+            payload_json: None,
+        };
+        work_match(&id, &candidate, "DataCite").unwrap()
+    }
+
+    struct FakeFetcher(Mutex<Result<Vec<u8>, DownloadError>>);
+
+    impl PdfFetcher for FakeFetcher {
+        fn fetch(&self, _url: &str, sink: &mut (dyn Write + Send)) -> Result<u64, DownloadError> {
+            let body = self.0.lock().unwrap().clone()?;
+            sink.write_all(&body).map_err(|_| DownloadError::Write)?;
+            Ok(body.len() as u64)
+        }
+    }
+
+    fn uploads(library: &Library) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(&library.config.uploads_dir)
+            .map(|d| d.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect())
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn db3_registers_once_with_record_identifiers_and_key() {
+        let (_tmp, library) = library();
+        let work = arxiv_match();
+        let RegisterOutcome::Added(id) = library.register_work(&work).unwrap() else { panic!("devia cadastrar") };
+        let detail = library.detail(id).unwrap();
+        assert_eq!(detail.title, "Attention Is All You Need");
+        let ids: Vec<_> = detail.identifiers.iter().map(|r| (r.scheme.as_str(), r.value.as_str())).collect();
+        assert!(ids.contains(&("DOI", "10.48550/arxiv.1706.03762")), "{ids:?}");
+        assert!(ids.contains(&("ARXIV", "1706.03762")), "{ids:?}");
+        assert_eq!(library.register_work(&work).unwrap(), RegisterOutcome::Exists(id));
+        // O mesmo trabalho pelo DOI do arXiv também é duplicata.
+        let mut by_doi = work.clone();
+        by_doi.id = WorkId::Doi("10.48550/arxiv.1706.03762".into());
+        assert_eq!(library.register_work(&by_doi).unwrap(), RegisterOutcome::Exists(id));
+        let (key, item_type): (Option<String>, String) = library
+            .pool()
+            .read(|c| c.query_row("SELECT citation_key, item_type FROM edition WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| PortError::Storage(e.to_string())))
+            .unwrap();
+        assert_eq!((key.as_deref(), item_type.as_str()), (Some("vaswani2017attention"), "article"));
+    }
+
+    #[test]
+    fn db2_offline_sends_nothing() {
+        let id = parse_work("10.1000/xyz").unwrap();
+        assert_eq!(lookup_work(&id, false), Err(AppError::Offline));
+        assert_eq!(find_open_pdf(&id, false), Err(AppError::Offline));
+        assert!(matches!(parse_work("não é um id"), Err(AppError::BookInput(_))));
+    }
+
+    #[tokio::test]
+    async fn db2_unknown_differs_from_unavailable() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).respond_with(ResponseTemplate::new(404)).mount(&server).await;
+        let config = |base: String| ProviderConfig {
+            crossref_base_url: format!("{base}/works"),
+            datacite_base_url: format!("{base}/dois"),
+            ..ProviderConfig::default()
+        };
+        let id = parse_work("10.1000/nada").unwrap();
+        let (known, down) = (config(server.uri()), config("http://127.0.0.1:9".into()));
+        let (id2, id3) = (id.clone(), id.clone());
+        let unknown = tokio::task::spawn_blocking(move || lookup_work_with(&known, &id2)).await.unwrap();
+        let unavailable = tokio::task::spawn_blocking(move || lookup_work_with(&down, &id3)).await.unwrap();
+        assert_eq!(unknown, Err(AppError::WorkUnknown));
+        assert_eq!(unavailable, Err(AppError::CatalogLookup));
+    }
+
+    #[test]
+    fn db4_arxiv_pdf_comes_from_arxiv_without_openalex() {
+        let id = parse_work("https://arxiv.org/abs/1706.03762v5").unwrap();
+        assert_eq!(find_open_pdf(&id, true), Ok(PdfSource::Url("https://arxiv.org/pdf/1706.03762v5".into())));
+    }
+
+    #[test]
+    fn db6_attaches_by_hash_and_failure_leaves_nothing() {
+        let (_tmp, library) = library();
+        let RegisterOutcome::Added(id) = library.register_work(&arxiv_match()).unwrap() else { panic!() };
+        let pdf = b"%PDF-1.7 corpo".to_vec();
+        let fake = FakeFetcher(Mutex::new(Ok(pdf.clone())));
+        assert_eq!(library.attach_pdf(id, &fake, "https://arxiv.org/pdf/1706.03762").unwrap(), AttachOutcome::Attached);
+        let detail = library.detail(id).unwrap();
+        assert_eq!(detail.files.len(), 1);
+        let names = uploads(&library);
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert!(names[0].ends_with("_vaswani2017attention.pdf"), "{names:?}");
+        assert_eq!(fs::read(library.config.uploads_dir.join(&names[0])).unwrap(), pdf);
+
+        // O mesmo PDF de novo: nada gravado, a resposta nomeia a edição.
+        assert_eq!(library.attach_pdf(id, &fake, "u").unwrap(), AttachOutcome::SameFile(Some(id)));
+        assert_eq!(uploads(&library), names);
+
+        // Falha no download: cadastro mantido, sem staging nem linha nova.
+        let failing = FakeFetcher(Mutex::new(Err(DownloadError::NotPdf("exemplo.org".into()))));
+        let RegisterOutcome::Added(other) = library
+            .register_work(&WorkMatch { id: WorkId::Doi("10.1000/b".into()), ..arxiv_match() })
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(library.attach_pdf(other, &failing, "u"), Err(AppError::Download(DownloadError::NotPdf("exemplo.org".into()))));
+        assert_eq!(uploads(&library), names);
+        assert!(library.detail(other).unwrap().files.is_empty());
+    }
+
+    #[test]
+    fn db8_export_is_atomic_refuses_links_and_creates_keys() {
+        let (tmp, library) = library();
+        let RegisterOutcome::Added(article) = library.register_work(&arxiv_match()).unwrap() else { panic!() };
+        let book = library
+            .register_book(crate::BookDraft { title: "Dom Casmurro".into(), authors: vec!["Machado de Assis".into()], year: Some(1899), ..Default::default() })
+            .unwrap();
+        let dest = tmp.path().join("referencias-mai.bib");
+        let out = library.export_bibtex(&[article, book], &dest).unwrap();
+        let text = fs::read_to_string(&dest).unwrap();
+        assert_eq!(text, out.text);
+        assert!(text.contains("@book{assis1899dom,"), "{text}");
+        assert!(text.contains("@misc{vaswani2017attention,"), "{text}");
+        assert!(text.contains("eprint = {1706.03762}"), "{text}");
+        assert!(out.skipped.is_empty());
+
+        let link = tmp.path().join("link.bib");
+        std::os::unix::fs::symlink(&dest, &link).unwrap();
+        assert!(matches!(library.export_bibtex(&[book], &link), Err(AppError::Export(_))));
+        assert_eq!(fs::read_to_string(&dest).unwrap(), text, "o alvo do link continua igual");
+        assert!(matches!(library.export_bibtex(&[], &dest), Err(AppError::Export(_))));
+    }
+}

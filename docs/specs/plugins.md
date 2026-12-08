@@ -120,6 +120,9 @@ O nível de execução (nativo ou WASM) não é campo nesta versão. A SPEC-PLG-
   - a participação em cada fase;
   - os identificadores entregues;
   - a gravação automática.
+  Nota (SPEC-DB DB-4, `docs/specs/doi-e-bibtex.md`): fora da importação, "Artigo por DOI" manda o DOI
+  ao OpenAlex para achar o PDF aberto, só por ação da pessoa e só com o plugin ligado. A importação de
+  arquivos continua com `identifiers = []`.
   Um candidato escolhido cuja `source` não corresponde a nenhum provedor da rodada vai para a revisão
   (falha fechada). Os provedores sem `policy()`, que ainda não migraram, seguem as regras por nome de
   hoje. Isso inclui "DataCite só se o Crossref não tiver o DOI", que continua por nome. O encerramento

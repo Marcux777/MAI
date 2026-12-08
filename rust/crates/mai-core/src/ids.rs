@@ -129,9 +129,85 @@ pub fn isbn_of(identifiers: &[String]) -> Option<String> {
         .find_map(|raw| isbn13(raw))
 }
 
+/// O que a pessoa digitou para importar um trabalho (SPEC-DB DB-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkId {
+    Doi(String),
+    Arxiv { id: String, version: Option<u32> },
+}
+
+pub const WORK_ID_HELP: &str = "Use um DOI (10.1038/nature12373) ou um id do arXiv (2401.12345 ou hep-th/9901001).";
+
+/// O prefixo de DOI que o DataCite dá aos trabalhos do arXiv.
+pub const ARXIV_DOI_PREFIX: &str = "10.48550/arxiv.";
+
+impl WorkId {
+    /// O DOI usado para os metadados: o próprio, ou `10.48550/arxiv.<id>` (DataCite).
+    pub fn doi(&self) -> String {
+        match self {
+            WorkId::Doi(doi) => doi.clone(),
+            WorkId::Arxiv { id, .. } => format!("{ARXIV_DOI_PREFIX}{}", id.to_ascii_lowercase()),
+        }
+    }
+}
+
+fn arxiv_version(raw: &str) -> Option<u32> {
+    let (head, version) = raw.rsplit_once(['v', 'V'])?;
+    (digits(version, 1..=3) && head.ends_with(|c: char| c.is_ascii_digit())).then(|| version.parse().ok())?
+}
+
+/// DOI ou arXiv, com prefixo, versão ou URL (DB-1). `None` para o resto.
+pub fn parse_work_id(raw: &str) -> Option<WorkId> {
+    let text = raw.trim();
+    let mut arxiv_text = None;
+    for prefix in ["https://arxiv.org/abs/", "https://arxiv.org/pdf/", "http://arxiv.org/abs/", "http://arxiv.org/pdf/"] {
+        if let Some(rest) = strip_prefix_ci(text, prefix) {
+            let rest = rest.trim_end_matches('/');
+            arxiv_text = Some(rest.strip_suffix(".pdf").unwrap_or(rest));
+        }
+    }
+    if arxiv_text.is_none() && !text.starts_with("10.") && strip_prefix_ci(text, DOI_PREFIX).is_none() && !text.contains("doi.org/") {
+        arxiv_text = Some(text);
+    }
+    if let Some(candidate) = arxiv_text {
+        let bare = strip_prefix_ci(candidate, ARXIV_PREFIX).unwrap_or(candidate).trim();
+        if let Some(id) = normalize_arxiv(bare) {
+            return Some(WorkId::Arxiv { id, version: arxiv_version(bare.trim_end_matches(TRAILING)) });
+        }
+        return None;
+    }
+    let doi = normalize_doi(text)?;
+    if let Some(rest) = doi.strip_prefix(ARXIV_DOI_PREFIX) {
+        if let Some(id) = normalize_arxiv(rest) {
+            return Some(WorkId::Arxiv { id, version: arxiv_version(rest) });
+        }
+    }
+    Some(WorkId::Doi(doi))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn db1_work_ids_accept_doi_and_arxiv_forms() {
+        let doi = |s: &str| Some(WorkId::Doi(s.to_string()));
+        let arxiv = |id: &str, version| Some(WorkId::Arxiv { id: id.to_string(), version });
+        assert_eq!(parse_work_id(" 10.1038/Nature12373 "), doi("10.1038/nature12373"));
+        assert_eq!(parse_work_id("doi:10.1038/nature12373"), doi("10.1038/nature12373"));
+        assert_eq!(parse_work_id("https://doi.org/10.1038/nature12373"), doi("10.1038/nature12373"));
+        assert_eq!(parse_work_id("https://dx.doi.org/10.1038/nature12373"), doi("10.1038/nature12373"));
+        assert_eq!(parse_work_id("1706.03762"), arxiv("1706.03762", None));
+        assert_eq!(parse_work_id("arXiv:1706.03762v5"), arxiv("1706.03762", Some(5)));
+        assert_eq!(parse_work_id("https://arxiv.org/abs/2401.12345v2"), arxiv("2401.12345", Some(2)));
+        assert_eq!(parse_work_id("https://arxiv.org/pdf/2401.12345.pdf"), arxiv("2401.12345", None));
+        assert_eq!(parse_work_id("hep-th/9901001"), arxiv("hep-th/9901001", None));
+        assert_eq!(parse_work_id("https://doi.org/10.48550/arXiv.1706.03762"), arxiv("1706.03762", None));
+        assert_eq!(arxiv("1706.03762", None).unwrap().doi(), "10.48550/arxiv.1706.03762");
+        for junk in ["", "abc", "10.12/x", "2113.00001", "https://example.org/abs/1706.03762", "isbn 978-0", "10.1234/a?b"] {
+            assert_eq!(parse_work_id(junk), None, "{junk}");
+        }
+    }
 
     #[test]
     fn t1_doi_and_arxiv_are_normalized_and_junk_is_refused() {

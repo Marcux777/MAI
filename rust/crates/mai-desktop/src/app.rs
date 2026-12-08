@@ -85,6 +85,8 @@ pub(crate) struct State {
     pub filter: Filter,
     pub full_shelf: bool,
     pub book_order: mai_desktop_core::BookOrder,
+    /// Modo "Selecionar" da Biblioteca e os itens marcados para exportar (DB-7).
+    pub selection: mai_desktop_core::Selection,
     pub search: String,
     pub found: Option<BTreeSet<i64>>,
     pub discover: Discover,
@@ -242,6 +244,7 @@ impl App {
                 language,
                 full_shelf: false,
                 book_order: Default::default(),
+                selection: Default::default(),
                 search: String::new(),
                 found: None,
                 discover: Discover::default(),
@@ -623,6 +626,7 @@ impl App {
                 Ok(Ok((snapshot, statuses, kinds, found, history, pending))) => {
                     {
                         let mut state = app.state.borrow_mut();
+                        state.selection.prune(snapshot.books.iter().map(|b| b.id));
                         state.snapshot = Some(Rc::new(snapshot));
                         state.reading_statuses = Rc::new(statuses);
                         state.item_kinds = Rc::new(kinds);

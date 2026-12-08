@@ -93,3 +93,60 @@ fn parse(work: &Value) -> Option<Candidate> {
     found.payload_json = serde_json::to_string(&kept).ok();
     Some(found)
 }
+
+/// Maior URL de PDF aceita (SPEC-DB DB-4).
+pub const MAX_PDF_URL: usize = 2048;
+
+/// SPEC-DB DB-4: onde o OpenAlex diz que há PDF aberto de um DOI. Só para a importação por identificador,
+/// por ação da pessoa; a busca de metadados continua sem identificadores (`identifiers = []`).
+#[derive(Debug, Clone)]
+pub struct OaPdfLocator {
+    base_url: String,
+    http: PluginHttp,
+}
+
+impl OaPdfLocator {
+    pub(crate) fn new(base_url: String, http: PluginHttp) -> Self {
+        Self { base_url, http }
+    }
+
+    /// O primeiro `pdf_url` aberto (`best_oa_location`, depois `locations`). `None` sem PDF aberto.
+    pub fn pdf_url(&self, doi: &str) -> Result<Option<String>, PortError> {
+        let query = vec![
+            ("filter".to_string(), format!("doi:{doi}")),
+            ("select".to_string(), "best_oa_location,locations".to_string()),
+            ("per-page".to_string(), "1".to_string()),
+        ];
+        let Some(data) = self.http.get_json(&self.base_url, query)? else {
+            return Ok(None);
+        };
+        Ok(data["results"].as_array().and_then(|r| r.first()).and_then(pick_pdf_url))
+    }
+}
+
+/// O host de uma URL `https://host[:443]/...`, sem usuário; `None` se a forma não for essa.
+fn https_host(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://")?;
+    let authority = rest.split(['/', '?', '#']).next()?.to_ascii_lowercase();
+    if authority.contains('@') {
+        return None;
+    }
+    let host = authority.strip_suffix(":443").unwrap_or(&authority).to_string();
+    mai_core::plugin::valid_host(&host).then_some(host)
+}
+
+fn usable_pdf_url(url: &str) -> bool {
+    url.len() <= MAX_PDF_URL
+        && https_host(url).is_some_and(|host| {
+            !matches!(host.as_str(), "doi.org" | "dx.doi.org" | "openalex.org") && !host.ends_with(".openalex.org")
+        })
+}
+
+pub fn pick_pdf_url(work: &Value) -> Option<String> {
+    std::iter::once(&work["best_oa_location"])
+        .chain(work["locations"].as_array().into_iter().flatten())
+        .filter(|place| place["is_oa"].as_bool() == Some(true))
+        .filter_map(|place| place["pdf_url"].as_str())
+        .find(|url| usable_pdf_url(url))
+        .map(str::to_string)
+}

@@ -1,3 +1,4 @@
+pub mod article;
 pub mod books;
 pub mod catalog_lock;
 pub mod collections;
