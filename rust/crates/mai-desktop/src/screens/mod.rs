@@ -13,6 +13,7 @@ mod library;
 mod merge;
 mod organize_preview;
 pub(crate) mod organize_run;
+mod progress;
 mod quick;
 mod review;
 mod safekeeping;
@@ -20,14 +21,14 @@ pub(crate) mod update;
 
 use std::rc::Rc;
 
-use gtk4 as gtk;
 use gtk::prelude::*;
+use gtk4 as gtk;
 use mai_desktop_core::{Screen, Snapshot};
 
 use crate::app::App;
 
-pub(crate) use quick::build as quick;
 use crate::widgets::{classed, label, vbox};
+pub(crate) use quick::build as quick;
 
 /// Corpo rolável padrão, com a coluna central do protótipo.
 pub(crate) fn scrolled(column: &gtk::Box) -> gtk::Widget {

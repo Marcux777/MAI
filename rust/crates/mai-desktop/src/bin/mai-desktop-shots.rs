@@ -6,18 +6,25 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gtk4 as gtk;
 use gtk::prelude::*;
+use gtk4 as gtk;
 use mai_app::update::{InstallTarget, Offer};
 use mai_app::AppDirs;
 use mai_desktop::{capture, App, Environment};
 use mai_desktop_core::Screen;
 
 fn main() -> Result<(), String> {
-    let out = PathBuf::from(std::env::args().nth(1).ok_or("uso: mai-desktop-shots <pasta>")?);
+    let out = PathBuf::from(
+        std::env::args()
+            .nth(1)
+            .ok_or("uso: mai-desktop-shots <pasta>")?,
+    );
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let root = std::env::temp_dir().join(format!("mai-shots-{}", std::process::id()));
-    std::fs::DirBuilder::new().mode(0o700).create(&root).map_err(|e| e.to_string())?;
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&root)
+        .map_err(|e| e.to_string())?;
     let result = run(&root, &out);
     let _ = std::fs::remove_dir_all(&root);
     result
@@ -44,7 +51,10 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
         config: root.join("home/.config/MAI"),
         data: root.join("home/.local/share/MAI"),
     };
-    std::fs::DirBuilder::new().mode(0o700).create(&dirs.home).map_err(|e| e.to_string())?;
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dirs.home)
+        .map_err(|e| e.to_string())?;
     gtk::init().map_err(|e| e.to_string())?;
     // Atalhos dos detalhes rápidos (cartão de livro e Esc) precisam ser lidos pelo GTK.
     for keys in ["Menu|<Shift>F10", "Escape"] {
@@ -56,7 +66,12 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     window.set_decorated(false);
     let app = App::new(
         window.clone(),
-        Environment { dirs: dirs.clone(), lookup: Box::new(|_| None), google_key: None, online: false },
+        Environment {
+            dirs: dirs.clone(),
+            lookup: Box::new(|_| None),
+            google_key: None,
+            online: false,
+        },
     );
     window.present();
     // Tamanho por captura: o Início é mais alto (o aviso de sortear fica no fim) e há uma série
@@ -114,6 +129,7 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
         shot(&format!("09-foco-teclado-{theme}"))?;
     }
     app.set_dark(true);
+    progress_shots(&root, out)?;
     update_card_shots(&root, out)?;
     for (name, screen) in screens {
         resize(900, if screen == Screen::Home { 2500 } else { 1700 });
@@ -123,12 +139,120 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Exercita o formulário real, em PT/EN, sem usar um catálogo pessoal.
+fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
+    use mai_core::reading::ReadingStatus;
+    for (code, locale) in [("pt", "pt_BR.UTF-8"), ("en", "en_US.UTF-8")] {
+        let home = root.join(format!("progress-{code}"));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&home)
+            .map_err(|e| e.to_string())?;
+        let dirs = AppDirs {
+            config: home.join("config"),
+            data: home.join("data"),
+            home,
+        };
+        let library = mai_app::fixtures::synthetic_library(&dirs).map_err(|e| e.message())?;
+        let id = library.snapshot().map_err(|e| e.message())?.books[0].id;
+        library
+            .set_reading_status(id, ReadingStatus::Reading)
+            .map_err(|e| e.message())?;
+        library
+            .set_reading_progress(id, 1, Some(42), None)
+            .map_err(|e| e.message())?;
+        let window = gtk::Window::new();
+        window.set_size_request(1100, 1100);
+        window.set_decorated(false);
+        let app = App::new(
+            window.clone(),
+            Environment {
+                dirs,
+                lookup: Box::new(move |key| (key == "LANG").then(|| locale.to_string())),
+                google_key: None,
+                online: false,
+            },
+        );
+        window.present();
+        app.use_library(library);
+        app.go(Screen::Book(id));
+        let settle = || -> Result<(), String> {
+            if !app.pump_until_settled(Duration::from_secs(5)) {
+                return Err("progress UI did not settle".into());
+            }
+            if let Some(error) = app.error_message() {
+                return Err(error);
+            }
+            Ok(())
+        };
+        settle()?;
+        let tabs = find(window.upcast_ref(), "book-tabs")
+            .and_then(|w| w.downcast::<gtk::Stack>().ok())
+            .ok_or("book tabs missing")?;
+        tabs.set_visible_child_name("sessoes");
+        settle()?;
+        capture(&window, &out.join(format!("progress-{code}-page.png")))?;
+        let mode = find(window.upcast_ref(), "progress-mode-1")
+            .and_then(|w| w.downcast::<gtk::DropDown>().ok())
+            .ok_or("progress mode missing")?;
+        mode.set_selected(1);
+        let input = find(window.upcast_ref(), "progress-value-1")
+            .and_then(|w| w.downcast::<gtk::Entry>().ok())
+            .ok_or("progress value missing")?;
+        let save = find(window.upcast_ref(), "progress-save-1")
+            .and_then(|w| w.downcast::<gtk::Button>().ok())
+            .ok_or("progress save missing")?;
+        input.set_text("50.5");
+        save.emit_clicked();
+        settle()?;
+        let error = find(window.upcast_ref(), "progress-error-1")
+            .and_then(|w| w.downcast::<gtk::Label>().ok())
+            .ok_or("progress error missing")?;
+        if !error.is_visible() || error.text().is_empty() {
+            return Err("fractional input was not rejected".into());
+        }
+        capture(&window, &out.join(format!("progress-{code}-invalid.png")))?;
+        input.set_text("50");
+        save.emit_clicked();
+        settle()?;
+        let input = find(window.upcast_ref(), "progress-value-1")
+            .and_then(|w| w.downcast::<gtk::Entry>().ok())
+            .ok_or("saved progress missing")?;
+        if input.text() != "50" {
+            return Err("progress not refreshed after save".into());
+        }
+        capture(
+            &window,
+            &out.join(format!("progress-{code}-percentage.png")),
+        )?;
+        find(window.upcast_ref(), "progress-clear-1")
+            .and_then(|w| w.downcast::<gtk::Button>().ok())
+            .ok_or("clear missing")?
+            .emit_clicked();
+        settle()?;
+        let input = find(window.upcast_ref(), "progress-value-1")
+            .and_then(|w| w.downcast::<gtk::Entry>().ok())
+            .ok_or("cleared progress missing")?;
+        if !input.text().is_empty() {
+            return Err("progress was not cleared".into());
+        }
+        capture(&window, &out.join(format!("progress-{code}-empty.png")))?;
+        window.close();
+        println!("progress-{code}: page, fraction rejection, percentage, clear passed");
+    }
+    Ok(())
+}
+
 /// O cartão de atualização (oferta fixa, sem rede) em português e inglês, nos dois temas.
 fn update_card_shots(root: &Path, out: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     let bin = root.join("bin");
-    std::fs::DirBuilder::new().mode(0o700).create(&bin).map_err(|e| e.to_string())?;
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&bin)
+        .map_err(|e| e.to_string())?;
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700))
+        .map_err(|e| e.to_string())?;
     let exe = bin.join("mai-desktop");
     std::fs::write(&exe, b"x").map_err(|e| e.to_string())?;
     let target = Arc::new(InstallTarget::open(&exe, true).map_err(|e| format!("{e:?}"))?);
@@ -138,7 +262,10 @@ fn update_card_shots(root: &Path, out: &Path) -> Result<(), String> {
             config: root.join(format!("home-{code}/.config/MAI")),
             data: root.join(format!("home-{code}/.local/share/MAI")),
         };
-        std::fs::DirBuilder::new().mode(0o700).create(&dirs.home).map_err(|e| e.to_string())?;
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dirs.home)
+            .map_err(|e| e.to_string())?;
         let window = gtk::Window::new();
         window.set_size_request(1280, 900);
         window.set_decorated(false);

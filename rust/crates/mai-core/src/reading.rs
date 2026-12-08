@@ -127,6 +127,12 @@ pub struct Reading {
     pub finished_on: Option<String>,
     /// Página onde parou (1-based), útil para `paused`/`abandoned`, ou `None`.
     pub stopped_at_page: Option<i32>,
+    /// Página atual, independente da página de pausa/abandono.
+    #[serde(default)]
+    pub current_page: Option<i32>,
+    /// Progresso em porcentagem
+    #[serde(default)]
+    pub progress_percentage: Option<i32>,
 }
 
 impl Reading {
@@ -147,13 +153,9 @@ pub fn book_status(readings: &[Reading]) -> Option<ReadingStatus> {
 /// A leitura mais recente de uma edição (maior `number`). Em empate de número,
 /// devolve a última do slice. `None` se não há leituras.
 pub fn most_recent(readings: &[Reading]) -> Option<&Reading> {
-    readings.iter().reduce(|best, r| {
-        if r.number >= best.number {
-            r
-        } else {
-            best
-        }
-    })
+    readings
+        .iter()
+        .reduce(|best, r| if r.number >= best.number { r } else { best })
 }
 
 /// Número a usar numa nova leitura/releitura da edição (RN-04): um a mais que o
@@ -177,6 +179,20 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
+    fn legacy_json_defaults_progress_and_rejects_fractional_values() {
+        let old = r#"{"edition_id":1,"number":1,"status":"reading","started_on":null,"finished_on":null,"stopped_at_page":null}"#;
+        let r: Reading = serde_json::from_str(old).unwrap();
+        assert_eq!((r.current_page, r.progress_percentage), (None, None));
+        for field in ["current_page", "progress_percentage"] {
+            for bad in ["1.5", "2147483648"] {
+                let mut json: serde_json::Value = serde_json::from_str(old).unwrap();
+                json[field] = serde_json::from_str(bad).unwrap();
+                assert!(serde_json::from_value::<Reading>(json).is_err());
+            }
+        }
+    }
+
+    #[test]
     fn every_status_round_trips_through_its_code() {
         for status in ReadingStatus::ALL {
             assert_eq!(ReadingStatus::parse(status.as_str()), Some(status));
@@ -192,7 +208,10 @@ mod tests {
             assert_eq!(labels.len(), 5);
         }
         assert_eq!(ReadingStatus::WantToRead.label(UiLanguage::Pt), "Quero ler");
-        assert_eq!(ReadingStatus::WantToRead.label(UiLanguage::En), "Want to read");
+        assert_eq!(
+            ReadingStatus::WantToRead.label(UiLanguage::En),
+            "Want to read"
+        );
     }
 
     #[test]
@@ -257,6 +276,8 @@ mod tests {
             started_on: None,
             finished_on: None,
             stopped_at_page: None,
+            current_page: None,
+            progress_percentage: None,
         }
     }
 
@@ -324,6 +345,8 @@ mod tests {
             started_on: Some("2026-11-30".to_string()),
             finished_on: None,
             stopped_at_page: Some(118),
+            current_page: None,
+            progress_percentage: None,
         };
         let json = serde_json::to_string(&r).unwrap();
         let back: Reading = serde_json::from_str(&json).unwrap();

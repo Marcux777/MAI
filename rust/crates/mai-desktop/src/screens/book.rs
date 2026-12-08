@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
-use gtk4 as gtk;
 use gtk::prelude::*;
+use gtk4 as gtk;
 use mai_core::domain::EditionDetail;
 use mai_core::reading::{ReadingStatus, UiLanguage};
 use mai_desktop_core::{self as core, Screen, Shelf, Snapshot};
@@ -19,7 +19,10 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     column.append(&back);
     let (detail, tab) = {
         let state = app.state.borrow();
-        (state.detail.clone().filter(|d| d.edition_id == id), state.book_tab.clone())
+        (
+            state.detail.clone().filter(|d| d.edition_id == id),
+            state.book_tab.clone(),
+        )
     };
     let (Some(detail), Some(book)) = (detail, core::find(snapshot, id)) else {
         column.append(&label("Lendo a ficha…", &["muted"]));
@@ -40,13 +43,21 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     words.set_valign(gtk::Align::Center);
     words.set_hexpand(true);
     let current = app.reading_status(book);
-    words.append(&label(&current.label(app.language()).to_uppercase(), &["eyebrow"]));
+    words.append(&label(
+        &current.label(app.language()).to_uppercase(),
+        &["eyebrow"],
+    ));
     let title = label(&detail.title, &["hero-title"]);
     title.set_widget_name("book-title");
     words.append(&title);
     let mut about = vec![detail.authors.join(", ")];
     about.extend(detail.year.map(|y| y.to_string()));
-    about.extend(detail.pages.filter(|p| *p > 0).map(|p| format!("{p} páginas")));
+    about.extend(
+        detail
+            .pages
+            .filter(|p| *p > 0)
+            .map(|p| format!("{p} páginas")),
+    );
     about.extend(detail.publisher.clone());
     about.extend(detail.language.clone());
     about.retain(|s| !s.is_empty());
@@ -56,7 +67,9 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     let actions = hbox(10);
     if let Some(file) = detail.files.first() {
         let (app, file_id) = (Rc::clone(app), file.id);
-        actions.append(&button("Abrir arquivo", &["primary"], move || app.open_file(file_id)));
+        actions.append(&button("Abrir arquivo", &["primary"], move || {
+            app.open_file(file_id)
+        }));
     } else {
         actions.append(&label("Sem arquivo no acervo", &["muted"]));
     }
@@ -64,16 +77,23 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     actions.append(&super::cover::menu(app, &detail, book.cover_path.is_some()));
     {
         let handle = Rc::clone(app);
-        let merge = button(mai_desktop_core::review::texts(app.language()).merge_with, &[], move || {
-            super::merge::open(&handle, id, Rc::new(|| {}));
-        });
+        let merge = button(
+            mai_desktop_core::review::texts(app.language()).merge_with,
+            &[],
+            move || {
+                super::merge::open(&handle, id, Rc::new(|| {}));
+            },
+        );
         merge.set_widget_name("book-merge");
         actions.append(&merge);
     }
     // Mantém as posições das duas opções que a ficha já oferecia.
     const STATUSES: [ReadingStatus; 5] = [
-        ReadingStatus::WantToRead, ReadingStatus::Read, ReadingStatus::Reading,
-        ReadingStatus::Paused, ReadingStatus::Abandoned,
+        ReadingStatus::WantToRead,
+        ReadingStatus::Read,
+        ReadingStatus::Reading,
+        ReadingStatus::Paused,
+        ReadingStatus::Abandoned,
     ];
     let status = gtk::DropDown::from_strings(&STATUSES.map(|s| s.label(app.language())));
     status.set_widget_name("read-status");
@@ -82,11 +102,18 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         UiLanguage::En => "Reading status",
     };
     status.update_property(&[gtk::accessible::Property::Label(a11y)]);
-    status.set_selected(STATUSES.iter().position(|&s| s == current).unwrap_or_default() as u32);
+    status.set_selected(
+        STATUSES
+            .iter()
+            .position(|&s| s == current)
+            .unwrap_or_default() as u32,
+    );
     status.set_valign(gtk::Align::Center);
     let weak = Rc::downgrade(app);
     status.connect_selected_notify(move |dropdown| {
-        let Some(&wanted) = STATUSES.get(dropdown.selected() as usize) else { return };
+        let Some(&wanted) = STATUSES.get(dropdown.selected() as usize) else {
+            return;
+        };
         if let Some(app) = weak.upgrade().filter(|_| wanted != current) {
             dropdown.set_sensitive(false);
             app.write(move |library| library.set_reading_status(id, wanted));
@@ -98,20 +125,32 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     top.append(&hero);
 
     let pages = gtk::Stack::new();
+    pages.set_widget_name("book-tabs");
     let summary = vbox(12);
     let shelves = {
         let app = Rc::clone(app);
-        button("Estantes deste livro", &["chip"], move || super::collections::for_book(&app, id))
+        button("Estantes deste livro", &["chip"], move || {
+            super::collections::for_book(&app, id)
+        })
     };
     shelves.set_widget_name("book-shelves");
     shelves.set_halign(gtk::Align::Start);
     summary.append(&shelves);
     summary.append(&overview(&detail));
     pages.add_titled(&summary, Some("geral"), "Visão geral");
+    let reading = vbox(12);
+    reading.append(&super::progress::build(app, id, detail.pages));
+    reading.append(&widgets::unavailable(match app.language() {
+        UiLanguage::Pt => &["Sessões de leitura", "Leitor dentro da MAI"],
+        UiLanguage::En => &["Reading sessions", "E-book reader"],
+    }));
     pages.add_titled(
-        &widgets::unavailable(&["Progresso", "Sessões de leitura", "Leitor dentro da MAI"]),
+        &reading,
         Some("sessoes"),
-        "Sessões",
+        match app.language() {
+            UiLanguage::Pt => "Progresso",
+            UiLanguage::En => "Progress",
+        },
     );
     pages.add_titled(
         &widgets::unavailable(&["Resenha", "Citações"]),
@@ -167,8 +206,12 @@ fn stars(app: &Rc<App>, id: i64, rating: Option<f64>) -> gtk::Box {
             _ => {}
         }
         control.set_widget_name(&format!("star-{star}"));
-        control.set_tooltip_text(Some(&format!("{star} de 5; clique de novo para meia estrela")));
-        control.update_property(&[gtk::accessible::Property::Label(&format!("Dar nota {star}"))]);
+        control.set_tooltip_text(Some(&format!(
+            "{star} de 5; clique de novo para meia estrela"
+        )));
+        control.update_property(&[gtk::accessible::Property::Label(&format!(
+            "Dar nota {star}"
+        ))]);
         line.append(&control);
     }
     let text = match rating {
@@ -188,12 +231,18 @@ fn overview(detail: &EditionDetail) -> gtk::Box {
     left.set_hexpand(true);
     left.append(&label("Sinopse", &["h2"]));
     let synopsis = label(
-        detail.description.as_deref().filter(|s| !s.is_empty()).unwrap_or("Sem sinopse no acervo."),
+        detail
+            .description
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Sem sinopse no acervo."),
         &[],
     );
     synopsis.set_selectable(true);
     left.append(&synopsis);
-    left.append(&widgets::unavailable(&["Como este livro é para você (humor)"]));
+    left.append(&widgets::unavailable(&[
+        "Como este livro é para você (humor)",
+    ]));
     line.append(&left);
     let facts = panel("");
     facts.set_size_request(320, -1);
@@ -219,7 +268,11 @@ fn overview(detail: &EditionDetail) -> gtk::Box {
     }
     fact(
         "Etiquetas",
-        if detail.tags.is_empty() { none() } else { detail.tags.join(" · ") },
+        if detail.tags.is_empty() {
+            none()
+        } else {
+            detail.tags.join(" · ")
+        },
     );
     let series = detail.series.clone().map(|s| match detail.series_position {
         Some(position) => format!("{s} · volume {}", core::decimal(position)),
@@ -232,11 +285,26 @@ fn overview(detail: &EditionDetail) -> gtk::Box {
         .filter_map(|r| {
             let average = r.average?;
             let scale = r.scale.unwrap_or(5.0);
-            let count = r.count.map(|c| format!(" ({c} avaliações)")).unwrap_or_default();
-            Some(format!("{}: {} de {}{count}", r.source, core::decimal(average), core::decimal(scale)))
+            let count = r
+                .count
+                .map(|c| format!(" ({c} avaliações)"))
+                .unwrap_or_default();
+            Some(format!(
+                "{}: {} de {}{count}",
+                r.source,
+                core::decimal(average),
+                core::decimal(scale)
+            ))
         })
         .collect();
-    fact("Nota pública", if public.is_empty() { none() } else { public.join("\n") });
+    fact(
+        "Nota pública",
+        if public.is_empty() {
+            none()
+        } else {
+            public.join("\n")
+        },
+    );
     fact("Ritmo e avisos de conteúdo", "Ainda não disponível".into());
     line.append(&facts);
     line
@@ -255,7 +323,10 @@ fn files(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
         let path = label(&file.path, &["strong"]);
         path.set_selectable(true);
         info.append(&path);
-        let size = file.size.filter(|s| *s >= 0).map(|s| core::file_size(s as u64));
+        let size = file
+            .size
+            .filter(|s| *s >= 0)
+            .map(|s| core::file_size(s as u64));
         let mut facts: Vec<String> = file.ext.iter().map(|e| e.to_uppercase()).collect();
         facts.extend(size);
         if file.drm {

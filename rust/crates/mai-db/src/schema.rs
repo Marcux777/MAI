@@ -112,7 +112,11 @@ fn migrate_legacy_fts(conn: &Connection) -> Result<(), PortError> {
                    FROM vw_edition_search",
                 [],
             )
-            .map_err(|e| PortError::Storage(format!("failed to rebuild FTS5 from vw_edition_search: {e}")))?;
+            .map_err(|e| {
+                PortError::Storage(format!(
+                    "failed to rebuild FTS5 from vw_edition_search: {e}"
+                ))
+            })?;
         }
         Ok(())
     })();
@@ -149,7 +153,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_edition_citation_key ON edition(citation_k
 
 /// As colunas CSL da `edition`, com o mesmo texto do `schema.sql` (decisao-csl, K1).
 fn csl_columns() -> [(&'static str, String); 8] {
-    let types = mai_core::csl::CSL_TYPES.iter().map(|t| format!("'{t}'")).collect::<Vec<_>>().join(", ");
+    let types = mai_core::csl::CSL_TYPES
+        .iter()
+        .map(|t| format!("'{t}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
     [
         ("item_type", format!("TEXT NOT NULL DEFAULT 'book' CHECK (item_type IN ({types}))")),
         (
@@ -189,8 +197,11 @@ fn ensure_additive_columns(conn: &Connection) -> Result<(), PortError> {
 
     for (column, ddl) in csl_columns() {
         if !ed_cols.iter().any(|c| c == column) {
-            conn.execute(&format!("ALTER TABLE edition ADD COLUMN {column} {ddl}"), [])
-                .map_err(|e| PortError::Storage(format!("failed to add edition.{column}: {e}")))?;
+            conn.execute(
+                &format!("ALTER TABLE edition ADD COLUMN {column} {ddl}"),
+                [],
+            )
+            .map_err(|e| PortError::Storage(format!("failed to add edition.{column}: {e}")))?;
         }
     }
     // Depois das colunas: num acervo antigo, o `schema.sql` não as cria (o `CREATE TABLE` já existe).
@@ -212,37 +223,64 @@ fn ensure_additive_columns(conn: &Connection) -> Result<(), PortError> {
             "ALTER TABLE organize_op ADD COLUMN displaced_file_id INTEGER",
             [],
         )
-        .map_err(|e| PortError::Storage(format!("failed to add organize_op.displaced_file_id: {e}")))?;
+        .map_err(|e| {
+            PortError::Storage(format!("failed to add organize_op.displaced_file_id: {e}"))
+        })?;
     }
     if !op_cols.iter().any(|c| c == "displaced_keep_path") {
         conn.execute(
             "ALTER TABLE organize_op ADD COLUMN displaced_keep_path TEXT",
             [],
         )
-        .map_err(|e| PortError::Storage(format!("failed to add organize_op.displaced_keep_path: {e}")))?;
+        .map_err(|e| {
+            PortError::Storage(format!(
+                "failed to add organize_op.displaced_keep_path: {e}"
+            ))
+        })?;
     }
     if !op_cols.iter().any(|c| c == "staging_tmp_path") {
         conn.execute(
             "ALTER TABLE organize_op ADD COLUMN staging_tmp_path TEXT",
             [],
         )
-        .map_err(|e| PortError::Storage(format!("failed to add organize_op.staging_tmp_path: {e}")))?;
+        .map_err(|e| {
+            PortError::Storage(format!("failed to add organize_op.staging_tmp_path: {e}"))
+        })?;
     }
     if !op_cols.iter().any(|c| c == "staging_tmp_dev") {
         conn.execute(
             "ALTER TABLE organize_op ADD COLUMN staging_tmp_dev INTEGER",
             [],
         )
-        .map_err(|e| PortError::Storage(format!("failed to add organize_op.staging_tmp_dev: {e}")))?;
+        .map_err(|e| {
+            PortError::Storage(format!("failed to add organize_op.staging_tmp_dev: {e}"))
+        })?;
     }
     if !op_cols.iter().any(|c| c == "staging_tmp_ino") {
         conn.execute(
             "ALTER TABLE organize_op ADD COLUMN staging_tmp_ino INTEGER",
             [],
         )
-        .map_err(|e| PortError::Storage(format!("failed to add organize_op.staging_tmp_ino: {e}")))?;
+        .map_err(|e| {
+            PortError::Storage(format!("failed to add organize_op.staging_tmp_ino: {e}"))
+        })?;
     }
-
+    let reading_cols = table_columns(conn, "reading")?;
+    if !reading_cols.iter().any(|c| c == "current_page") {
+        conn.execute(
+            "ALTER TABLE reading ADD COLUMN current_page INTEGER CHECK (current_page IS NULL OR (typeof(current_page) = 'integer' AND current_page >= 0 AND current_page <= 2147483647))",
+            [],
+        )
+        .map_err(|e| PortError::Storage(format!("failed to add reading.current_page: {e}")))?;
+    }
+    if !reading_cols.iter().any(|c| c == "progress_percentage") {
+        conn.execute(
+            "ALTER TABLE reading ADD COLUMN progress_percentage INTEGER CHECK (progress_percentage IS NULL OR (typeof(progress_percentage) = 'integer' AND progress_percentage >= 0 AND progress_percentage <= 100))
+            CHECK (current_page IS NULL OR progress_percentage IS NULL)",
+            [],
+        )
+        .map_err(|e| PortError::Storage(format!("failed to add reading.progress_percentage: {e}")))?;
+    }
     Ok(())
 }
 
@@ -280,7 +318,92 @@ pub fn apply_structure(conn: &Connection) -> Result<(), PortError> {
     }
     apply_schema_sql(conn)?;
     ensure_additive_columns(conn)?;
+    migrate_reading_progress(conn)?;
     migrate_read_status_to_reading(conn)
+}
+
+/// Normaliza apenas a tabela preliminar de RF-PRG-01. Chamado pelo fluxo de inspeção,
+/// autorização, backup e exclusividade do catálogo, nunca ao abrir com NoChanges.
+/// Não arredonda nem descarta dados inválidos: recusa a migração inteira.
+fn migrate_reading_progress(conn: &Connection) -> Result<(), PortError> {
+    let ddl: String = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='reading'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| PortError::Storage(e.to_string()))?;
+    let normalize = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_lowercase()
+    };
+    let canonical = SCHEMA_SQL
+        .split("CREATE TABLE IF NOT EXISTS reading (")
+        .nth(1)
+        .and_then(|s| s.split_once("\n);"))
+        .map(|(s, _)| s)
+        .ok_or_else(|| PortError::Storage("missing reading schema".into()))?;
+    let expected: Vec<_> = canonical
+        .lines()
+        .filter(|s| s.contains("current_page") || s.contains("progress_percentage"))
+        .collect();
+    let normalized = normalize(&ddl);
+    if expected
+        .iter()
+        .all(|s| normalized.contains(&normalize(s.trim_end_matches(','))))
+    {
+        return Ok(());
+    }
+    let columns = "id, edition_id, number, status, started_on, finished_on, stopped_at_page, created_at, updated_at, current_page, progress_percentage";
+    let known: Vec<_> = columns.split(", ").collect();
+    if table_columns(conn, "reading")?
+        .iter()
+        .any(|c| !known.contains(&c.as_str()))
+    {
+        return Err(PortError::Storage(
+            "reading progress migration refused: unknown columns".into(),
+        ));
+    }
+    // Preserve explicit indexes/triggers; UNIQUE is part of the canonical table.
+    let extras = conn.prepare("SELECT sql FROM sqlite_master WHERE tbl_name='reading' AND type IN ('index','trigger') AND sql IS NOT NULL")
+        .map_err(|e| PortError::Storage(e.to_string()))?
+        .query_map([], |r| r.get::<_, String>(0)).map_err(|e| PortError::Storage(e.to_string()))?
+        .collect::<Result<Vec<_>, _>>().map_err(|e| PortError::Storage(e.to_string()))?;
+    conn.execute_batch("SAVEPOINT reading_progress_migration")
+        .map_err(|e| PortError::Storage(e.to_string()))?;
+    let result = (|| {
+        let invalid: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM reading WHERE
+             (current_page IS NOT NULL AND (typeof(current_page) NOT IN ('integer','real') OR current_page < 0 OR current_page > 2147483647 OR current_page != CAST(current_page AS INTEGER))) OR
+             (progress_percentage IS NOT NULL AND (typeof(progress_percentage) NOT IN ('integer','real') OR progress_percentage < 0 OR progress_percentage > 100 OR progress_percentage != CAST(progress_percentage AS INTEGER))) OR
+             (current_page IS NOT NULL AND progress_percentage IS NOT NULL))", [], |r| r.get(0))?;
+        if invalid {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        conn.execute_batch(&format!(
+            "CREATE TABLE reading_progress_new ({canonical}\n);"
+        ))?;
+        conn.execute_batch(&format!("INSERT INTO reading_progress_new ({columns}) SELECT id, edition_id, number, status, started_on, finished_on, stopped_at_page, created_at, updated_at, CAST(current_page AS INTEGER), CAST(progress_percentage AS INTEGER) FROM reading; DROP TABLE reading; ALTER TABLE reading_progress_new RENAME TO reading;"))?;
+        for sql in extras {
+            conn.execute_batch(&sql)?;
+        }
+        Ok::<(), rusqlite::Error>(())
+    })();
+    match result {
+        Ok(()) => conn
+            .execute_batch("RELEASE reading_progress_migration")
+            .map_err(|e| PortError::Storage(e.to_string())),
+        Err(error) => {
+            let _ = conn.execute_batch(
+                "ROLLBACK TO reading_progress_migration; RELEASE reading_progress_migration;",
+            );
+            Err(PortError::Storage(format!(
+                "reading progress migration refused (invalid legacy data or schema): {error}"
+            )))
+        }
+    }
 }
 
 /// Popula a tabela `reading` a partir do `edition.read_status` antigo (`unread`/`read`).
@@ -291,7 +414,10 @@ pub fn apply_structure(conn: &Connection) -> Result<(), PortError> {
 /// permanece (mudança aditiva), apenas deixa de ser a fonte da verdade.
 fn migrate_read_status_to_reading(conn: &Connection) -> Result<(), PortError> {
     // Sem a coluna antiga não há o que migrar (banco já nasceu sem ela).
-    if !table_columns(conn, "edition")?.iter().any(|c| c == "read_status") {
+    if !table_columns(conn, "edition")?
+        .iter()
+        .any(|c| c == "read_status")
+    {
         return Ok(());
     }
     conn.execute(
@@ -317,9 +443,9 @@ const SEARCH_CONFIG_STMT: &str = "CREATE TABLE IF NOT EXISTS search_config (
 );";
 
 fn apply_schema_sql(conn: &Connection) -> Result<(), PortError> {
-    let (before, after) = SCHEMA_SQL
-        .split_once(SEARCH_CONFIG_STMT)
-        .ok_or_else(|| PortError::Storage("schema.sql: search_config statement not found".into()))?;
+    let (before, after) = SCHEMA_SQL.split_once(SEARCH_CONFIG_STMT).ok_or_else(|| {
+        PortError::Storage("schema.sql: search_config statement not found".into())
+    })?;
     let run = |sql: &str| {
         conn.execute_batch(sql)
             .map_err(|e| PortError::Storage(format!("failed to apply schema.sql: {e}")))
@@ -361,7 +487,10 @@ pub fn open_and_init(lock: &CatalogLock, mode: InitMode) -> Result<Connection, P
 }
 
 /// A connection on the locked file (`flags` plus `NOFOLLOW`, never `CREATE`), identity verified.
-pub fn open_locked_connection(lock: &CatalogLock, flags: OpenFlags) -> Result<Connection, PortError> {
+pub fn open_locked_connection(
+    lock: &CatalogLock,
+    flags: OpenFlags,
+) -> Result<Connection, PortError> {
     let conn = Connection::open_with_flags(
         lock.path(),
         (flags - OpenFlags::SQLITE_OPEN_CREATE) | OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -376,13 +505,18 @@ pub fn open_locked_connection(lock: &CatalogLock, flags: OpenFlags) -> Result<Co
 fn refuse_ddl(ctx: AuthContext<'_>) -> Authorization {
     match ctx.action {
         AuthAction::Pragma { pragma_name, .. } => {
-            if matches!(pragma_name.to_ascii_lowercase().as_str(), "foreign_keys" | "busy_timeout" | "synchronous") {
+            if matches!(
+                pragma_name.to_ascii_lowercase().as_str(),
+                "foreign_keys" | "busy_timeout" | "synchronous"
+            ) {
                 Authorization::Allow
             } else {
                 Authorization::Deny
             }
         }
-        AuthAction::Read { .. } | AuthAction::Select | AuthAction::Function { .. } => Authorization::Allow,
+        AuthAction::Read { .. } | AuthAction::Select | AuthAction::Function { .. } => {
+            Authorization::Allow
+        }
         _ => Authorization::Deny,
     }
 }

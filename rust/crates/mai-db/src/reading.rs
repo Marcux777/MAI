@@ -3,8 +3,8 @@
 //! As regras puras (status do livro = leitura mais recente, numeração de releituras) ficam em
 //! `mai_core::reading`. Aqui só o I/O: converter linhas em `Reading` e aplicar mudanças.
 
-use mai_core::reading::{self, Reading, ReadingStatus};
 use mai_core::ports::PortError;
+use mai_core::reading::{self, Reading, ReadingStatus};
 use rusqlite::{params, Connection, OptionalExtension};
 
 fn storage(e: rusqlite::Error) -> PortError {
@@ -18,7 +18,11 @@ fn row_to_reading(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reading> {
     let code: String = row.get(2)?;
     let status = ReadingStatus::parse(&code).ok_or_else(|| {
         let shown: String = code.chars().take(MAX_CODE_IN_ERROR).collect();
-        let cut = if code.chars().count() > MAX_CODE_IN_ERROR { "…" } else { "" };
+        let cut = if code.chars().count() > MAX_CODE_IN_ERROR {
+            "…"
+        } else {
+            ""
+        };
         rusqlite::Error::FromSqlConversionFailure(
             2,
             rusqlite::types::Type::Text,
@@ -32,11 +36,48 @@ fn row_to_reading(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reading> {
         started_on: row.get(3)?,
         finished_on: row.get(4)?,
         stopped_at_page: row.get(5)?,
+        current_page: row.get(6)?,
+        progress_percentage: row.get(7)?,
     })
 }
 
 const SELECT_COLS: &str =
-    "edition_id, number, status, started_on, finished_on, stopped_at_page FROM reading";
+    "edition_id, number, status, started_on, finished_on, stopped_at_page, current_page, progress_percentage FROM reading";
+
+/// Consulta uma leitura pela chave estável (edição, número), sem criar uma leitura.
+pub fn reading_conn(conn: &Connection, edition_id: i64, number: i32) -> Result<Reading, PortError> {
+    conn.query_row(
+        &format!("SELECT {SELECT_COLS} WHERE edition_id = ?1 AND number = ?2"),
+        params![edition_id, number],
+        row_to_reading,
+    )
+    .optional()
+    .map_err(storage)?
+    .ok_or_else(|| PortError::NotFound("reading".into()))
+}
+
+/// Valida contra o total atual dentro da mesma transação da escrita. Os dois campos
+/// são substituídos juntos; (None, None) remove o progresso, sem mudar status ou datas.
+pub fn set_progress_conn(
+    conn: &Connection,
+    edition_id: i64,
+    number: i32,
+    page: Option<i32>,
+    percentage: Option<i32>,
+) -> Result<(), PortError> {
+    in_immediate_tx(conn, || {
+        let total: Option<i32> = conn.query_row(
+            "SELECT e.pages FROM edition e JOIN reading r ON r.edition_id = e.id WHERE r.edition_id = ?1 AND r.number = ?2",
+            params![edition_id, number], |r| r.get(0),
+        ).optional().map_err(storage)?.ok_or_else(|| PortError::NotFound("reading".into()))?;
+        mai_core::progress::validate_progress(page, percentage, total)?;
+        conn.execute(
+            "UPDATE reading SET current_page = ?1, progress_percentage = ?2, updated_at = CURRENT_TIMESTAMP WHERE edition_id = ?3 AND number = ?4",
+            params![page, percentage, edition_id, number],
+        ).map_err(storage)?;
+        Ok(())
+    })
+}
 
 /// Todas as leituras de uma edição, da mais antiga para a mais recente (menor número primeiro).
 pub fn readings_for_edition_conn(
@@ -76,7 +117,9 @@ pub fn status_for_edition_conn(
     conn: &Connection,
     edition_id: i64,
 ) -> Result<Option<ReadingStatus>, PortError> {
-    Ok(reading::book_status(&readings_for_edition_conn(conn, edition_id)?))
+    Ok(reading::book_status(&readings_for_edition_conn(
+        conn, edition_id,
+    )?))
 }
 
 /// Roda `f` numa transação de escrita. Se a conexão já está numa transação, usa a do chamador
@@ -150,7 +193,11 @@ pub fn set_catalog_status_tx(
     status: ReadingStatus,
 ) -> Result<(), PortError> {
     in_immediate_tx(conn, || {
-        let legacy = if status == ReadingStatus::Read { "read" } else { "unread" };
+        let legacy = if status == ReadingStatus::Read {
+            "read"
+        } else {
+            "unread"
+        };
         let changed = conn
             .execute(
                 "UPDATE edition SET read_status = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
@@ -158,7 +205,9 @@ pub fn set_catalog_status_tx(
             )
             .map_err(storage)?;
         if changed == 0 {
-            return Err(PortError::NotFound(format!("Edição {edition_id} não encontrada")));
+            return Err(PortError::NotFound(format!(
+                "Edição {edition_id} não encontrada"
+            )));
         }
         set_status_conn(conn, edition_id, status)?;
         Ok(())
@@ -227,6 +276,203 @@ mod tests {
     use super::*;
     use crate::schema::{apply_structure, configure_connection};
 
+    #[test]
+    fn progress_switch_clear_and_rereads_are_independent() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        assert!(matches!(
+            set_progress_conn(&conn, ed, 1, Some(0), None),
+            Err(PortError::NotFound(_))
+        ));
+        assert!(readings_for_edition_conn(&conn, ed).unwrap().is_empty());
+        set_status_conn(&conn, ed, ReadingStatus::Paused).unwrap();
+        conn.execute("UPDATE edition SET pages=100 WHERE id=?1", [ed])
+            .unwrap();
+        conn.execute("UPDATE reading SET stopped_at_page=12, started_on='2026-12-01', finished_on='2026-12-02' WHERE edition_id=?1", [ed]).unwrap();
+        let before = reading_conn(&conn, ed, 1).unwrap();
+        set_progress_conn(&conn, ed, 1, Some(0), None).unwrap();
+        assert_eq!(reading_conn(&conn, ed, 1).unwrap().current_page, Some(0));
+        assert!(matches!(
+            set_progress_conn(&conn, ed, 1, Some(101), None),
+            Err(PortError::Progress(_))
+        ));
+        assert!(set_progress_conn(&conn, ed, 1, Some(1), Some(1)).is_err());
+        assert_eq!(reading_conn(&conn, ed, 1).unwrap().current_page, Some(0));
+        set_progress_conn(&conn, ed, 1, None, Some(100)).unwrap();
+        let first = reading_conn(&conn, ed, 1).unwrap();
+        assert_eq!(
+            (first.current_page, first.progress_percentage),
+            (None, Some(100))
+        );
+        assert_eq!(
+            (
+                first.status,
+                first.stopped_at_page,
+                first.started_on,
+                first.finished_on
+            ),
+            (
+                before.status,
+                before.stopped_at_page,
+                before.started_on,
+                before.finished_on
+            )
+        );
+        start_reread_conn(&conn, ed).unwrap();
+        set_progress_conn(&conn, ed, 2, Some(100), None).unwrap();
+        assert_eq!(
+            reading_conn(&conn, ed, 1).unwrap().progress_percentage,
+            Some(100)
+        );
+        set_progress_conn(&conn, ed, 2, None, None).unwrap();
+        assert_eq!(reading_conn(&conn, ed, 2).unwrap().current_page, None);
+        assert_eq!(
+            reading_conn(&conn, ed, 2).unwrap().status,
+            ReadingStatus::Reading
+        );
+        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        set_progress_conn(&conn, ed, 1, Some(50), None).unwrap();
+        conn.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(
+            reading_conn(&conn, ed, 1).unwrap().progress_percentage,
+            Some(100)
+        );
+    }
+
+    #[test]
+    fn progress_sql_bounds_and_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("synthetic.db");
+        let conn = Connection::open(&path).unwrap();
+        configure_connection(&conn).unwrap();
+        apply_structure(&conn).unwrap();
+        let ed = insert_edition(&conn, "unread");
+        set_status_conn(&conn, ed, ReadingStatus::Reading).unwrap();
+        for total in [None, Some(0)] {
+            conn.execute(
+                "UPDATE edition SET pages=?1 WHERE id=?2",
+                params![total, ed],
+            )
+            .unwrap();
+            set_progress_conn(&conn, ed, 1, Some(i32::MAX), None).unwrap();
+        }
+        for bad in [
+            "current_page=1.5",
+            "current_page=-1",
+            "current_page=2147483648",
+            "current_page='abc'",
+            "current_page=NULL, progress_percentage=50.5",
+            "current_page=NULL, progress_percentage=101",
+            "current_page=NULL, progress_percentage=-1",
+            "current_page=0, progress_percentage=0",
+        ] {
+            assert!(
+                conn.execute(&format!("UPDATE reading SET {bad}"), [])
+                    .is_err(),
+                "{bad}"
+            );
+        }
+        drop(conn);
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(
+            reading_conn(&conn, ed, 1).unwrap().current_page,
+            Some(i32::MAX)
+        );
+    }
+
+    #[test]
+    fn legacy_progress_migration_is_lossless_idempotent_and_rejects_fractions() {
+        for fractional in [false, true] {
+            let conn = fresh_conn();
+            let ed = insert_edition(&conn, "unread");
+            conn.execute_batch("DROP TABLE reading; CREATE TABLE reading (
+                id INTEGER PRIMARY KEY, edition_id INTEGER NOT NULL REFERENCES edition(id) ON DELETE CASCADE,
+                number INTEGER NOT NULL DEFAULT 1 CHECK(number>=1), status TEXT NOT NULL,
+                started_on TEXT, finished_on TEXT, stopped_at_page INTEGER,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT,
+                current_page INTEGER, progress_percentage REAL, UNIQUE(edition_id,number));
+                CREATE INDEX idx_reading_edition ON reading(edition_id);").unwrap();
+            let value = if fractional { 50.5 } else { 50.0 };
+            conn.execute("INSERT INTO reading(id,edition_id,number,status,progress_percentage,stopped_at_page) VALUES(99,?1,1,'paused',?2,12)", params![ed, value]).unwrap();
+            if fractional {
+                assert!(apply_structure(&conn).is_err());
+                let p: f64 = conn
+                    .query_row("SELECT progress_percentage FROM reading", [], |r| r.get(0))
+                    .unwrap();
+                assert_eq!(p, 50.5);
+            } else {
+                apply_structure(&conn).unwrap();
+                let ddl: String = conn
+                    .query_row(
+                        "SELECT sql FROM sqlite_master WHERE name='reading'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                apply_structure(&conn).unwrap();
+                assert_eq!(
+                    ddl,
+                    conn.query_row::<String, _, _>(
+                        "SELECT sql FROM sqlite_master WHERE name='reading'",
+                        [],
+                        |r| r.get(0)
+                    )
+                    .unwrap()
+                );
+                let r = reading_conn(&conn, ed, 1).unwrap();
+                assert_eq!(
+                    (r.progress_percentage, r.stopped_at_page, r.status),
+                    (Some(50), Some(12), ReadingStatus::Paused)
+                );
+                assert_eq!(
+                    conn.query_row::<i64, _, _>("SELECT id FROM reading", [], |r| r.get(0))
+                        .unwrap(),
+                    99
+                );
+                assert!(conn
+                    .execute("UPDATE reading SET progress_percentage=50.5", [])
+                    .is_err());
+                assert!(conn
+                    .execute("UPDATE reading SET current_page=1", [])
+                    .is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn pre_progress_database_gets_nullable_integer_columns() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        let schema = crate::schema::SCHEMA_SQL
+            .split("CREATE TABLE IF NOT EXISTS reading (")
+            .nth(1)
+            .unwrap()
+            .split("\n);")
+            .next()
+            .unwrap();
+        let old = schema
+            .lines()
+            .filter(|l| !l.contains("current_page") && !l.contains("progress_percentage"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        conn.execute_batch(&format!(
+            "DROP TABLE reading; CREATE TABLE reading ({old}\n);"
+        ))
+        .unwrap();
+        conn.execute(
+            "INSERT INTO reading(edition_id,number,status) VALUES(?1,1,'read')",
+            [ed],
+        )
+        .unwrap();
+        apply_structure(&conn).unwrap();
+        apply_structure(&conn).unwrap();
+        let r = reading_conn(&conn, ed, 1).unwrap();
+        assert_eq!((r.current_page, r.progress_percentage), (None, None));
+        assert!(conn
+            .execute("UPDATE reading SET current_page=1.5", [])
+            .is_err());
+    }
+
     /// Banco em memória com todo o schema aplicado (inclui a tabela `reading`).
     fn fresh_conn() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
@@ -236,7 +482,8 @@ mod tests {
     }
 
     fn insert_edition(conn: &Connection, read_status: &str) -> i64 {
-        conn.execute("INSERT INTO work (title) VALUES ('W')", []).unwrap();
+        conn.execute("INSERT INTO work (title) VALUES ('W')", [])
+            .unwrap();
         let work_id = conn.last_insert_rowid();
         conn.execute(
             "INSERT INTO edition (work_id, title, read_status) VALUES (?1, 'T', ?2)",
@@ -260,7 +507,10 @@ mod tests {
         let ed = insert_edition(&conn, "unread");
 
         // Sem leitura: cria a número 1.
-        assert_eq!(set_status_conn(&conn, ed, ReadingStatus::Reading).unwrap(), 1);
+        assert_eq!(
+            set_status_conn(&conn, ed, ReadingStatus::Reading).unwrap(),
+            1
+        );
         assert_eq!(
             status_for_edition_conn(&conn, ed).unwrap(),
             Some(ReadingStatus::Reading)
@@ -299,14 +549,33 @@ mod tests {
             set_catalog_status_tx(&conn, ed, status).unwrap();
             assert_eq!(status_for_edition_conn(&conn, ed).unwrap(), Some(status));
             let detail = crate::books::get_detail_conn(&conn, ed).unwrap().unwrap();
-            assert_eq!(detail.read_status, if status == ReadingStatus::Read { "read" } else { "unread" });
+            assert_eq!(
+                detail.read_status,
+                if status == ReadingStatus::Read {
+                    "read"
+                } else {
+                    "unread"
+                }
+            );
         }
-        crate::books::update_edition_tx(&conn, ed, &mai_core::domain::BookPatch {
-            read_status: Some("read".into()), ..Default::default()
-        }).unwrap();
-        assert_eq!(status_for_edition_conn(&conn, ed).unwrap(), Some(ReadingStatus::Read));
+        crate::books::update_edition_tx(
+            &conn,
+            ed,
+            &mai_core::domain::BookPatch {
+                read_status: Some("read".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            status_for_edition_conn(&conn, ed).unwrap(),
+            Some(ReadingStatus::Read)
+        );
         assert_eq!(readings_for_edition_conn(&conn, ed).unwrap().len(), 1);
-        assert!(matches!(set_catalog_status_tx(&conn, -1, ReadingStatus::Read), Err(PortError::NotFound(_))));
+        assert!(matches!(
+            set_catalog_status_tx(&conn, -1, ReadingStatus::Read),
+            Err(PortError::NotFound(_))
+        ));
     }
 
     #[test]
@@ -327,7 +596,10 @@ mod tests {
             rating_set: false,
         };
         crate::books::update_editions_bulk_tx(&conn, &bulk).unwrap();
-        assert_eq!(status_for_edition_conn(&conn, ed).unwrap(), Some(ReadingStatus::Read));
+        assert_eq!(
+            status_for_edition_conn(&conn, ed).unwrap(),
+            Some(ReadingStatus::Read)
+        );
 
         // Importador Goodreads: cria lido e depois volta para "quero ler".
         let row = |shelf: &str| GoodreadsRow {
@@ -351,16 +623,28 @@ mod tests {
         };
         crate::social::sync_goodreads_conn(&conn, &[row("read")], &opts).unwrap();
         let gr: i64 = conn
-            .query_row("SELECT id FROM edition WHERE title = 'Livro GR'", [], |r| r.get(0))
+            .query_row("SELECT id FROM edition WHERE title = 'Livro GR'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         crate::social::sync_goodreads_conn(&conn, &[row("to-read")], &opts).unwrap();
-        assert_eq!(status_for_edition_conn(&conn, gr).unwrap(), Some(ReadingStatus::WantToRead));
+        assert_eq!(
+            status_for_edition_conn(&conn, gr).unwrap(),
+            Some(ReadingStatus::WantToRead)
+        );
         let legacy: String = conn
-            .query_row("SELECT read_status FROM edition WHERE id = ?1", params![gr], |r| r.get(0))
+            .query_row(
+                "SELECT read_status FROM edition WHERE id = ?1",
+                params![gr],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(legacy, "unread");
         crate::social::sync_goodreads_conn(&conn, &[row("read")], &opts).unwrap();
-        assert_eq!(status_for_edition_conn(&conn, gr).unwrap(), Some(ReadingStatus::Read));
+        assert_eq!(
+            status_for_edition_conn(&conn, gr).unwrap(),
+            Some(ReadingStatus::Read)
+        );
     }
 
     #[test]
@@ -375,9 +659,15 @@ mod tests {
         set_catalog_status_tx(&conn, read, ReadingStatus::Read).unwrap();
 
         // API, um livro: "não lido" num Pausado não muda nada.
-        let unread = BookPatch { read_status: Some("unread".into()), ..Default::default() };
+        let unread = BookPatch {
+            read_status: Some("unread".into()),
+            ..Default::default()
+        };
         crate::books::update_edition_tx(&conn, paused, &unread).unwrap();
-        assert_eq!(status_for_edition_conn(&conn, paused).unwrap(), Some(ReadingStatus::Paused));
+        assert_eq!(
+            status_for_edition_conn(&conn, paused).unwrap(),
+            Some(ReadingStatus::Paused)
+        );
 
         // API em lote: Abandonado fica; Lido vira "quero ler".
         let bulk = BulkUpdate {
@@ -393,18 +683,31 @@ mod tests {
             status_for_edition_conn(&conn, abandoned).unwrap(),
             Some(ReadingStatus::Abandoned)
         );
-        assert_eq!(status_for_edition_conn(&conn, read).unwrap(), Some(ReadingStatus::WantToRead));
+        assert_eq!(
+            status_for_edition_conn(&conn, read).unwrap(),
+            Some(ReadingStatus::WantToRead)
+        );
         for ed in [paused, abandoned, read] {
             let col: String = conn
-                .query_row("SELECT read_status FROM edition WHERE id = ?1", params![ed], |r| r.get(0))
+                .query_row(
+                    "SELECT read_status FROM edition WHERE id = ?1",
+                    params![ed],
+                    |r| r.get(0),
+                )
                 .unwrap();
             assert_eq!(col, "unread");
         }
 
         // "Lido" continua valendo para qualquer status.
-        let read_patch = BookPatch { read_status: Some("read".into()), ..Default::default() };
+        let read_patch = BookPatch {
+            read_status: Some("read".into()),
+            ..Default::default()
+        };
         crate::books::update_edition_tx(&conn, paused, &read_patch).unwrap();
-        assert_eq!(status_for_edition_conn(&conn, paused).unwrap(), Some(ReadingStatus::Read));
+        assert_eq!(
+            status_for_edition_conn(&conn, paused).unwrap(),
+            Some(ReadingStatus::Read)
+        );
     }
 
     #[test]
@@ -437,8 +740,10 @@ mod tests {
         start_reread_conn(&conn, ed1).unwrap();
 
         let all = all_readings_conn(&conn).unwrap();
-        let keys: Vec<(i64, i32, ReadingStatus)> =
-            all.into_iter().map(|r| (r.edition_id, r.number, r.status)).collect();
+        let keys: Vec<(i64, i32, ReadingStatus)> = all
+            .into_iter()
+            .map(|r| (r.edition_id, r.number, r.status))
+            .collect();
         assert_eq!(
             keys,
             [
@@ -494,7 +799,8 @@ mod tests {
         let ed = insert_edition(&conn, "unread");
         set_status_conn(&conn, ed, ReadingStatus::Read).unwrap();
         start_reread_conn(&conn, ed).unwrap();
-        conn.execute("DELETE FROM edition WHERE id = ?1", params![ed]).unwrap();
+        conn.execute("DELETE FROM edition WHERE id = ?1", params![ed])
+            .unwrap();
         assert!(all_readings_conn(&conn).unwrap().is_empty());
     }
 
@@ -534,7 +840,8 @@ mod tests {
         let conn = fresh_conn();
         let ed = insert_edition(&conn, "unread");
         // FK adiada: a edição inexistente só é recusada no COMMIT.
-        conn.execute_batch("PRAGMA defer_foreign_keys = ON;").unwrap();
+        conn.execute_batch("PRAGMA defer_foreign_keys = ON;")
+            .unwrap();
         assert!(set_status_conn(&conn, ed + 1000, ReadingStatus::Read).is_err());
         assert!(conn.is_autocommit());
         assert!(all_readings_conn(&conn).unwrap().is_empty());
@@ -556,6 +863,10 @@ mod tests {
         )
         .unwrap();
         let msg = all_readings_conn(&conn).unwrap_err().to_string();
-        assert!(msg.len() < 300, "mensagem longa demais: {} bytes", msg.len());
+        assert!(
+            msg.len() < 300,
+            "mensagem longa demais: {} bytes",
+            msg.len()
+        );
     }
 }
