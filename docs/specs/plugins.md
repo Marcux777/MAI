@@ -315,3 +315,28 @@ Achados da conferência da rev. 2, corrigidos na rev. 3:
 | Segurança N2: tipo de `hosts` não serve ao WASM | §8 |
 | Segurança A4 (fatia 2): escolha antiga com host novo | PLG-7 e 4.6 |
 | Opcionais: limite de 4 KiB; relógio, aleatoriedade e D4 em B4 | 4.6 e 4.4 B4 |
+
+## 10. Implementação da fatia 1 (revisão do código, 08/12/2026)
+
+Decisões tomadas na implementação, depois da revisão independente do código (reviewer e
+security-reviewer, sem achado obrigatório):
+
+- **Teste de caracterização (§6 item 1):** o corpo do teste ficou igual. O provedor falso dele passou a
+  levar a política do descritor real quando tem o nome de um plugin nativo, porque `policy()` não existia
+  em `e0a7069`. Assim o teste falha se o descritor do OpenAlex mudar de comportamento.
+- **`source` carimbada pela base:** `lookup` troca a `source` de todo candidato pelo `name()` de quem o
+  devolveu. Um plugin com `auto_apply = false` não se passa por um provedor da rodada que grava sozinho.
+  Um teste em `mai-providers` recusa `id` de plugin igual ao nome de um provedor não migrado.
+- **Construção restrita:** `PluginHttp::new` e `native_plugins()` só existem dentro de `mai-providers`.
+  Fora dele, os plugins só saem de `registry()`, que os valida. Só `plugins/mod.rs` monta o cliente.
+- **Modo online:** conferido antes de esperar a vez no ritmo, de novo depois da espera e em cada
+  redirecionamento. O ritmo de um pedido por segundo vale por chamada, e não por salto; o limite de 5
+  saltos e o tempo máximo de 10 s continuam.
+- **Teste de texto (até o D6):** lê o código sem espaços, recusa uma lista maior de caminhos de I/O e só
+  aceita `crate::`/`super::` numa lista de permitidos. Continua sendo rede de segurança para código
+  revisado, e não barreira contra código hostil; a barreira para terceiros é a SPEC-PLG-2.
+- **Requisito novo de entrada da SPEC-PLG-2 (B7):** `valid_host` aceita nomes como `x.localhost`,
+  `x.local` e `metadata.google.internal`. Antes de aceitar descritor de terceiros, recusar os domínios
+  reservados (`localhost`, `local`, `internal`, `test`, `invalid`, `example`), além da recusa por
+  endereço resolvido que B4 já exige.
+- **Pisos:** os testes novos não sobem `verify-floors.json` (§7); pendência com o Development Lead.

@@ -54,6 +54,9 @@ pub struct HttpRetryConfig {
     pub strict: bool,
     /// Chave do modo online, conferida logo antes de cada pedido do cliente `strict`.
     pub online: Option<Arc<AtomicBool>>,
+    /// Hosts aceitos pelo cliente `strict`. `None`: `STRICT_HOSTS`, só enquanto houver provedor não
+    /// migrado para o contrato de plugins (SPEC-PLG-1 §5, coexistência).
+    pub hosts: Option<&'static [&'static str]>,
     /// Só nos testes deste crate: a origem local aceita no lugar dos hosts da lista.
     #[cfg(test)]
     pub test_origin: Option<String>,
@@ -66,6 +69,7 @@ impl Default for HttpRetryConfig {
             max_retries: 2,
             strict: false,
             online: None,
+            hosts: None,
             #[cfg(test)]
             test_origin: None,
         }
@@ -78,7 +82,13 @@ impl HttpRetryConfig {
         if let Some(origin) = &self.test_origin {
             return url.starts_with(&format!("{origin}/"));
         }
-        check_https_url(url, |host| STRICT_HOSTS.contains(&host)).is_ok()
+        let hosts = self.hosts.unwrap_or(&STRICT_HOSTS);
+        check_https_url(url, |host| hosts.contains(&host)).is_ok()
+    }
+
+    /// Sem chave do modo online (fora da interface), sempre ligado.
+    fn is_online(&self) -> bool {
+        self.online.as_ref().is_none_or(|online| online.load(Ordering::SeqCst))
     }
 
     fn https_only(&self) -> bool {
@@ -87,6 +97,43 @@ impl HttpRetryConfig {
             return false;
         }
         true
+    }
+}
+
+/// PLG-3: o único cliente de rede que um plugin recebe. Só pode ser montado em modo restrito, com os
+/// hosts do descritor e a chave do modo online; o plugin não muda nada dele.
+#[derive(Debug, Clone)]
+pub struct PluginHttp {
+    config: HttpRetryConfig,
+}
+
+impl PluginHttp {
+    // Fora de teste todos os campos já estão aqui; o `..default()` preenche o `test_origin` dos testes.
+    #[allow(clippy::needless_update)]
+    pub(crate) fn new(hosts: &'static [&'static str], online: Arc<AtomicBool>) -> Self {
+        debug_assert!(hosts.iter().all(|host| mai_core::plugin::valid_host(host)), "{hosts:?}");
+        Self {
+            config: HttpRetryConfig {
+                timeout: STRICT_TIMEOUT,
+                max_retries: 0,
+                strict: true,
+                online: Some(online),
+                hosts: Some(hosts),
+                ..HttpRetryConfig::default()
+            },
+        }
+    }
+
+    /// GET de JSON: `None` para um 4xx que não seja 429. Erros só com o tipo da falha.
+    pub fn get_json(&self, url: &str, query: Vec<(String, String)>) -> Result<Option<Value>, PortError> {
+        get_json_with_retry(url.to_string(), query, self.config.clone())
+    }
+
+    /// Só nos testes deste crate: aceita a origem local no lugar dos hosts.
+    #[cfg(test)]
+    pub(crate) fn with_test_origin(mut self, origin: String) -> Self {
+        self.config.test_origin = Some(origin);
+        self
     }
 }
 
@@ -109,7 +156,10 @@ fn execute_strict(url: &str, query: &[(String, String)], cfg: &HttpRetryConfig) 
     }
     let policy_cfg = cfg.clone();
     let policy = Policy::custom(move |attempt| {
-        if attempt.previous().len() > STRICT_MAX_REDIRECTS || !policy_cfg.allows(attempt.url().as_str()) {
+        if attempt.previous().len() > STRICT_MAX_REDIRECTS
+            || !policy_cfg.allows(attempt.url().as_str())
+            || !policy_cfg.is_online()
+        {
             attempt.error("redirect refused")
         } else {
             attempt.follow()
@@ -124,8 +174,12 @@ fn execute_strict(url: &str, query: &[(String, String)], cfg: &HttpRetryConfig) 
         .build()
         .map_err(|_| failure("client"))?;
     let host = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+    // Offline não reserva vez no ritmo; a chave é vista de novo depois da espera.
+    if !cfg.is_online() {
+        return Err(failure("offline"));
+    }
     wait_for_turn(&host);
-    if cfg.online.as_ref().is_some_and(|online| !online.load(Ordering::SeqCst)) {
+    if !cfg.is_online() {
         return Err(failure("offline"));
     }
     let response = client.get(url).query(query).send().map_err(|e| {

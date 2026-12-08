@@ -11,7 +11,7 @@ use std::sync::Arc;
 use mai_core::ports::{FileExtractor, MetadataProvider, PortError};
 use mai_db::organize::SqliteOrganizeStore;
 use mai_extract::LocalFileExtractor;
-use mai_providers::ProviderConfig;
+use mai_providers::{plugins, ProviderConfig};
 use mai_runtime::fs_anchored::{lock_staging_dir_and_clean, StagingDirLock};
 use mai_runtime::ingest::ingest_file_searching_blocking;
 use mai_runtime::lookup::SearchGate;
@@ -53,7 +53,7 @@ pub fn online_providers(google_key: Option<String>, online: Arc<AtomicBool>) -> 
     let config = ProviderConfig {
         google_books_key: google_key,
         strict: true,
-        online: Some(online),
+        online: Some(online.clone()),
         ..ProviderConfig::default()
     };
     let mut providers: Vec<Box<dyn MetadataProvider>> = vec![
@@ -61,11 +61,14 @@ pub fn online_providers(google_key: Option<String>, online: Arc<AtomicBool>) -> 
         Box::new(config.datacite()),
         Box::new(config.openlibrary()),
         Box::new(config.bookbrainz()),
-        Box::new(config.openalex()),
     ];
     if with_google {
         providers.insert(3, Box::new(config.google_books()));
     }
+    // Os plugins (SPEC-PLG-1) vêm depois dos catálogos não migrados, na ordem do registro (na fatia 1, só o OpenAlex).
+    let registry = plugins::registry();
+    let (enabled, _) = registry.enabled(&[]);
+    providers.extend(enabled.into_iter().map(|plugin| plugin.build(&config, online.clone())));
     providers
 }
 
@@ -193,5 +196,24 @@ impl Library {
             Ok(_) => Ok(ImportStatus::Added),
             Err(e) => Err(failed(e.sanitized_code())),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SPEC-PLG-1 §5: com o OpenAlex vindo do registro, a ordem da v0.5.1 não muda.
+    #[test]
+    fn online_providers_keep_the_v051_order() {
+        let names = |key: Option<&str>| {
+            online_providers(key.map(str::to_string), Arc::new(AtomicBool::new(false)))
+                .iter()
+                .map(|p| p.name())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(None), ["crossref", "datacite", "openlibrary", "bookbrainz", "openalex"]);
+        assert_eq!(names(Some(" ")), names(None));
+        assert_eq!(names(Some("chave")), ["crossref", "datacite", "openlibrary", "google_books", "bookbrainz", "openalex"]);
     }
 }

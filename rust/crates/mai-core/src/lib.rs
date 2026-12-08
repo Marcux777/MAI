@@ -5,6 +5,7 @@ pub mod ids;
 pub mod isbn;
 pub mod matching;
 pub mod namer;
+pub mod plugin;
 pub mod ports;
 pub mod reading;
 pub mod social;

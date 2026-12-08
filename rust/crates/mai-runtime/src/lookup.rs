@@ -5,6 +5,7 @@ use mai_core::domain::{Candidate, LocalMetadata, ReconcileOutcome, ScoredCandida
 use mai_core::ids::{arxiv_of, doi_of, isbn_of, normalize_arxiv, normalize_doi, ARXIV_PREFIX, DOI_PREFIX};
 use mai_core::isbn::isbn13;
 use mai_core::matching::{reconcile, score_candidate_with};
+use mai_core::plugin::{IdKind, TitleUse};
 use mai_core::ports::{MetadataProvider, PortError};
 use mai_core::text::clean_remote;
 
@@ -57,6 +58,8 @@ impl Round<'_> {
                 self.gate.report(name, None);
                 let empty = candidates.is_empty();
                 for mut candidate in candidates {
+                    // A origem é quem respondeu: um plugin não se passa por outro provedor (PLG-4).
+                    candidate.source = name.to_string();
                     sanitize_candidate(&mut candidate);
                     let (score, title_sim, author_sim) =
                         score_candidate_with(self.query.local, &candidate, self.query.provisional_title);
@@ -95,19 +98,37 @@ impl Round<'_> {
         }
         let mut doi_not_in_crossref = false;
         for &provider in self.providers {
-            let wanted = match provider.name() {
-                "crossref" => doi.is_some(),
-                "datacite" => arxiv.is_some() || (doi.is_some() && doi_not_in_crossref),
-                "openlibrary" | "google_books" | "bookbrainz" => isbn.is_some(),
-                "openalex" => false,
-                _ => true,
-            };
-            if !wanted {
-                continue;
-            }
-            let answer = self.ask(provider, &only);
-            if provider.name() == "crossref" {
-                doi_not_in_crossref = answer == Some(true);
+            // PLG-4/PLG-8: um plugin recebe só os identificadores dos tipos que declarou.
+            if let Some(policy) = provider.policy() {
+                let declared = |kind: IdKind| policy.identifiers.contains(&kind);
+                let mine = LocalMetadata {
+                    identifiers: [
+                        isbn.clone().filter(|_| declared(IdKind::Isbn)),
+                        doi.as_ref().filter(|_| declared(IdKind::Doi)).map(|d| format!("{DOI_PREFIX}{d}")),
+                        arxiv.as_ref().filter(|_| declared(IdKind::Arxiv)).map(|a| format!("{ARXIV_PREFIX}{a}")),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+                    ..only.clone()
+                };
+                if !mine.identifiers.is_empty() {
+                    self.ask(provider, &mine);
+                }
+            } else {
+                let wanted = match provider.name() {
+                    "crossref" => doi.is_some(),
+                    "datacite" => arxiv.is_some() || (doi.is_some() && doi_not_in_crossref),
+                    "openlibrary" | "google_books" | "bookbrainz" => isbn.is_some(),
+                    _ => true,
+                };
+                if !wanted {
+                    continue;
+                }
+                let answer = self.ask(provider, &only);
+                if provider.name() == "crossref" {
+                    doi_not_in_crossref = answer == Some(true);
+                }
             }
             // Um identificador que já dá 1,0 encerra: nada mais sai da máquina.
             if self.scored.iter().any(|s| s.score >= 1.0) {
@@ -133,10 +154,11 @@ impl Round<'_> {
             pages: None,
         };
         for &provider in self.providers {
-            let wanted = match provider.name() {
-                "crossref" | "datacite" | "bookbrainz" => false,
-                "openalex" => self.query.is_pdf && without_identifiers,
-                _ => true,
+            let wanted = match provider.policy().map(|policy| policy.by_title) {
+                Some(TitleUse::Never) => false,
+                Some(TitleUse::Always) => true,
+                Some(TitleUse::PdfWithoutIdentifiers) => self.query.is_pdf && without_identifiers,
+                None => !matches!(provider.name(), "crossref" | "datacite" | "bookbrainz"),
             };
             if wanted {
                 self.ask(provider, &only);
@@ -157,9 +179,15 @@ pub fn search_catalogs(
     }
     let complete = round.asked > 0 && !round.missed;
     let mut outcome = reconcile(round.scored);
-    // O OpenAlex só é consultado pelo título e chama livros de "article": o resultado dele vai para a
-    // revisão e nunca é gravado sozinho.
-    if outcome.chosen.as_ref().is_some_and(|c| c.source == "openalex") {
+    // PLG-4: o escolhido de um plugin com `auto_apply = false` vai para a revisão, e um escolhido que
+    // não veio de nenhum provedor desta rodada também (falha fechada).
+    let saves_alone = |source: &str| {
+        providers
+            .iter()
+            .find(|p| p.name() == source)
+            .is_some_and(|p| p.policy().is_none_or(|policy| policy.auto_apply))
+    };
+    if outcome.chosen.as_ref().is_some_and(|c| !saves_alone(&c.source)) {
         outcome.chosen = None;
         outcome.needs_review = true;
     }
@@ -213,18 +241,29 @@ fn sanitize_candidate(candidate: &mut Candidate) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mai_core::plugin::MetadataPolicy;
     use std::sync::Mutex;
 
     /// Provedor falso: guarda o que recebeu e devolve `answer` (ou nada).
+    /// Com o nome de um plugin nativo, leva a política declarada no descritor real dele.
     struct Fake {
         name: &'static str,
         answer: Option<Candidate>,
         calls: Mutex<Vec<LocalMetadata>>,
+        policy: Option<MetadataPolicy>,
     }
 
     impl Fake {
         fn new(name: &'static str, answer: Option<Candidate>) -> Self {
-            Self { name, answer, calls: Mutex::new(Vec::new()) }
+            let policy = mai_providers::plugins::registry()
+                .all()
+                .iter()
+                .find(|plugin| plugin.descriptor.id == name)
+                .and_then(|plugin| plugin.descriptor.metadata);
+            Self { name, answer, calls: Mutex::new(Vec::new()), policy }
+        }
+        fn with_policy(name: &'static str, answer: Option<Candidate>, policy: MetadataPolicy) -> Self {
+            Self { policy: Some(policy), ..Self::new(name, answer) }
         }
         fn calls(&self) -> Vec<LocalMetadata> {
             self.calls.lock().unwrap().clone()
@@ -238,6 +277,9 @@ mod tests {
         fn search(&self, local: &LocalMetadata) -> Result<Vec<Candidate>, PortError> {
             self.calls.lock().unwrap().push(local.clone());
             Ok(self.answer.iter().cloned().collect())
+        }
+        fn policy(&self) -> Option<&MetadataPolicy> {
+            self.policy.as_ref()
         }
     }
 
@@ -314,6 +356,67 @@ mod tests {
         search(&[&crossref, &openalex], &with_doi, true);
         assert_eq!(crossref.calls().len(), 1);
         assert!(openalex.calls().is_empty());
+    }
+
+    const POLICY: MetadataPolicy = MetadataPolicy { identifiers: &[], by_title: TitleUse::Always, auto_apply: true };
+
+    #[test]
+    fn plg4_plg8_a_plugin_gets_only_what_its_policy_declares() {
+        let local = book("Um livro", &["Ana", "Bia"], &["isbn:9780441569595", "doi:10.1000/x", "arxiv:1706.03762"]);
+        // `identifiers = []`: só pelo título, com o título e o primeiro autor.
+        let none = Fake::with_policy("none", None, POLICY);
+        // `identifiers = [Doi]`: só o DOI; `Never`: fora da fase por título.
+        let doi = Fake::with_policy("doi", None, MetadataPolicy { identifiers: &[IdKind::Doi], by_title: TitleUse::Never, ..POLICY });
+        let isbn = Fake::with_policy("isbn", None, MetadataPolicy { identifiers: &[IdKind::Isbn], by_title: TitleUse::Never, ..POLICY });
+        let arxiv = Fake::with_policy("arxiv", None, MetadataPolicy { identifiers: &[IdKind::Arxiv], by_title: TitleUse::Never, ..POLICY });
+        search(&[&none, &doi, &isbn, &arxiv], &local, true);
+        assert_eq!(isbn.calls().iter().map(|c| c.identifiers.clone()).collect::<Vec<_>>(), [["9780441569595"]]);
+        assert_eq!(arxiv.calls().iter().map(|c| c.identifiers.clone()).collect::<Vec<_>>(), [["arxiv:1706.03762"]]);
+        let calls = none.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!((calls[0].authors.as_slice(), calls[0].identifiers.len()), (&["Ana".to_string()][..], 0));
+        assert_eq!(calls[0].title.as_deref(), Some("Um livro"));
+        let calls = doi.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].identifiers, ["doi:10.1000/x"]);
+        assert_eq!((calls[0].title.as_deref(), calls[0].authors.len()), (None, 0));
+    }
+
+    #[test]
+    fn plg4_auto_apply_false_and_an_unknown_source_go_to_review() {
+        let local = book("Um livro", &["Ana"], &[]);
+        let saves = Fake::with_policy("saves", Some(exact("saves", &local)), POLICY);
+        assert_eq!(search(&[&saves], &local, false).outcome.chosen.map(|c| c.source).as_deref(), Some("saves"));
+        let held = Fake::with_policy("held", Some(exact("held", &local)), MetadataPolicy { auto_apply: false, ..POLICY });
+        let found = search(&[&held], &local, false);
+        assert!(found.outcome.chosen.is_none() && found.outcome.needs_review);
+        // Um plugin que se diz outro provedor da rodada continua com a própria política.
+        let legacy = Fake::new("crossref", None);
+        let liar = Fake::with_policy("liar", Some(exact("crossref", &local)), MetadataPolicy { auto_apply: false, ..POLICY });
+        let found = search(&[&legacy, &liar], &local, false);
+        assert!(found.outcome.chosen.is_none() && found.outcome.needs_review);
+    }
+
+    /// Os provedores ainda sem política seguem as regras por nome da v0.5.1 (PLG-4).
+    #[test]
+    fn unmigrated_providers_keep_the_crossref_datacite_rule_and_the_early_stop() {
+        let local = book("Um artigo", &["Ana"], &["doi:10.1000/x"]);
+        // O Crossref não tem o DOI: o DataCite é consultado.
+        let (crossref, datacite) = (Fake::new("crossref", None), Fake::new("datacite", None));
+        search(&[&crossref, &datacite], &local, false);
+        assert_eq!((crossref.calls().len(), datacite.calls()[0].identifiers.clone()), (1, vec!["doi:10.1000/x".to_string()]));
+        // O Crossref tem o DOI, mesmo sem 1,0: o DataCite não é consultado.
+        let other = book("Outro artigo bem diferente", &["Bia"], &[]);
+        let (crossref, datacite) = (Fake::new("crossref", Some(exact("crossref", &other))), Fake::new("datacite", None));
+        let found = search(&[&crossref, &datacite], &local, false);
+        assert!(found.outcome.chosen.is_none() && datacite.calls().is_empty());
+        // O Crossref tem o DOI com 1,0: ninguém mais é consultado, com ou sem política.
+        let crossref = Fake::new("crossref", Some(exact("crossref", &local)));
+        let plugin = Fake::with_policy("plugin", None, MetadataPolicy { identifiers: &[IdKind::Doi], ..POLICY });
+        let datacite = Fake::new("datacite", None);
+        let found = search(&[&crossref, &plugin, &datacite], &local, false);
+        assert_eq!(found.outcome.chosen.map(|c| c.source).as_deref(), Some("crossref"));
+        assert!(plugin.calls().is_empty() && datacite.calls().is_empty());
     }
 
     #[test]

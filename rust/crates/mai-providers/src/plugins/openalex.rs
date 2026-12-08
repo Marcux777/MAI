@@ -1,11 +1,25 @@
-//! OpenAlex, só por título (artigo sem identificador).
+//! OpenAlex, só por título (artigo sem identificador). Primeiro plugin nativo (SPEC-PLG-1 §6).
 
 use mai_core::domain::{Candidate, LocalMetadata};
+use mai_core::plugin::{MetadataPolicy, PluginDescriptor, TitleUse, PLUGIN_API};
 use mai_core::ports::{MetadataProvider, PortError};
+use mai_core::version::Version;
 use serde_json::{json, Value};
 
-use crate::http::{get_json_with_retry, HttpRetryConfig};
+use crate::http::PluginHttp;
 use crate::scholarly::{article_categories, candidate};
+
+/// O comportamento da v0.5.1: nunca por identificador; por título só para PDF sem identificador; o
+/// escolhido vai para a revisão, porque o OpenAlex chama livros de "article".
+pub static DESCRIPTOR: PluginDescriptor = PluginDescriptor {
+    id: "openalex",
+    name: "OpenAlex",
+    version: Version { major: 1, minor: 0, patch: 0 },
+    api: PLUGIN_API,
+    network_hosts: &["api.openalex.org"],
+    default_enabled: true,
+    metadata: Some(MetadataPolicy { identifiers: &[], by_title: TitleUse::PdfWithoutIdentifiers, auto_apply: false }),
+};
 
 const USED_FIELDS: [&str; 8] = [
     "id", "doi", "title", "authorships", "publication_year", "type", "biblio", "primary_location",
@@ -13,13 +27,25 @@ const USED_FIELDS: [&str; 8] = [
 
 #[derive(Debug, Clone)]
 pub struct OpenAlexProvider {
-    pub base_url: String,
-    pub retry_config: HttpRetryConfig,
+    base_url: String,
+    http: PluginHttp,
+}
+
+impl OpenAlexProvider {
+    pub(crate) fn new(base_url: String, http: PluginHttp) -> Self {
+        Self { base_url, http }
+    }
 }
 
 impl MetadataProvider for OpenAlexProvider {
+    // O `name()` do provedor é o `id` do descritor (PLG-1), não o nome de exibição.
+    #[allow(clippy::misnamed_getters)]
     fn name(&self) -> &'static str {
-        "openalex"
+        DESCRIPTOR.id
+    }
+
+    fn policy(&self) -> Option<&MetadataPolicy> {
+        DESCRIPTOR.metadata.as_ref()
     }
 
     fn search(&self, local: &LocalMetadata) -> Result<Vec<Candidate>, PortError> {
@@ -39,7 +65,7 @@ impl MetadataProvider for OpenAlexProvider {
             ("per-page".to_string(), "5".to_string()),
             ("select".to_string(), USED_FIELDS.join(",")),
         ];
-        let Some(data) = get_json_with_retry(self.base_url.clone(), query, self.retry_config.clone())? else {
+        let Some(data) = self.http.get_json(&self.base_url, query)? else {
             return Ok(Vec::new());
         };
         Ok(data["results"].as_array().into_iter().flatten().take(5).filter_map(parse).collect())
@@ -47,7 +73,7 @@ impl MetadataProvider for OpenAlexProvider {
 }
 
 fn parse(work: &Value) -> Option<Candidate> {
-    let mut found = candidate("openalex", work["title"].as_str()?, work["doi"].as_str());
+    let mut found = candidate(DESCRIPTOR.id, work["title"].as_str()?, work["doi"].as_str());
     found.authors = work["authorships"]
         .as_array()
         .into_iter()
