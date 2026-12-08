@@ -830,6 +830,7 @@ impl App {
                 app.render_status();
                 app.refresh();
                 app.step_metadata();
+                app.fetch_covers();
             }
         });
     }

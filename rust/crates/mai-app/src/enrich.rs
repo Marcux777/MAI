@@ -36,6 +36,10 @@ pub struct EnrichSession {
     halted: AtomicBool,
     failures: Mutex<HashMap<String, u32>>,
     reading: Mutex<Reading>,
+    /// Capas já tentadas nesta abertura (baixadas ou recusadas): não se tenta de novo até reabrir.
+    pub(crate) covers_tried: Mutex<BTreeSet<i64>>,
+    /// Uma busca de capas por vez.
+    pub(crate) covers_running: AtomicBool,
 }
 
 /// O marcador de leitura em aberto, para que fechar o app não pareça uma queda.
@@ -62,6 +66,8 @@ impl EnrichSession {
             halted: AtomicBool::new(false),
             failures: Mutex::default(),
             reading: Mutex::default(),
+            covers_tried: Mutex::default(),
+            covers_running: AtomicBool::new(false),
         }
     }
 

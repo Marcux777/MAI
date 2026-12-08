@@ -47,7 +47,19 @@ impl OpenLibraryProvider {
         let Some(doc) = docs.and_then(|d| d.first()) else {
             return Ok(None);
         };
-        Ok(Some(doc_to_candidate(doc, Some(isbn))))
+        let mut candidate = doc_to_candidate(doc, Some(isbn));
+        // A busca devolve a obra; a editora e as páginas certas estão na ficha da edição deste ISBN. Se a
+        // ficha falhar, fica o que a busca trouxe.
+        if let Ok(Some(edition)) = self.edition_by_isbn(isbn) {
+            apply_edition(&mut candidate, &edition);
+        }
+        Ok(Some(candidate))
+    }
+
+    /// A ficha da edição (`/isbn/{isbn}.json`, que redireciona para `/books/OL…M.json`).
+    fn edition_by_isbn(&self, isbn: &str) -> Result<Option<Value>, PortError> {
+        let url = format!("{}/isbn/{}.json", self.base_url, isbn.trim());
+        get_json_with_retry(url, Vec::new(), self.retry_config.clone())
     }
 
     pub fn search_query(&self, query_text: &str) -> Result<Vec<Candidate>, PortError> {
@@ -145,6 +157,20 @@ impl MetadataProvider for OpenLibraryProvider {
     }
 }
 
+/// Editora e páginas da ficha da edição. A editora é a primeira da lista da própria edição.
+fn apply_edition(candidate: &mut Candidate, edition: &Value) {
+    let publisher = edition
+        .get("publishers")
+        .and_then(Value::as_array)
+        .and_then(|list| list.iter().filter_map(Value::as_str).map(str::trim).find(|v| !v.is_empty()));
+    if let Some(publisher) = publisher {
+        candidate.publisher = Some(publisher.to_string());
+    }
+    if let Some(pages) = parse_page_count(edition.get("number_of_pages")) {
+        candidate.pages = Some(pages);
+    }
+}
+
 /// O único valor distinto de uma lista de textos; `None` se a lista tem zero ou mais de um.
 fn only_value(list: Option<&Value>) -> Option<String> {
     let mut values = list?.as_array()?.iter().filter_map(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
@@ -235,5 +261,40 @@ fn doc_to_candidate(doc: &Value, isbn_hint: Option<&str>) -> Candidate {
         series,
         series_position,
         payload_json: serde_json::to_string(doc).ok(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    /// QA F2: a busca agrega as editoras da obra; com o ISBN, a editora e as páginas vêm da ficha da edição. Sem
+    /// a ficha, fica o resultado da busca.
+    #[tokio::test]
+    async fn isbn_lookup_takes_publisher_and_pages_from_the_edition_record() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).and(path("/search.json")).and(query_param("q", "isbn:9780132350884"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"docs":[{
+                "title":"Clean Code","publisher":["Prentice Hall","Pearson"],"number_of_pages_median":431}]})))
+            .mount(&server).await;
+        Mock::given(method("GET")).and(path("/isbn/9780132350884.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "publishers":["Prentice Hall"],"number_of_pages":464})))
+            .mount(&server).await;
+        Mock::given(method("GET")).and(path("/search.json")).and(query_param("q", "isbn:9781449373320"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"docs":[{
+                "title":"DDIA","publisher":["O'Reilly"],"number_of_pages_median":590}]})))
+            .mount(&server).await;
+        let provider = OpenLibraryProvider::new(server.uri(), Duration::from_secs(5));
+        let (with_edition, without) = tokio::task::spawn_blocking(move || {
+            (provider.get_by_isbn("9780132350884").unwrap().unwrap(), provider.get_by_isbn("9781449373320").unwrap().unwrap())
+        })
+        .await
+        .unwrap();
+        assert_eq!((with_edition.publisher.as_deref(), with_edition.pages), (Some("Prentice Hall"), Some(464)));
+        assert_eq!((without.publisher.as_deref(), without.pages), (Some("O'Reilly"), Some(590)));
     }
 }

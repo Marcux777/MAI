@@ -272,6 +272,51 @@ impl Library {
         Ok(())
     }
 
+    /// Baixa as capas que um provedor indicou e que ainda não foram baixadas, até `limit` por chamada. Pula a
+    /// edição que já tem pasta de capa (a pessoa tirou a capa: ela não volta sozinha) e a já tentada nesta
+    /// abertura. Só com as consultas online ligadas. Bloqueia: chamar fora da thread da interface. Devolve
+    /// quantas capas foram gravadas.
+    pub fn download_missing_covers(&self, session: &crate::EnrichSession, limit: usize) -> usize {
+        self.download_missing_covers_with(session, limit, &|url| fetch_online_cover(true, url))
+    }
+
+    fn download_missing_covers_with(
+        &self,
+        session: &crate::EnrichSession,
+        limit: usize,
+        fetch: &dyn Fn(&str) -> Result<CoverImage, CoverRefusal>,
+    ) -> usize {
+        use std::sync::atomic::Ordering;
+        if !session.online() || session.covers_running.swap(true, Ordering::SeqCst) {
+            return 0;
+        }
+        let mut saved = 0;
+        // A lista vem um pouco maior que o limite para pular as já tentadas sem nova consulta.
+        let missing = self.pool().read(|conn| mai_db::books::editions_missing_cover_conn(conn, limit * 4));
+        for (edition_id, url) in missing.unwrap_or_default() {
+            if saved >= limit || !session.online() || session.halted() {
+                break;
+            }
+            if !session.covers_tried.lock().unwrap_or_else(|e| e.into_inner()).insert(edition_id) {
+                continue;
+            }
+            let had_folder = self
+                .cover_state(edition_id)
+                .and_then(|(_, folder)| self.open_cover_dir(&folder, false))
+                .map_or(true, |dir| dir.is_some());
+            if had_folder {
+                continue;
+            }
+            if let Ok(image) = fetch(&url) {
+                if self.set_cover(edition_id, &image).is_ok() {
+                    saved += 1;
+                }
+            }
+        }
+        session.covers_running.store(false, Ordering::SeqCst);
+        saved
+    }
+
     /// Tira a capa. A atual vira a anterior (o "Desfazer" a traz de volta).
     pub fn remove_cover(&self, edition_id: i64) -> Result<(), AppError> {
         let _guard = self.cover_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -378,6 +423,52 @@ pub(crate) mod tests {
 
     fn set(fx: &Fixture, bytes: Vec<u8>) -> Result<(), AppError> {
         fx.library.set_cover(fx.edition, &check_cover_bytes(bytes).unwrap())
+    }
+
+    fn set_cover_url(fx: &Fixture, edition: i64) {
+        fx.library
+            .pool()
+            .write_immediate(|conn| {
+                conn.execute("UPDATE edition SET cover_url = 'https://covers.openlibrary.org/x.jpg' WHERE id = ?1", params![edition])
+                    .map_err(|e| PortError::Storage(e.to_string()))
+            })
+            .unwrap();
+    }
+
+    /// QA F1: a capa indicada pelo provedor é baixada uma vez; a capa que a pessoa tirou não volta; offline nada é pedido.
+    #[test]
+    fn missing_covers_are_downloaded_once_and_removed_ones_stay_removed() {
+        let fx = fixture();
+        let removed = fx.library.register_book(BookDraft { title: "Vidas Secas".into(), ..Default::default() }).unwrap();
+        fx.library.set_cover(removed, &check_cover_bytes(png(10, 10, 1)).unwrap()).unwrap();
+        fx.library.remove_cover(removed).unwrap();
+        set_cover_url(&fx, fx.edition);
+        set_cover_url(&fx, removed);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let fetch = |url: &str| {
+            asked.borrow_mut().push(url.to_owned());
+            check_cover_bytes(png(20, 30, 2))
+        };
+
+        let offline = crate::EnrichSession::new(false);
+        assert_eq!(fx.library.download_missing_covers_with(&offline, 5, &fetch), 0);
+        assert!(asked.borrow().is_empty());
+
+        let session = crate::EnrichSession::new(true);
+        assert_eq!(fx.library.download_missing_covers_with(&session, 5, &fetch), 1);
+        assert_eq!(asked.borrow().len(), 1);
+        assert!(cover_path_of(&fx).is_some());
+        let removed_path: Option<String> = fx
+            .library
+            .pool()
+            .read(|conn| {
+                conn.query_row("SELECT cover_path FROM edition WHERE id = ?1", params![removed], |r| r.get(0))
+                    .map_err(|e| PortError::Storage(e.to_string()))
+            })
+            .unwrap();
+        assert_eq!(removed_path, None);
+        assert_eq!(fx.library.download_missing_covers_with(&session, 5, &fetch), 0);
+        assert_eq!(asked.borrow().len(), 1);
     }
 
     /// T1: PNG e JPEG válidos são gravados e lidos pelo `cover_bytes` depois de apagar a origem; GIF, 2 MiB + 1,
