@@ -335,8 +335,22 @@ security-reviewer, sem achado obrigatório):
 - **Teste de texto (até o D6):** lê o código sem espaços, recusa uma lista maior de caminhos de I/O e só
   aceita `crate::`/`super::` numa lista de permitidos. Continua sendo rede de segurança para código
   revisado, e não barreira contra código hostil; a barreira para terceiros é a SPEC-PLG-2.
-- **Requisito novo de entrada da SPEC-PLG-2 (B7):** `valid_host` aceita nomes como `x.localhost`,
-  `x.local` e `metadata.google.internal`. Antes de aceitar descritor de terceiros, recusar os domínios
-  reservados (`localhost`, `local`, `internal`, `test`, `invalid`, `example`), além da recusa por
-  endereço resolvido que B4 já exige.
+- **Hosts internos (B7, antecipado):** `valid_host` recusa os domínios de topo de uso especial ou de
+  rede interna (`localhost`, `local`, `internal`, `arpa`, `test`, `invalid`, `example`, `localdomain`,
+  `lan`, `home`, `corp`). Continua sem resolver o nome: um domínio público que aponte para endereço
+  interno fica com a recusa por endereço resolvido de B4, na SPEC-PLG-2.
+- **Revisão do PR (08/12/2026):**
+  - Os caminhos antigos que mandam a ficha inteira (ingestão sem `SearchGate` e a rota
+    `/providers/fetch` do `mai-api`) deixam de fora todo provedor com política
+    (`lookup::takes_full_metadata`). Um plugin só entra por `search_catalogs`, que aplica PLG-4 e PLG-8.
+  - `STRICT_HOSTS` perde `api.openalex.org`: só o `PluginHttp` do OpenAlex chega lá.
+    `HttpRetryConfig.hosts` fica `pub(crate)`, e `PluginHttp::new` recusa host inválido também em
+    release (`assert!`).
+  - `registry()` valida uma vez por processo (`LazyLock`) e devolve `&'static`.
+  - A parada antecipada da fase por identificador só é conferida depois de um pedido.
+  - O teste de caracterização usa a política do OpenAlex como literal; `mai-providers` fixa o mesmo
+    valor no descritor (`openalex_policy_is_pinned`).
+  - O teste de texto percorre as subpastas de `plugins/`, só aceita `.rs` e recusa também `#[path`,
+    `macro_rules!` e apelidos de `std`/`crate`. Não vê o que macros de outros crates geram nem o código
+    de dependências; isso fecha com o D6.
 - **Pisos:** os testes novos não sobem `verify-floors.json` (§7); pendência com o Development Lead.

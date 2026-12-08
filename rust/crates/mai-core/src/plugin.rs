@@ -101,9 +101,16 @@ fn valid_id(id: &str) -> bool {
     (1..=32).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
+/// Domínios de topo de uso especial ou de rede interna (RFC 2606, 6761, 6762, 8375, `.internal` da
+/// ICANN) e os mais comuns em roteadores e redes de empresa. Um plugin não fala com eles.
+const INTERNAL_TLDS: [&str; 11] =
+    ["localhost", "local", "internal", "arpa", "test", "invalid", "example", "localdomain", "lan", "home", "corp"];
+
 /// Nome DNS ASCII em minúsculas, dois rótulos ou mais, cada um `[a-z0-9-]{1,63}` sem hífen nas pontas,
-/// até 253 caracteres, e o último rótulo começa com letra. Isso recusa esquema, porta, caminho,
-/// credenciais, ponto final, IP literal (inclusive `127.1` e `0x7f.0x1`), `localhost` e curinga.
+/// até 253 caracteres, e o último rótulo começa com letra e não é de rede interna. Isso recusa esquema,
+/// porta, caminho, credenciais, ponto final, IP literal (inclusive `127.1` e `0x7f.0x1`), curinga e
+/// nomes como `x.localhost`, `x.local`, `metadata.google.internal` e `home.arpa`. Não resolve o nome:
+/// um domínio público que aponte para endereço interno é assunto da recusa por endereço (B4).
 pub fn valid_host(host: &str) -> bool {
     let labels: Vec<&str> = host.split('.').collect();
     host.len() <= 253
@@ -114,7 +121,7 @@ pub fn valid_host(host: &str) -> bool {
                 && !label.ends_with('-')
                 && label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         })
-        && labels.last().is_some_and(|tld| tld.as_bytes()[0].is_ascii_lowercase())
+        && labels.last().is_some_and(|tld| tld.as_bytes()[0].is_ascii_lowercase() && !INTERNAL_TLDS.contains(tld))
 }
 
 fn validate(descriptor: &PluginDescriptor) -> Result<(), PluginRule> {
@@ -218,7 +225,7 @@ mod tests {
 
     #[test]
     fn plg1_host_format() {
-        for good in ["api.openalex.org", "openlibrary.org", "a-b.c1.example", "xn--bcher-kva.example"] {
+        for good in ["api.openalex.org", "openlibrary.org", "a-b.c1.net", "xn--bcher-kva.de", "example.org", "local.example.org"] {
             assert!(valid_host(good), "{good}");
         }
         let long = format!("{}.org", vec!["a".repeat(63); 4].join("."));
@@ -226,7 +233,9 @@ mod tests {
             "", "localhost", "api.openalex.org.", "*.example.org", "https://api.openalex.org",
             "api.openalex.org:443", "api.openalex.org/works", "user@api.openalex.org", "API.openalex.org",
             "1.2.3.4", "127.1", "1.2.3", "0x7f.1", "0x7f.0x1", "[::1]", "::1", "-a.org", "a-.org", "a..org",
-            "b\u{fc}cher.example", "a_b.org", &long,
+            "b\u{fc}cher.de", "a_b.org", &long, "x.localhost", "printer.local", "metadata.google.internal",
+            "home.arpa", "1.0.0.127.in-addr.arpa", "api.test", "a.invalid", "www.example", "nas.localdomain",
+            "router.lan", "nas.home", "wiki.corp",
         ] {
             assert!(!valid_host(bad), "{bad}");
         }

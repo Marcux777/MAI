@@ -14,7 +14,7 @@ use tokio::sync::broadcast;
 use crate::error::RuntimeError;
 use crate::fs_anchored::{compute_sha256_file, open_regular_in_roots, AuthorizedRoots};
 use crate::lock::OperationLock;
-use crate::lookup::{search_catalogs, SearchGate, SearchQuery};
+use crate::lookup::{search_catalogs, takes_full_metadata, SearchGate, SearchQuery};
 
 #[derive(Debug, Clone)]
 pub struct IngestOutcome {
@@ -278,7 +278,7 @@ fn ingest(
         search_catalogs(providers, &query, gate)
     });
     let mut scored: Vec<ScoredCandidate> = Vec::new();
-    for provider in providers.iter().filter(|_| planned.is_none()) {
+    for provider in providers.iter().filter(|p| planned.is_none() && takes_full_metadata(**p)) {
         match provider.search(&local) {
             Ok(cands) => {
                 for cand in cands {
@@ -564,4 +564,74 @@ fn persist_ingested_book(
     })?;
 
     Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mai_core::domain::ExtractedMetadata;
+    use mai_core::plugin::{MetadataPolicy, TitleUse};
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Mutex;
+
+    struct Extractor;
+    impl FileExtractor for Extractor {
+        fn extract(&self, _path: &str) -> Result<ExtractedMetadata, PortError> {
+            Ok(ExtractedMetadata {
+                title: Some("Um livro".into()),
+                authors: vec!["Ana".into(), "Bia".into()],
+                identifiers: vec!["9780131103627".into()],
+                language: Some("pt".into()),
+                year: Some(2001),
+                pages: Some(100),
+                format: Some("epub".into()),
+                drm: false,
+            })
+        }
+    }
+
+    struct Recorder {
+        name: &'static str,
+        policy: Option<MetadataPolicy>,
+        calls: Mutex<usize>,
+    }
+    impl MetadataProvider for Recorder {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+        fn search(&self, _local: &LocalMetadata) -> Result<Vec<Candidate>, PortError> {
+            *self.calls.lock().unwrap() += 1;
+            Ok(Vec::new())
+        }
+        fn policy(&self) -> Option<&MetadataPolicy> {
+            self.policy.as_ref()
+        }
+    }
+
+    /// PLG-8: sem `SearchGate`, a ingestão manda a ficha inteira; um plugin fica de fora desse caminho.
+    #[test]
+    fn plg8_ingest_without_a_gate_never_asks_a_plugin() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let inbox = tmp.path().join("inbox");
+        let library = tmp.path().join("library");
+        for dir in [tmp.path(), inbox.as_path(), library.as_path()] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let request = crate::catalog::OpenRequest {
+            db_path: tmp.path().join("t.db"),
+            create: true,
+            readers: 1,
+            ..Default::default()
+        };
+        let pool = crate::catalog::open(&request).unwrap().pool;
+        let roots = AuthorizedRoots::new(vec![inbox.clone()], vec![library]);
+        let book = inbox.join("livro.epub");
+        std::fs::write(&book, b"conteudo").unwrap();
+        let legacy = Recorder { name: "legacy", policy: None, calls: Mutex::new(0) };
+        let policy = MetadataPolicy { identifiers: &[], by_title: TitleUse::Always, auto_apply: true };
+        let plugin = Recorder { name: "plugin", policy: Some(policy), calls: Mutex::new(0) };
+        ingest_file_blocking(&pool, &roots, &OperationLock::new(), &Extractor, &[&legacy, &plugin], &book, None).unwrap();
+        assert_eq!((*legacy.calls.lock().unwrap(), *plugin.calls.lock().unwrap()), (1, 0));
+    }
 }

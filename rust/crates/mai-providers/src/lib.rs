@@ -351,6 +351,15 @@ mod plugin_tests {
         }
     }
 
+    /// A política do OpenAlex é a da v0.5.1; os testes de `mai-runtime::lookup` usam este mesmo valor.
+    #[test]
+    fn openalex_policy_is_pinned() {
+        use mai_core::plugin::{MetadataPolicy, TitleUse};
+        let pinned = MetadataPolicy { identifiers: &[], by_title: TitleUse::PdfWithoutIdentifiers, auto_apply: false };
+        assert_eq!(plugins::openalex::DESCRIPTOR.metadata, Some(pinned));
+        assert_eq!(plugins::openalex::DESCRIPTOR.network_hosts, ["api.openalex.org"]);
+    }
+
     /// PLG-7: só os hosts que a v0.5.1 já consultava vêm ligados sem escolha da pessoa.
     #[test]
     fn plg7_default_enabled_plugins_only_reach_the_v051_hosts() {
@@ -382,19 +391,33 @@ mod plugin_tests {
 
     /// Até a regra D6 (SPEC-PLG-1 §5): a rede de um plugin só passa por `PluginHttp`, que só o
     /// `mod.rs` monta. É rede de segurança para código revisado, não barreira: o texto é lido sem
-    /// espaços, e todo caminho `crate::`/`super::` precisa estar na lista de permitidos.
+    /// espaços, em todos os arquivos de `plugins/` e subpastas, e todo caminho `crate::`/`super::`
+    /// precisa estar na lista de permitidos. Limite conhecido: não vê o que uma macro de outro crate
+    /// gera nem o código de uma dependência; essas portas fecham com o D6 (crate próprio por plugin).
     #[test]
     fn plugin_code_has_no_direct_io() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/plugins");
         let forbidden = [
             "reqwest", "std::fs", "std::net", "std::process", "std::os", "std::env", "std::{", "tokio", "ureq",
             "hyper", "libc", "mai_providers", "HttpRetryConfig", "get_json_with_retry", "unsafe", "include!",
-            "extern", "asm!",
+            "extern", "asm!", "#[path", "macro_rules!", "usestdas", "use::stdas", "usecrateas", "use::{",
         ];
         let allowed = ["crate::http::PluginHttp", "crate::scholarly::", "crate::ProviderConfig", "super::"];
         let mut files = 0;
-        for entry in std::fs::read_dir(&dir).unwrap() {
-            let path = entry.unwrap().path();
+        let mut pending = vec![dir.clone()];
+        let mut paths = Vec::new();
+        while let Some(at) = pending.pop() {
+            for entry in std::fs::read_dir(&at).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    paths.push(path);
+                }
+            }
+        }
+        for path in paths {
+            assert_eq!(path.extension(), Some("rs".as_ref()), "{}: só código Rust em plugins/", path.display());
             let text: String = std::fs::read_to_string(&path).unwrap().split_whitespace().collect();
             for word in forbidden {
                 assert!(!text.contains(word), "{}: usa {word}", path.display());
@@ -402,7 +425,7 @@ mod plugin_tests {
             for (at, _) in text.match_indices("crate::").chain(text.match_indices("super::")) {
                 assert!(allowed.iter().any(|ok| text[at..].starts_with(ok)), "{}: {}", path.display(), text[at..].chars().take(40).collect::<String>());
             }
-            if path.file_name() != Some("mod.rs".as_ref()) {
+            if path != dir.join("mod.rs") {
                 assert!(!text.contains("PluginHttp::new") && !text.contains("PluginHttp{"), "{}", path.display());
             }
             files += 1;

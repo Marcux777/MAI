@@ -112,9 +112,10 @@ impl Round<'_> {
                     .collect(),
                     ..only.clone()
                 };
-                if !mine.identifiers.is_empty() {
-                    self.ask(provider, &mine);
+                if mine.identifiers.is_empty() {
+                    continue;
                 }
+                self.ask(provider, &mine);
             } else {
                 let wanted = match provider.name() {
                     "crossref" => doi.is_some(),
@@ -130,7 +131,7 @@ impl Round<'_> {
                     doi_not_in_crossref = answer == Some(true);
                 }
             }
-            // Um identificador que já dá 1,0 encerra: nada mais sai da máquina.
+            // Depois de cada pedido: um identificador que já dá 1,0 encerra e nada mais sai da máquina.
             if self.scored.iter().any(|s| s.score >= 1.0) {
                 return;
             }
@@ -165,6 +166,13 @@ impl Round<'_> {
             }
         }
     }
+}
+
+/// Se o provedor pode receber a ficha inteira, nos caminhos antigos que não passam por
+/// `search_catalogs` (ingestão sem `SearchGate`, rota `/providers/fetch` do `mai-api`). Um plugin
+/// declara o que recebe e só entra por `search_catalogs` (PLG-4, PLG-8); aqui fica de fora.
+pub fn takes_full_metadata(provider: &dyn MetadataProvider) -> bool {
+    provider.policy().is_none()
 }
 
 pub fn search_catalogs(
@@ -245,7 +253,8 @@ mod tests {
     use std::sync::Mutex;
 
     /// Provedor falso: guarda o que recebeu e devolve `answer` (ou nada).
-    /// Com o nome de um plugin nativo, leva a política declarada no descritor real dele.
+    /// Com o nome `openalex`, leva a política do OpenAlex, fixada também em `mai-providers`
+    /// (`openalex_policy_is_pinned`).
     struct Fake {
         name: &'static str,
         answer: Option<Candidate>,
@@ -255,11 +264,7 @@ mod tests {
 
     impl Fake {
         fn new(name: &'static str, answer: Option<Candidate>) -> Self {
-            let policy = mai_providers::plugins::registry()
-                .all()
-                .iter()
-                .find(|plugin| plugin.descriptor.id == name)
-                .and_then(|plugin| plugin.descriptor.metadata);
+            let policy = (name == "openalex").then_some(OPENALEX);
             Self { name, answer, calls: Mutex::new(Vec::new()), policy }
         }
         fn with_policy(name: &'static str, answer: Option<Candidate>, policy: MetadataPolicy) -> Self {
@@ -358,6 +363,9 @@ mod tests {
         assert!(openalex.calls().is_empty());
     }
 
+    const OPENALEX: MetadataPolicy =
+        MetadataPolicy { identifiers: &[], by_title: TitleUse::PdfWithoutIdentifiers, auto_apply: false };
+
     const POLICY: MetadataPolicy = MetadataPolicy { identifiers: &[], by_title: TitleUse::Always, auto_apply: true };
 
     #[test]
@@ -417,6 +425,15 @@ mod tests {
         let found = search(&[&crossref, &plugin, &datacite], &local, false);
         assert_eq!(found.outcome.chosen.map(|c| c.source).as_deref(), Some("crossref"));
         assert!(plugin.calls().is_empty() && datacite.calls().is_empty());
+    }
+
+    /// Os caminhos que mandam a ficha inteira (ingestão sem portão, `/providers/fetch`) deixam os
+    /// plugins de fora.
+    #[test]
+    fn plg8_a_plugin_never_takes_the_full_metadata() {
+        assert!(takes_full_metadata(&Fake::new("crossref", None)));
+        assert!(!takes_full_metadata(&Fake::new("openalex", None)));
+        assert!(!takes_full_metadata(&Fake::with_policy("plugin", None, POLICY)));
     }
 
     #[test]

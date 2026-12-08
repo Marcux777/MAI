@@ -6,7 +6,7 @@
 pub mod openalex;
 
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use mai_core::plugin::{Described, PluginDescriptor, Registry};
 use mai_core::ports::MetadataProvider;
@@ -43,8 +43,11 @@ pub(crate) fn native_plugins() -> Vec<NativePlugin> {
     }]
 }
 
-/// O registro dos plugins nativos. Um descritor inválido é defeito do repositório e falha no teste
-/// `native_registry_is_valid` (PLG-1, PLG-5), nunca na máquina da pessoa.
-pub fn registry() -> Registry<NativePlugin> {
-    Registry::new(native_plugins()).unwrap_or_else(|error| panic!("plugin nativo inválido: {error}"))
+/// O registro dos plugins nativos, validado uma vez por processo. Um descritor inválido é defeito do
+/// repositório e falha no teste `native_registry_is_valid` (PLG-1, PLG-5), nunca na máquina da pessoa.
+pub fn registry() -> &'static Registry<NativePlugin> {
+    static REGISTRY: LazyLock<Registry<NativePlugin>> = LazyLock::new(|| {
+        Registry::new(native_plugins()).unwrap_or_else(|error| panic!("plugin nativo inválido: {error}"))
+    });
+    &REGISTRY
 }

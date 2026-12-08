@@ -19,13 +19,13 @@ use crate::releases::check_https_url;
 pub const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// M4: os únicos hosts do cliente `strict`, na primeira URL e em cada salto.
-const STRICT_HOSTS: [&str; 6] = [
+/// Os plugins usam só os hosts do próprio descritor (`PluginHttp`); o OpenAlex já não está aqui.
+const STRICT_HOSTS: [&str; 5] = [
     "openlibrary.org",
     "www.googleapis.com",
     "bookbrainz.org",
     "api.crossref.org",
     "api.datacite.org",
-    "api.openalex.org",
 ];
 const STRICT_MAX_REDIRECTS: usize = 5;
 /// M2: no máximo um pedido por segundo a cada host.
@@ -56,7 +56,8 @@ pub struct HttpRetryConfig {
     pub online: Option<Arc<AtomicBool>>,
     /// Hosts aceitos pelo cliente `strict`. `None`: `STRICT_HOSTS`, só enquanto houver provedor não
     /// migrado para o contrato de plugins (SPEC-PLG-1 §5, coexistência).
-    pub hosts: Option<&'static [&'static str]>,
+    /// Só o crate monta uma lista: de fora, um cliente `strict` fica nos `STRICT_HOSTS`.
+    pub(crate) hosts: Option<&'static [&'static str]>,
     /// Só nos testes deste crate: a origem local aceita no lugar dos hosts da lista.
     #[cfg(test)]
     pub test_origin: Option<String>,
@@ -111,7 +112,7 @@ impl PluginHttp {
     // Fora de teste todos os campos já estão aqui; o `..default()` preenche o `test_origin` dos testes.
     #[allow(clippy::needless_update)]
     pub(crate) fn new(hosts: &'static [&'static str], online: Arc<AtomicBool>) -> Self {
-        debug_assert!(hosts.iter().all(|host| mai_core::plugin::valid_host(host)), "{hosts:?}");
+        assert!(hosts.iter().all(|host| mai_core::plugin::valid_host(host)), "host de plugin inválido: {hosts:?}");
         Self {
             config: HttpRetryConfig {
                 timeout: STRICT_TIMEOUT,
@@ -367,5 +368,22 @@ mod tests {
         let error = get_json_with_retry("http://127.0.0.1:1/volumes".into(), query, once()).unwrap_err().to_string();
         assert!(!error.contains("CHAVE-SECRETA") && !error.contains("termo-digitado"), "{error}");
         assert!(error.contains("request failed for http://127.0.0.1:1/volumes"), "{error}");
+    }
+
+    /// O OpenAlex virou plugin: só o `PluginHttp` dele chega ao host, e não um cliente `strict` qualquer.
+    #[test]
+    fn the_strict_list_no_longer_reaches_a_plugin_host() {
+        let strict = HttpRetryConfig { strict: true, ..HttpRetryConfig::default() };
+        assert!(strict.allows("https://api.crossref.org/works"));
+        assert!(!strict.allows("https://api.openalex.org/works"));
+        let plugin = PluginHttp::new(&["api.openalex.org"], Arc::new(AtomicBool::new(true)));
+        assert!(plugin.config.allows("https://api.openalex.org/works"));
+        assert!(!plugin.config.allows("https://api.crossref.org/works"));
+    }
+
+    #[test]
+    #[should_panic(expected = "host de plugin inválido")]
+    fn a_plugin_client_with_an_invalid_host_is_never_built() {
+        PluginHttp::new(&["printer.local"], Arc::new(AtomicBool::new(true)));
     }
 }
