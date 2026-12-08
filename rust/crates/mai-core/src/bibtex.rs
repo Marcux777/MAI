@@ -49,7 +49,10 @@ pub fn escape(value: &str) -> String {
     for c in value.chars() {
         match c {
             '\\' => out.push_str("\\textbackslash{}"),
-            '{' | '}' | '&' | '%' | '$' | '#' | '_' => {
+            // O BibTeX clássico conta toda chave, mesmo depois de `\`: `\}` fecharia o campo.
+            '{' => out.push_str("\\textbraceleft{}"),
+            '}' => out.push_str("\\textbraceright{}"),
+            '&' | '%' | '$' | '#' | '_' => {
                 out.push('\\');
                 out.push(c);
             }
@@ -62,16 +65,14 @@ pub fn escape(value: &str) -> String {
     out
 }
 
-/// DB-10: em `doi` e `url` só `\ { } %` são escapados (o resto é lido literalmente pelos estilos).
+/// DB-10: em `doi` e `url` os estilos leem o valor literalmente, então `\ { }` saem (um identificador
+/// real não os tem) e só `%` é escapado.
 fn escape_verbatim(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.chars() {
         match c {
-            '\\' => out.push_str("\\textbackslash{}"),
-            '{' | '}' | '%' => {
-                out.push('\\');
-                out.push(c);
-            }
+            '%' => out.push_str("\\%"),
+            '\\' | '{' | '}' => {}
             c if invisible(c) || c.is_whitespace() => {}
             c => out.push(c),
         }
@@ -202,7 +203,7 @@ fn entry(r: &BibRef) -> String {
     if let Some(p) = pick(fields.text("page"), &r.page) {
         lines.push(("pages", format!("{{{}}}", pages_value(&p))));
     }
-    let year = fields.date_part(0).filter(|y| (1..=9999).contains(y)).or(r.year.map(i64::from));
+    let year = fields.date_part(0).or(r.year.map(i64::from)).filter(|y| (1..=9999).contains(y));
     if let Some(y) = year {
         lines.push(("year", format!("{{{y}}}")));
         if let Some(m) = fields.date_part(1).filter(|m| (1..=12).contains(m)) {
@@ -343,22 +344,29 @@ mod tests {
 
     #[test]
     fn db10_escape_examples() {
-        assert_eq!(escape("a\\b{c}~^\u{202E}\n"), "a\\textbackslash{}b\\{c\\}\\textasciitilde{}\\textasciicircum{}  ");
+        assert_eq!(
+            escape("a\\b{c}~^\u{202E}\n"),
+            "a\\textbackslash{}b\\textbraceleft{}c\\textbraceright{}\\textasciitilde{}\\textasciicircum{}  "
+        );
         assert_eq!(escape("Ação é ü"), "Ação é ü");
-        assert_eq!(escape_verbatim("10.1/a_b%c}"), "10.1/a_b\\%c\\}");
+        assert_eq!(escape_verbatim("10.1/a_b%c}{\\"), "10.1/a_b\\%c");
+        // `\}` não fecha o campo: o BibTeX clássico contaria a chave.
+        let text = entries(&[BibRef { key: "k".into(), title: "x\\}, note = {pwn".into(), ..Default::default() }]).text;
+        assert!(!text.contains("note = {"), "{text}");
     }
 
-    /// Chaves sem escape (não precedidas de `\`) de um trecho.
+    #[test]
+    fn db9_year_out_of_range_dropped() {
+        let r = BibRef { key: "k".into(), title: "T".into(), year: Some(0), ..Default::default() };
+        assert!(!entries(&[r]).text.contains("year"));
+    }
+
+    /// Profundidade de chaves como o BibTeX clássico conta: toda chave, com ou sem `\` antes.
     fn depths(text: &str) -> Vec<i32> {
         let mut depth = 0;
         let mut out = Vec::new();
-        let mut escaped = false;
         for c in text.chars() {
-            if escaped {
-                escaped = false;
-            } else if c == '\\' {
-                escaped = true;
-            } else if c == '{' {
+            if c == '{' {
                 depth += 1;
             } else if c == '}' {
                 depth -= 1;
@@ -371,7 +379,7 @@ mod tests {
     proptest! {
         #[test]
         fn db10_no_field_value_breaks_the_entry(
-            title in "\\PC*", author in "\\PC*", journal in "\\PC*", page in "\\PC*", doi in "\\PC*", publisher in "\\PC*",
+            title in any::<String>(), author in any::<String>(), journal in any::<String>(), page in any::<String>(), doi in any::<String>(), publisher in any::<String>(),
         ) {
             let json = serde_json::json!({
                 "type": "article-journal", "title": title, "author": [{"family": author, "given": author}, {"literal": author}],

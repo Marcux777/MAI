@@ -4,7 +4,7 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use mai_core::bibtex;
@@ -73,9 +73,9 @@ impl PdfFetcher for OpenDownload {
     }
 }
 
-/// O baixador de verdade, ligado à chave do modo online.
-pub fn open_download(online: bool) -> OpenDownload {
-    OpenDownload::new(Arc::new(AtomicBool::new(online)))
+/// O baixador de verdade, ligado à chave viva do modo online: desligá-la interrompe o corpo em curso.
+pub fn open_download(online: &Arc<AtomicBool>) -> OpenDownload {
+    OpenDownload::new(Arc::clone(online))
 }
 
 /// DB-1: o texto digitado vira DOI ou arXiv.
@@ -87,13 +87,13 @@ pub fn parse_work(text: &str) -> Result<WorkId, AppError> {
     parse_work_id(text).ok_or(AppError::BookInput(WORK_ID_HELP))
 }
 
-fn strict_config(online: bool) -> ProviderConfig {
-    ProviderConfig { strict: true, online: Some(Arc::new(AtomicBool::new(online))), ..ProviderConfig::default() }
+fn strict_config(online: &Arc<AtomicBool>) -> ProviderConfig {
+    ProviderConfig { strict: true, online: Some(Arc::clone(online)), ..ProviderConfig::default() }
 }
 
 /// DB-2: Crossref e, sem resposta útil dele, DataCite. Offline, nada sai da máquina.
-pub fn lookup_work(id: &WorkId, online: bool) -> Result<WorkMatch, AppError> {
-    if !online {
+pub fn lookup_work(id: &WorkId, online: &Arc<AtomicBool>) -> Result<WorkMatch, AppError> {
+    if !online.load(Ordering::SeqCst) {
         return Err(AppError::Offline);
     }
     lookup_work_with(&strict_config(online), id)
@@ -159,8 +159,8 @@ fn work_match(id: &WorkId, candidate: &Candidate, source: &'static str) -> Optio
 }
 
 /// DB-4: o endereço do PDF aberto. arXiv vai direto; DOI pergunta ao OpenAlex, se o plugin estiver ligado.
-pub fn find_open_pdf(id: &WorkId, online: bool) -> Result<PdfSource, AppError> {
-    if !online {
+pub fn find_open_pdf(id: &WorkId, online: &Arc<AtomicBool>) -> Result<PdfSource, AppError> {
+    if !online.load(Ordering::SeqCst) {
         return Err(AppError::Offline);
     }
     match id {
@@ -169,7 +169,7 @@ pub fn find_open_pdf(id: &WorkId, online: bool) -> Result<PdfSource, AppError> {
             Ok(PdfSource::Url(format!("https://arxiv.org/pdf/{id}{version}")))
         }
         WorkId::Doi(doi) => {
-            let Some(locator) = plugins::oa_pdf_locator(&strict_config(online), Arc::new(AtomicBool::new(online))) else {
+            let Some(locator) = plugins::oa_pdf_locator(&strict_config(online), Arc::clone(online)) else {
                 return Ok(PdfSource::PluginOff);
             };
             Ok(match locator.pdf_url(doi) {
@@ -284,7 +284,14 @@ impl Library {
             }
             rows::bib_refs_conn(conn, ids)
         })?;
+        // Nenhum item ainda existe (apagado depois da seleção): não substitui um `.bib` por um vazio.
+        if refs.is_empty() {
+            return Err(AppError::Export("nenhum dos itens marcados existe mais"));
+        }
         let output = bibtex::entries(&refs);
+        if output.text.is_empty() {
+            return Err(AppError::Export("nenhum item tem chave de citação válida"));
+        }
         write_atomic(dest, output.text.as_bytes())?;
         Ok(output)
     }
@@ -311,18 +318,21 @@ pub(crate) fn write_atomic(dest: &Path, bytes: &[u8]) -> Result<(), AppError> {
             .open(&temp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        fs::rename(&temp, dest)?;
-        fs::File::open(dir)?.sync_all()
+        fs::rename(&temp, dest)
     })();
     written.map_err(|_| {
         let _ = fs::remove_file(&temp);
         AppError::Export("falha ao gravar o arquivo")
-    })
+    })?;
+    // O arquivo novo já está no lugar; o `fsync` da pasta só reforça a durabilidade do `rename`.
+    let _ = fs::File::open(dir).and_then(|d| d.sync_all());
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
     use std::sync::Mutex;
 
     fn library() -> (tempfile::TempDir, Library) {
@@ -399,8 +409,8 @@ mod tests {
     #[test]
     fn db2_offline_sends_nothing() {
         let id = parse_work("10.1000/xyz").unwrap();
-        assert_eq!(lookup_work(&id, false), Err(AppError::Offline));
-        assert_eq!(find_open_pdf(&id, false), Err(AppError::Offline));
+        assert_eq!(lookup_work(&id, &Arc::new(AtomicBool::new(false))), Err(AppError::Offline));
+        assert_eq!(find_open_pdf(&id, &Arc::new(AtomicBool::new(false))), Err(AppError::Offline));
         assert!(matches!(parse_work("não é um id"), Err(AppError::BookInput(_))));
     }
 
@@ -427,7 +437,7 @@ mod tests {
     #[test]
     fn db4_arxiv_pdf_comes_from_arxiv_without_openalex() {
         let id = parse_work("https://arxiv.org/abs/1706.03762v5").unwrap();
-        assert_eq!(find_open_pdf(&id, true), Ok(PdfSource::Url("https://arxiv.org/pdf/1706.03762v5".into())));
+        assert_eq!(find_open_pdf(&id, &Arc::new(AtomicBool::new(true))), Ok(PdfSource::Url("https://arxiv.org/pdf/1706.03762v5".into())));
     }
 
     #[test]
@@ -482,5 +492,12 @@ mod tests {
         assert!(matches!(library.export_bibtex(&[book], &link), Err(AppError::Export(_))));
         assert_eq!(fs::read_to_string(&dest).unwrap(), text, "o alvo do link continua igual");
         assert!(matches!(library.export_bibtex(&[], &dest), Err(AppError::Export(_))));
+        // Itens que não existem mais não substituem o arquivo por um vazio.
+        assert!(matches!(library.export_bibtex(&[999_999], &dest), Err(AppError::Export(_))));
+        assert_eq!(fs::read_to_string(&dest).unwrap(), text);
+        // O modo do arquivo anterior é mantido.
+        fs::set_permissions(&dest, fs::Permissions::from_mode(0o600)).unwrap();
+        library.export_bibtex(&[book], &dest).unwrap();
+        assert_eq!(fs::metadata(&dest).unwrap().mode() & 0o777, 0o600);
     }
 }

@@ -110,18 +110,34 @@ impl OaPdfLocator {
         Self { base_url, http }
     }
 
-    /// O primeiro `pdf_url` aberto (`best_oa_location`, depois `locations`). `None` sem PDF aberto.
+    /// O primeiro `pdf_url` aberto (`best_oa_location`, depois `locations`). `None` sem PDF aberto ou se o
+    /// trabalho devolvido não for o do DOI pedido. O DOI vai no caminho, codificado: `,` e `|` não viram filtro.
     pub fn pdf_url(&self, doi: &str) -> Result<Option<String>, PortError> {
-        let query = vec![
-            ("filter".to_string(), format!("doi:{doi}")),
-            ("select".to_string(), "best_oa_location,locations".to_string()),
-            ("per-page".to_string(), "1".to_string()),
-        ];
-        let Some(data) = self.http.get_json(&self.base_url, query)? else {
+        let url = format!("{}/doi:{}", self.base_url.trim_end_matches('/'), encode_path(doi));
+        let query = vec![("select".to_string(), "doi,best_oa_location,locations".to_string())];
+        let Some(work) = self.http.get_json(&url, query)? else {
             return Ok(None);
         };
-        Ok(data["results"].as_array().and_then(|r| r.first()).and_then(pick_pdf_url))
+        let returned = work["doi"].as_str().unwrap_or("");
+        let returned = returned.strip_prefix("https://doi.org/").unwrap_or(returned);
+        if !returned.eq_ignore_ascii_case(doi) {
+            return Ok(None);
+        }
+        Ok(pick_pdf_url(&work))
     }
+}
+
+/// Codifica um segmento de caminho, mantendo só os caracteres não reservados e `/` (parte de todo DOI).
+fn encode_path(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 /// O host de uma URL `https://host[:443]/...`, sem usuário; `None` se a forma não for essa.

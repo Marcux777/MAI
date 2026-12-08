@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gtk4 as gtk;
 use gtk::gio;
@@ -177,10 +178,10 @@ pub(crate) fn open(app: &Rc<App>) {
         say_lookup("Buscando…");
         search.set_sensitive(false);
         term.set_sensitive(false);
-        let online = app.online();
+        let online = app.enrich.online_flag();
         let (search, found, say) = (search.clone(), Rc::clone(&found_slot), say_lookup.clone());
         app.background(async move {
-            let answer = gio::spawn_blocking(move || lookup_work(&id, online)).await;
+            let answer = gio::spawn_blocking(move || lookup_work(&id, &online)).await;
             search.set_sensitive(true);
             term.set_sensitive(true);
             match answer {
@@ -267,9 +268,10 @@ async fn fetch_pdf(
 ) -> Option<(String, String)> {
     let saved = "Artigo cadastrado sem arquivo".to_owned();
     say("Procurando o PDF aberto…");
-    let online = app.online();
-    let work_id = work.id.clone();
-    let source = gio::spawn_blocking(move || find_open_pdf(&work_id, online)).await;
+    // A chave viva: desligar a busca online em Dados interrompe a consulta e o download em curso.
+    let online = app.enrich.online_flag();
+    let (work_id, flag) = (work.id.clone(), Arc::clone(&online));
+    let source = gio::spawn_blocking(move || find_open_pdf(&work_id, &flag)).await;
     let mut url = match source {
         Ok(Ok(PdfSource::Url(url))) => url,
         Ok(Ok(PdfSource::NoPdf)) => return Some((saved, "O OpenAlex não conhece um PDF aberto direto para esse DOI.".into())),
@@ -289,8 +291,8 @@ async fn fetch_pdf(
     }
     loop {
         say("Baixando o PDF…");
-        let (library, target) = (library.clone(), url.clone());
-        let attached = gio::spawn_blocking(move || library.attach_pdf(id, &open_download(online), &target)).await;
+        let (library, target, flag) = (library.clone(), url.clone(), Arc::clone(&online));
+        let attached = gio::spawn_blocking(move || library.attach_pdf(id, &open_download(&flag), &target)).await;
         match attached {
             Ok(Ok(AttachOutcome::Attached)) => return None,
             Ok(Ok(AttachOutcome::SameFile(owner))) => {

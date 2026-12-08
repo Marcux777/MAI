@@ -185,14 +185,17 @@ dispensado, porque o fluxo é sequencial e de uma tarefa por vez, sem estado con
   - **Título:** palavras com maiúscula depois da primeira letra (`BERT`, `DNA`, `iPhone`) ficam entre
     chaves, para os estilos não as rebaixarem.
 - **DB-10 (escape):** o valor de um campo nunca abre nem fecha uma entrada.
-  - `\` vira `\textbackslash{}`. `{` e `}` viram `\{` e `\}`. `& % $ # _` levam `\` na frente.
-    `~` vira `\textasciitilde{}` e `^` vira `\textasciicircum{}`.
-  - Exceção: em `doi` e `url`, só `\`, `{`, `}` e `%` são escapados.
+  - `\` vira `\textbackslash{}`. `{` vira `\textbraceleft{}` e `}` vira `\textbraceright{}`: o BibTeX
+    clássico conta toda chave, mesmo depois de `\`, então `\}` fecharia o campo. `& % $ # _` levam `\`
+    na frente. `~` vira `\textasciitilde{}` e `^` vira `\textasciicircum{}`.
+  - Exceção: em `doi` e `url`, lidos literalmente pelos estilos, `\`, `{` e `}` são removidos e só `%`
+    é escapado.
   - Caracteres de controle e os separadores e marcas de direção do Unicode (U+2028, U+2029, U+200E,
     U+200F, U+202A–U+202E, U+2066–U+2069) viram espaço.
   - O resto do não-ASCII fica em UTF-8.
   - Teste de propriedade: para quaisquer campos, o texto inteiro tem exatamente um `@` no início de
-    linha por entrada, chaves balanceadas em cada entrada, e nenhum valor fecha a entrada antes do fim.
+    linha por entrada, chaves balanceadas em cada entrada (contando todas, como o BibTeX), e nenhum valor
+    fecha a entrada antes do fim.
 
 ## Fora do escopo
 

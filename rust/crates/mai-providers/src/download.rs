@@ -31,8 +31,8 @@ pub const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_REDIRECTS: usize = 5;
 const PDF_MAGIC: &[u8] = b"%PDF-";
 
-/// Falha do download: só o tipo e o host.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Falha do download: só o tipo e o host (o `Debug` também omite o endereço do salto).
+#[derive(Clone, PartialEq, Eq)]
 pub enum DownloadError {
     /// URL fora da forma aceita (esquema, porta, credencial ou host).
     BadUrl,
@@ -65,6 +65,24 @@ impl fmt::Display for DownloadError {
             Self::TooLarge(host) => write!(f, "o arquivo de {host} passa de {} MB", MAX_PDF_BYTES / (1024 * 1024)),
             Self::NotPdf(host) => write!(f, "{host} entregou uma página, não um PDF"),
             Self::Write => write!(f, "não foi possível gravar o arquivo"),
+        }
+    }
+}
+
+impl fmt::Debug for DownloadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BadUrl => f.write_str("BadUrl"),
+            Self::PrivateAddress(host) => f.debug_tuple("PrivateAddress").field(host).finish(),
+            Self::Redirect { from, to, .. } => f.debug_struct("Redirect").field("from", from).field("to", to).finish_non_exhaustive(),
+            Self::TooManyRedirects(host) => f.debug_tuple("TooManyRedirects").field(host).finish(),
+            Self::Offline => f.write_str("Offline"),
+            Self::Timeout(host) => f.debug_tuple("Timeout").field(host).finish(),
+            Self::Network(host) => f.debug_tuple("Network").field(host).finish(),
+            Self::Status(code, host) => f.debug_tuple("Status").field(code).field(host).finish(),
+            Self::TooLarge(host) => f.debug_tuple("TooLarge").field(host).finish(),
+            Self::NotPdf(host) => f.debug_tuple("NotPdf").field(host).finish(),
+            Self::Write => f.write_str("Write"),
         }
     }
 }
@@ -178,6 +196,7 @@ impl OpenDownload {
         let test_origin = self.test_origin();
         let policy = Policy::custom(move |attempt| {
             let hop_host = check_url(attempt.url(), test_origin);
+            // `previous` traz o pedido inicial e os saltos já feitos: `>` permite exatamente MAX_REDIRECTS saltos.
             if attempt.previous().len() > MAX_REDIRECTS {
                 attempt.error("too many redirects")
             } else {
@@ -216,7 +235,7 @@ impl OpenDownload {
             .map_err(|e| classify(&e, &host))?;
         let final_host = check_url(response.url(), self.test_origin()).unwrap_or_else(|_| host.clone());
         let status = response.status();
-        if status.is_redirection() {
+        if matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
             let location = response.headers().get(LOCATION).and_then(|v| v.to_str().ok()).ok_or(DownloadError::Status(status.as_u16(), final_host.clone()))?;
             let next = response.url().join(location).map_err(|_| DownloadError::BadUrl)?;
             let to = check_url(&next, self.test_origin())?;
@@ -413,6 +432,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn db5c_at_most_five_same_host_hops() {
+        let server = MockServer::start().await;
+        for i in 0..6 {
+            Mock::given(method("GET"))
+                .and(path(format!("/r{i}")))
+                .respond_with(ResponseTemplate::new(302).insert_header("location", format!("/r{}", i + 1)))
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("GET")).and(path("/r6")).respond_with(ResponseTemplate::new(200).set_body_bytes(pdf_body(100))).mount(&server).await;
+        // r1 → r6: cinco saltos, aceito. r0 → r6: seis, recusado.
+        assert_eq!(run(format!("{}/r1", server.uri()), true).await.0, Ok(100));
+        assert_eq!(run(format!("{}/r0", server.uri()), true).await.0, Err(DownloadError::TooManyRedirects("127.0.0.1".into())));
+    }
+
+    /// Um corpo que desliga o modo online depois do primeiro pedaço.
+    struct FlipAfterFirst {
+        online: Arc<AtomicBool>,
+        sent: bool,
+    }
+
+    impl Read for FlipAfterFirst {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.sent {
+                buf[..4].copy_from_slice(b"more");
+                return Ok(4);
+            }
+            self.sent = true;
+            self.online.store(false, Ordering::SeqCst);
+            buf[..9].copy_from_slice(b"%PDF-1.7\n");
+            Ok(9)
+        }
+    }
+
+    #[test]
+    fn db5h_going_offline_mid_body_stops_the_download() {
+        let online = Arc::new(AtomicBool::new(true));
+        let client = OpenDownload::for_test(Arc::clone(&online));
+        let mut out = Vec::new();
+        let body = FlipAfterFirst { online, sent: false };
+        assert_eq!(client.copy_body(body, &mut out, "h", Instant::now()), Err(DownloadError::Offline));
+        assert_eq!(out, b"%PDF-1.7\n", "nada depois da troca é gravado");
+    }
+
+    #[tokio::test]
     async fn db5_status_and_offline() {
         let server = MockServer::start().await;
         Mock::given(method("GET")).respond_with(ResponseTemplate::new(403)).mount(&server).await;
@@ -427,5 +491,6 @@ mod tests {
     fn errors_never_carry_the_url() {
         let e = DownloadError::Redirect { from: "a.org".into(), to: "b.org".into(), url: "https://b.org/segredo?x=1".into() };
         assert!(!e.to_string().contains("segredo"));
+        assert!(!format!("{e:?}").contains("segredo"));
     }
 }

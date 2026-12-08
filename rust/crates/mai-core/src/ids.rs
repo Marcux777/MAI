@@ -153,7 +153,8 @@ impl WorkId {
 
 fn arxiv_version(raw: &str) -> Option<u32> {
     let (head, version) = raw.rsplit_once(['v', 'V'])?;
-    (digits(version, 1..=3) && head.ends_with(|c: char| c.is_ascii_digit())).then(|| version.parse().ok())?
+    // `v0` não existe no arXiv: a URL do PDF daria 404.
+    (digits(version, 1..=3) && head.ends_with(|c: char| c.is_ascii_digit())).then(|| version.parse().ok().filter(|&v: &u32| v >= 1))?
 }
 
 /// DOI ou arXiv, com prefixo, versão ou URL (DB-1). `None` para o resto.
@@ -166,7 +167,8 @@ pub fn parse_work_id(raw: &str) -> Option<WorkId> {
             arxiv_text = Some(rest.strip_suffix(".pdf").unwrap_or(rest));
         }
     }
-    if arxiv_text.is_none() && !text.starts_with("10.") && strip_prefix_ci(text, DOI_PREFIX).is_none() && !text.contains("doi.org/") {
+    // Tudo o que `normalize_doi` aceita (inclusive `urn:doi:`) é DOI; o resto é tentado como arXiv.
+    if arxiv_text.is_none() && normalize_doi(text).is_none() {
         arxiv_text = Some(text);
     }
     if let Some(candidate) = arxiv_text {
@@ -197,6 +199,8 @@ mod tests {
         assert_eq!(parse_work_id("doi:10.1038/nature12373"), doi("10.1038/nature12373"));
         assert_eq!(parse_work_id("https://doi.org/10.1038/nature12373"), doi("10.1038/nature12373"));
         assert_eq!(parse_work_id("https://dx.doi.org/10.1038/nature12373"), doi("10.1038/nature12373"));
+        assert_eq!(parse_work_id("urn:doi:10.1038/nature12373"), doi("10.1038/nature12373"));
+        assert_eq!(parse_work_id("arXiv:1706.03762v0"), arxiv("1706.03762", None));
         assert_eq!(parse_work_id("1706.03762"), arxiv("1706.03762", None));
         assert_eq!(parse_work_id("arXiv:1706.03762v5"), arxiv("1706.03762", Some(5)));
         assert_eq!(parse_work_id("https://arxiv.org/abs/2401.12345v2"), arxiv("2401.12345", Some(2)));

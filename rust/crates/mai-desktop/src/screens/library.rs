@@ -44,13 +44,28 @@ fn grid(app: &Rc<App>, books: Vec<&Book>, count: Option<gtk::Label>) -> gtk::Wid
         let Some(book) = by_id.get(key.string().as_str()) else { return };
         let cell = vbox(6);
         cell.set_halign(gtk::Align::Center);
-        cell.append(&widgets::card(&app, book));
+        let mark = count.as_ref().map(|_| gtk::CheckButton::with_label("Marcar"));
+        let card = match &mark {
+            // No modo "Selecionar" o clique no cartão marca ou desmarca, sem abrir a ficha (DB-7).
+            Some(mark) => {
+                let mark = mark.downgrade();
+                let card = widgets::card_with(&app, book, move || {
+                    if let Some(mark) = mark.upgrade() {
+                        mark.set_active(!mark.is_active());
+                    }
+                });
+                card.set_tooltip_text(Some(&format!("{}\nClique: marcar ou desmarcar", book.title)));
+                card.update_property(&[gtk::accessible::Property::Description("Marca ou desmarca o item para exportar.")]);
+                card
+            }
+            None => widgets::card(&app, book),
+        };
+        cell.append(&card);
         let text = core::caption_with_fallback(book, app.status_label(book));
         let caption = label(&text, &["muted", "small", "strong"]);
         caption.set_max_width_chars(1);
         cell.append(&caption);
-        if let Some(count) = &count {
-            let mark = gtk::CheckButton::with_label("Marcar");
+        if let (Some(count), Some(mark)) = (&count, mark) {
             mark.set_halign(gtk::Align::Center);
             mark.add_css_class("select-mark");
             mark.update_property(&[gtk::accessible::Property::Label(&format!("Marcar {}", book.title))]);
