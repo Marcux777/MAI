@@ -44,8 +44,11 @@ fn main() -> glib::ExitCode {
             window.present();
             return;
         }
+        // Ícone do tema com o nome do app id (packaging/br.local.mai.desktop e packaging/logo).
+        gtk::Window::set_default_icon_name("br.local.mai");
         let window = gtk::ApplicationWindow::builder()
             .application(application)
+            .icon_name("br.local.mai")
             .default_width(1180)
             .default_height(860)
             .build();
