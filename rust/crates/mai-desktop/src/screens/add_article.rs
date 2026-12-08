@@ -268,7 +268,7 @@ async fn fetch_pdf(
 ) -> Option<(String, String)> {
     let saved = "Artigo cadastrado sem arquivo".to_owned();
     say("Procurando o PDF aberto…");
-    // A chave viva: desligar a busca online em Dados interrompe a consulta e o download em curso.
+    // A chave viva: desligar a busca online em Dados impede novos pedidos e para o download no próximo pedaço.
     let online = app.enrich.online_flag();
     let (work_id, flag) = (work.id.clone(), Arc::clone(&online));
     let source = gio::spawn_blocking(move || find_open_pdf(&work_id, &flag)).await;

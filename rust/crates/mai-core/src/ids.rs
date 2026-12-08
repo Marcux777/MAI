@@ -235,4 +235,28 @@ mod tests {
         assert_eq!(isbn_of(&list[..1]), None);
         assert_eq!(isbn_of(&list).as_deref(), Some("9780306406157"));
     }
+
+    proptest::proptest! {
+        /// DB-1: todo DOI bem formado, em qualquer das formas aceitas, vira o mesmo DOI em minúsculas;
+        /// nada faz o parser entrar em pânico.
+        #[test]
+        fn db1_doi_forms_agree(registrant in "[0-9]{4,9}", suffix in "[A-Za-z0-9._;()/:<>-]{1,40}", junk in any_string()) {
+            let doi = format!("10.{registrant}/{suffix}");
+            proptest::prop_assume!(!suffix.split('/').any(|p| p == "." || p == ".."));
+            proptest::prop_assume!(!suffix.ends_with(['.', ',', ';', ':', ')', '>']));
+            let want = normalize_doi(&doi);
+            proptest::prop_assume!(want.is_some());
+            for form in [doi.clone(), format!("doi:{doi}"), format!("https://doi.org/{doi}"), format!("urn:doi:{doi}")] {
+                let got = parse_work_id(&form);
+                if !want.as_deref().unwrap().starts_with("10.48550/arxiv.") {
+                    proptest::prop_assert_eq!(got, Some(WorkId::Doi(want.clone().unwrap())), "{}", form);
+                }
+            }
+            let _ = parse_work_id(&junk);
+        }
+    }
+
+    fn any_string() -> impl proptest::strategy::Strategy<Value = String> {
+        proptest::prelude::any::<String>()
+    }
 }

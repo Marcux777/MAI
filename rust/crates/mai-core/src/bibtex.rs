@@ -376,30 +376,48 @@ mod tests {
         out
     }
 
+    /// Valores densos em metacaracteres do BibTeX, além de qualquer texto.
+    fn nasty() -> impl Strategy<Value = String> {
+        prop_oneof!["[{}\\\\,@%\"=#~^&$_ aZ\n]{0,24}", any::<String>()]
+    }
+
     proptest! {
         #[test]
         fn db10_no_field_value_breaks_the_entry(
-            title in any::<String>(), author in any::<String>(), journal in any::<String>(), page in any::<String>(), doi in any::<String>(), publisher in any::<String>(),
+            title in nasty(), author in nasty(), journal in nasty(), page in nasty(), doi in nasty(), publisher in nasty(),
         ) {
             let json = serde_json::json!({
                 "type": "article-journal", "title": title, "author": [{"family": author, "given": author}, {"literal": author}],
-                "container-title": journal, "page": page, "DOI": doi, "publisher": publisher,
+                "container-title": journal, "page": page, "DOI": doi, "publisher": publisher, "volume": page, "issue": journal,
+                "issued": {"date-parts": [[2020, 5]]},
             });
             let refs = vec![
                 BibRef { key: "a1".into(), item_type: "article-journal".into(), csl_json: Some(json.to_string()), title: title.clone(), ..Default::default() },
-                BibRef { key: "b2".into(), item_type: "book".into(), title: title.clone(), authors: vec![author.clone()], publisher: Some(publisher.clone()), arxiv: Some(doi.clone()), ..Default::default() },
+                BibRef { key: "b2".into(), item_type: "book".into(), title: title.clone(), authors: vec![author.clone()], publisher: Some(publisher.clone()), isbn: Some(page.clone()), ..Default::default() },
+                BibRef { key: "c3".into(), item_type: "article".into(), title: title.clone(), authors: vec![author.clone()], year: Some(2024), arxiv: Some(doi.clone()), doi: Some(doi.clone()), ..Default::default() },
             ];
             let text = entries(&refs).text;
             // Um `@` no começo de linha por entrada.
-            prop_assert_eq!(text.lines().filter(|l| l.starts_with('@')).count(), 2);
+            prop_assert_eq!(text.lines().filter(|l| l.starts_with('@')).count(), 3);
             for chunk in text.split("\n\n") {
-                let d = depths(chunk);
-                // A entrada só volta ao nível zero no último `}`; nenhum valor fecha antes.
-                let last = chunk.trim_end().chars().count() - 1;
-                prop_assert_eq!(d[last], 0);
-                let open = chunk.find('{').unwrap();
-                let open_chars = chunk[..open].chars().count();
-                prop_assert!(d[open_chars..last].iter().all(|&x| x >= 1), "{}", chunk);
+                let lines: Vec<&str> = chunk.trim_end().lines().collect();
+                prop_assert!(lines.len() >= 2 && lines[lines.len() - 1] == "}", "{}", chunk);
+                // Cada linha de campo é `  nome = valor`, começa e termina na profundidade 1 (dentro da entrada)
+                // e o valor nunca volta à profundidade 1 antes do fim da linha: nenhum valor abre outro campo.
+                for line in &lines[1..lines.len() - 1] {
+                    let (name, value) = line.trim_start().split_once(" = ").unwrap_or(("", ""));
+                    prop_assert!(line.starts_with("  ") && !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphabetic()), "{}", line);
+                    let value = value.strip_suffix(',').unwrap_or(value);
+                    if value.starts_with('{') {
+                        let d = depths(value);
+                        prop_assert_eq!(*d.last().unwrap(), 0, "{}", line);
+                        prop_assert!(d[..d.len() - 1].iter().all(|&x| x >= 1), "{}", line);
+                    } else {
+                        prop_assert!(value.bytes().all(|b| b.is_ascii_alphanumeric()), "{}", line);
+                    }
+                }
+                let all = depths(chunk.trim_end());
+                prop_assert_eq!(*all.last().unwrap(), 0);
             }
         }
     }

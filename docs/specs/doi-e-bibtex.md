@@ -102,7 +102,8 @@ dispensado, porque o fluxo é sequencial e de uma tarefa por vez, sem estado con
     - (f) Os primeiros bytes são `%PDF-`. Se não forem: "o site entregou uma página, não um PDF". Isso
       só separa HTML de PDF e não valida o conteúdo.
     - (g) Sem cookies e sem `Referer`. User-Agent `MAI`, sem versão.
-    - (h) A MAI ficar offline durante o corpo interrompe o download.
+    - (h) A MAI ficar offline durante o corpo interrompe o download no próximo pedaço lido; uma conexão
+      parada só cai no teto de 60 s de (e).
     - Erros mostram o tipo da falha e o host, nunca a URL.
   - **Teste.** O cliente recebe a política (portas, esquemas, resolvedor) num valor. Os testes do próprio
     crate trocam a política por `cfg(test)` para falar com o `wiremock` em `127.0.0.1`. O caminho de
@@ -220,3 +221,11 @@ dispensado, porque o fluxo é sequencial e de uma tarefa por vez, sem estado con
 | DB-8 | Escrita atômica: falha não apaga o anterior; link simbólico recusado; chaves criadas |
 | DB-9, DB-10 | Golden de uma entrada de cada tipo e queda para `@misc`; propriedade de DB-10; compilação real de um `.tex` com `bibtex` |
 | Rede real | Manual, fora do `verify-project` offline: arXiv `1706.03762` e um DOI com PDF aberto |
+
+Em aberto (8/12/2026), ainda sem teste automático:
+- DB-4: o ramo "plugin desligado". Hoje nenhuma preferência de Dados desliga o OpenAlex (`enabled(&[])`), então
+  o ramo não é alcançável pela interface.
+- DB-6: falha de `publish` depois da linha gravada (a retirada da linha só tem leitura de código).
+- DB-9: golden por tipo além de `@inproceedings`; os demais tipos são conferidos por trecho.
+- DB-5(h): o corte offline durante o corpo tem teste de unidade (`copy_body`); a ligação ao interruptor do
+  desktop só foi conferida por leitura.

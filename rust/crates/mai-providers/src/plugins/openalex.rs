@@ -113,6 +113,11 @@ impl OaPdfLocator {
     /// O primeiro `pdf_url` aberto (`best_oa_location`, depois `locations`). `None` sem PDF aberto ou se o
     /// trabalho devolvido não for o do DOI pedido. O DOI vai no caminho, codificado: `,` e `|` não viram filtro.
     pub fn pdf_url(&self, doi: &str) -> Result<Option<String>, PortError> {
+        // Só um DOI válido (sem `.`/`..` nem `?#%\\`) vira caminho, qualquer que seja o chamador.
+        let Some(doi) = mai_core::ids::normalize_doi(doi) else {
+            return Err(PortError::InvalidInput("DOI inválido".into()));
+        };
+        let doi = doi.as_str();
         let url = format!("{}/doi:{}", self.base_url.trim_end_matches('/'), encode_path(doi));
         let query = vec![("select".to_string(), "doi,best_oa_location,locations".to_string())];
         let Some(work) = self.http.get_json(&url, query)? else {

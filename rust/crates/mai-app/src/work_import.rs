@@ -73,7 +73,8 @@ impl PdfFetcher for OpenDownload {
     }
 }
 
-/// O baixador de verdade, ligado à chave viva do modo online: desligá-la interrompe o corpo em curso.
+/// O baixador de verdade, ligado à chave viva do modo online: desligada, nada novo é pedido e o corpo para
+/// no próximo pedaço; uma conexão parada só cai no teto de 60 s.
 pub fn open_download(online: &Arc<AtomicBool>) -> OpenDownload {
     OpenDownload::new(Arc::clone(online))
 }
@@ -96,7 +97,11 @@ pub fn lookup_work(id: &WorkId, online: &Arc<AtomicBool>) -> Result<WorkMatch, A
     if !online.load(Ordering::SeqCst) {
         return Err(AppError::Offline);
     }
-    lookup_work_with(&strict_config(online), id)
+    match lookup_work_with(&strict_config(online), id) {
+        // Desligada no meio da consulta: a falha é por estar offline, não do catálogo.
+        Err(AppError::CatalogLookup) if !online.load(Ordering::SeqCst) => Err(AppError::Offline),
+        other => other,
+    }
 }
 
 pub(crate) fn lookup_work_with(config: &ProviderConfig, id: &WorkId) -> Result<WorkMatch, AppError> {
@@ -415,6 +420,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn db2_crossref_first_then_datacite() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let crossref = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"message": {
+                "title": ["Filas de prioridade"], "DOI": "10.1000/cr", "type": "journal-article",
+                "author": [{"given": "Ana", "family": "Silva"}], "container-title": ["Revista X"],
+            }})))
+            .mount(&crossref)
+            .await;
+        let datacite = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": {"attributes": {
+                "doi": "10.1000/dc", "titles": [{"title": "Conjunto de dados"}], "creators": [{"name": "Grupo Y"}],
+                "publicationYear": 2020, "types": {"resourceTypeGeneral": "Dataset"},
+            }}})))
+            .mount(&datacite)
+            .await;
+        let empty = MockServer::start().await;
+        Mock::given(method("GET")).respond_with(ResponseTemplate::new(404)).mount(&empty).await;
+        let config = |cr: String, dc: String| ProviderConfig {
+            crossref_base_url: format!("{cr}/works"),
+            datacite_base_url: format!("{dc}/dois"),
+            ..ProviderConfig::default()
+        };
+        let both = config(crossref.uri(), datacite.uri());
+        let only_datacite = config(empty.uri(), datacite.uri());
+        let (from_crossref, from_datacite) = tokio::task::spawn_blocking(move || {
+            (
+                lookup_work_with(&both, &parse_work("10.1000/cr").unwrap()),
+                lookup_work_with(&only_datacite, &parse_work("10.1000/dc").unwrap()),
+            )
+        })
+        .await
+        .unwrap();
+        let cr = from_crossref.unwrap();
+        assert_eq!((cr.source, cr.title.as_str(), cr.authors.as_slice()), ("Crossref", "Filas de prioridade", &["Ana Silva".to_string()][..]));
+        assert_eq!(datacite.received_requests().await.unwrap().len(), 1, "o DataCite só é consultado sem resposta útil do Crossref");
+        let dc = from_datacite.unwrap();
+        assert_eq!((dc.source, dc.title.as_str(), dc.year), ("DataCite", "Conjunto de dados", Some(2020)));
+    }
+
+    #[tokio::test]
     async fn db2_unknown_differs_from_unavailable() {
         use wiremock::matchers::method;
         use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -495,6 +544,18 @@ mod tests {
         // Itens que não existem mais não substituem o arquivo por um vazio.
         assert!(matches!(library.export_bibtex(&[999_999], &dest), Err(AppError::Export(_))));
         assert_eq!(fs::read_to_string(&dest).unwrap(), text);
+        // Falha de escrita (pasta sem permissão) não toca o arquivo anterior nem deixa temporário.
+        let locked = tmp.path().join("travada");
+        fs::create_dir(&locked).unwrap();
+        let kept = locked.join("refs.bib");
+        fs::write(&kept, "anterior").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+        let denied = library.export_bibtex(&[book], &kept);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        if denied.is_err() {
+            assert_eq!(fs::read_to_string(&kept).unwrap(), "anterior");
+            assert_eq!(fs::read_dir(&locked).unwrap().count(), 1);
+        }
         // O modo do arquivo anterior é mantido.
         fs::set_permissions(&dest, fs::Permissions::from_mode(0o600)).unwrap();
         library.export_bibtex(&[book], &dest).unwrap();

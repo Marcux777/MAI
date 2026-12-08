@@ -3,6 +3,7 @@
 
 use mai_core::bibtex::BibRef;
 use mai_core::csl::citation_key_base;
+use mai_core::matching::UNKNOWN_AUTHOR;
 use mai_core::ports::PortError;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -73,11 +74,16 @@ pub fn detach_file_tx(conn: &Connection, path: &str) -> Result<(), PortError> {
     Ok(())
 }
 
+/// O marcador de autor ausente ("Desconhecido") não é autor: não vai para a chave nem para o `.bib`.
+fn real_author(name: &str) -> bool {
+    !name.trim().is_empty() && !name.trim().eq_ignore_ascii_case(UNKNOWN_AUTHOR)
+}
+
 fn first_author(conn: &Connection, edition_id: i64) -> Result<Option<String>, PortError> {
     conn.query_row(
         "SELECT a.name FROM edition e JOIN work_author wa ON wa.work_id = e.work_id JOIN author a ON a.id = wa.author_id
-         WHERE e.id = ?1 ORDER BY a.id LIMIT 1",
-        params![edition_id],
+         WHERE e.id = ?1 AND trim(a.name) <> '' AND lower(trim(a.name)) <> lower(?2) ORDER BY a.id LIMIT 1",
+        params![edition_id, UNKNOWN_AUTHOR],
         |r| r.get(0),
     )
     .optional()
@@ -152,7 +158,8 @@ pub fn bib_refs_conn(conn: &Connection, ids: &[i64]) -> Result<Vec<BibRef>, Port
             };
             slot.get_or_insert(value);
         }
-        r.authors = authors.query_map(params![id], |row| row.get(0)).map_err(storage)?.collect::<Result<_, _>>().map_err(storage)?;
+        let names: Vec<String> = authors.query_map(params![id], |row| row.get(0)).map_err(storage)?.collect::<Result<_, _>>().map_err(storage)?;
+        r.authors = names.into_iter().filter(|n| real_author(n)).collect();
         out.push(r);
     }
     Ok(out)
@@ -191,6 +198,22 @@ mod tests {
         assert_eq!(refs[0].isbn.as_deref(), Some("9788535910663"));
         assert_eq!(refs[0].arxiv.as_deref(), Some("2401.12345"));
         assert_eq!(edition_ids_by_arxiv_conn(&conn, "2401.12345").unwrap(), [1]);
+    }
+
+    #[test]
+    fn placeholder_author_is_not_an_author() {
+        let conn = db();
+        conn.execute_batch(
+            "INSERT INTO work(id, title) VALUES (1, 'Guia prático');
+             INSERT INTO edition(id, work_id, title, pub_year) VALUES (1, 1, 'Guia prático', 2020);
+             INSERT INTO author(id, name) VALUES (1, 'Desconhecido');
+             INSERT INTO work_author(work_id, author_id) VALUES (1, 1);",
+        )
+        .unwrap();
+        ensure_key_from_edition_tx(&conn, 1).unwrap();
+        let refs = bib_refs_conn(&conn, &[1]).unwrap();
+        assert!(refs[0].authors.is_empty());
+        assert!(!refs[0].key.contains("desconhecido"), "{}", refs[0].key);
     }
 
     #[test]
