@@ -179,7 +179,7 @@ impl App {
 
         let topbar = classed(hbox(6), &["topbar"]);
         let brand = hbox(10);
-        let logo = classed(gtk::Label::new(Some("◆")), &["logo"]);
+        let logo = widgets::logo();
         logo.set_valign(gtk::Align::Center);
         brand.append(&logo);
         brand.append(&classed(gtk::Label::new(Some("MAI")), &["brand"]));
