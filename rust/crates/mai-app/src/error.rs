@@ -88,7 +88,7 @@ impl AppError {
             Self::BookInput(message) => (*message).into(),
             Self::DuplicateIsbn => "Já existe uma edição com esse ISBN no seu acervo.".into(),
             Self::DuplicateDoi => "Já existe uma edição com esse DOI no seu acervo.".into(),
-            Self::CatalogLookup => "A busca online está indisponível. Você pode cadastrar manualmente.".into(),
+            Self::CatalogLookup => "Os catálogos não responderam agora. Tente de novo em instantes ou cadastre manualmente.".into(),
             Self::NotFound => "Livro não encontrado.".into(),
             Self::ShelfNameRequired => "Informe o nome da estante.".into(),
             Self::ShelfNameTaken => "Já existe uma estante com esse nome neste nível.".into(),

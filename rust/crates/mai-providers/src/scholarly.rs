@@ -60,7 +60,7 @@ pub fn candidate_description(candidate: &Candidate) -> Option<String> {
     let payload: Value = serde_json::from_str(candidate.payload_json.as_deref()?).ok()?;
     let text = match candidate.source.as_str() {
         "google_books" => payload["volumeInfo"]["description"].as_str()?.to_string(),
-        "datacite" => payload["description"].as_str()?.to_string(),
+        "datacite" | "openlibrary" => payload["description"].as_str()?.to_string(),
         // O resumo do Crossref vem em XML (JATS): saem as marcas.
         "crossref" => {
             let mut inside_tag = false;

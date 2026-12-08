@@ -7,6 +7,30 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-08
+
+### Added
+- A página do livro avisa quando ele parece o mesmo livro que outro do acervo (mesmo título e primeiro autor) e
+  oferece "Comparar e mesclar".
+- Sinopse do Open Library (da edição ou, se ela não tiver, da obra) na consulta por ISBN; a importação passa a
+  gravar a sinopse do resultado escolhido, sem trocar a que já existe.
+
+### Changed
+- O OpenAlex passa a ser o primeiro plugin nativo, pelo contrato de plugins (SPEC-PLG-1); o comportamento visível é
+  o mesmo.
+- A estante recarrega a cada livro importado, sem esperar o fim do lote.
+- O painel "Tarefas" da tela Dados vira "Tarefas do servidor" e diz que as importações da janela aparecem na barra
+  de baixo.
+
+### Fixed
+- Capas indicadas pelos catálogos são baixadas depois da importação, da busca automática e da revisão (antes só o
+  endereço era gravado).
+- Editora e páginas vêm da ficha da edição no Open Library (`/isbn/{isbn}.json`), não da obra.
+- Idioma do Open Library gravado em duas letras ("en", não "eng").
+- "Adicionar livro" guarda o ano do resultado escolhido; editora, páginas e idioma quando a busca foi por ISBN.
+- Sem chave do Google Books, a busca manual não diz mais "Busca online indisponível" quando o Open Library responde.
+- "1 página" no singular; "Nada para revisar" só com a fila de revisão vazia.
+
 ## [0.5.1] - 2026-12-07
 
 ### Added

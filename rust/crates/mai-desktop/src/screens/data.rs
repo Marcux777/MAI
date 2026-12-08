@@ -145,9 +145,15 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     import.append(&pick);
     import.append(&label("Também dá para arrastar os arquivos para a janela.", &["muted", "small"]));
 
-    let tasks = panel("Tarefas recentes");
+    // A fila de tarefas é a do servidor e do vigia de pastas; a importação por esta janela não passa por ela
+    // (QA F6: "Nenhuma tarefa registrada" logo depois de importar parecia erro).
+    let tasks = panel("Tarefas do servidor");
     if snapshot.tasks.is_empty() {
-        tasks.append(&label("Nenhuma tarefa registrada.", &["muted"]));
+        tasks.append(&label(
+            "Nenhuma tarefa do servidor ou do vigia de pastas. As importações feitas nesta janela aparecem na barra \
+             de baixo.",
+            &["muted"],
+        ));
     }
     for task in &snapshot.tasks {
         let when = task.created_at.clone().unwrap_or_default();
@@ -259,7 +265,9 @@ fn review_panel(app: &Rc<App>) -> gtk::Box {
     let count = app.state.borrow().review_pending;
     let panel = panel(texts.title);
     panel.set_widget_name("review-panel");
-    panel.append(&label(texts.empty, &["muted"]));
+    if count == 0 {
+        panel.append(&label(texts.empty, &["muted"]));
+    }
     let handle = Rc::clone(app);
     let open = button(&review_words::pending_label(app.language(), count), &["primary"], move || super::review::open(&handle));
     open.set_widget_name("open-review");

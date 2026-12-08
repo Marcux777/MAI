@@ -17,6 +17,8 @@ use crate::app::App;
 use crate::widgets::{self, classed, hbox, label, vbox};
 
 const BATCH: usize = 10;
+/// Capas por lote: cada uma pode levar até 10 s.
+const COVER_BATCH: usize = 5;
 
 /// Uma passada sobre o acervo aberto.
 #[derive(Clone, Default)]
@@ -45,6 +47,28 @@ impl App {
         self.background(async move {
             work.await;
             app.metadata_jobs.set(app.metadata_jobs.get() - 1);
+        });
+    }
+
+    /// Baixa, em lotes pequenos, as capas que os provedores indicaram e que ainda não estão no acervo. A tela
+    /// recarrega a cada lote com capa nova; um lote cheio puxa o seguinte.
+    pub(crate) fn fetch_covers(self: &Rc<Self>) {
+        let Some(library) = self.library() else { return };
+        if !self.online() {
+            return;
+        }
+        let session = Arc::clone(&self.enrich);
+        let app = Rc::clone(self);
+        self.background(async move {
+            let saved = gio::spawn_blocking(move || library.download_missing_covers(&session, COVER_BATCH))
+                .await
+                .unwrap_or(0);
+            if saved > 0 {
+                app.refresh();
+            }
+            if saved == COVER_BATCH {
+                app.fetch_covers();
+            }
         });
     }
 
@@ -104,6 +128,7 @@ impl App {
                 if changed {
                     self.refresh();
                 }
+                self.fetch_covers();
                 return;
             }
         };

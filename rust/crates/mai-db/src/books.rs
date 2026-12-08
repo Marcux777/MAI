@@ -931,6 +931,21 @@ pub fn cover_state_conn(conn: &Connection, edition_id: i64) -> Result<Option<Cov
     .map_err(|e| PortError::Storage(e.to_string()))
 }
 
+/// Edições com endereço de capa e sem arquivo de capa, as mais recentes primeiro: `(id, cover_url)`.
+pub fn editions_missing_cover_conn(conn: &Connection, limit: usize) -> Result<Vec<(i64, String)>, PortError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, cover_url FROM edition
+             WHERE cover_path IS NULL AND NULLIF(TRIM(cover_url), '') IS NOT NULL
+             ORDER BY id DESC LIMIT ?1",
+        )
+        .map_err(|e| PortError::Storage(e.to_string()))?;
+    let rows = stmt
+        .query_map(params![limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| PortError::Storage(e.to_string()))?;
+    rows.collect::<Result<_, _>>().map_err(|e| PortError::Storage(e.to_string()))
+}
+
 /// Grava (ou limpa) o `cover_path`. Devolve quantas linhas mudaram (0 se a edição não existe).
 pub fn set_cover_path_tx(conn: &Connection, edition_id: i64, path: Option<&str>) -> Result<usize, PortError> {
     conn.execute(

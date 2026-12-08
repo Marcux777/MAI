@@ -463,8 +463,13 @@ pub fn byline(book: &Book) -> String {
         parts.push(book.authors.clone());
     }
     parts.extend(book.year.map(|y| y.to_string()));
-    parts.extend(book.pages.filter(|p| *p > 0).map(|p| format!("{p} páginas")));
+    parts.extend(book.pages.filter(|p| *p > 0).map(pages_label));
     parts.join(" · ")
+}
+
+/// "1 página", "264 páginas".
+pub fn pages_label(pages: i32) -> String {
+    if pages == 1 { "1 página".into() } else { format!("{pages} páginas") }
 }
 
 mod order;
@@ -562,6 +567,9 @@ mod presentation_tests {
         b.authors.clear();
         b.pages = Some(0);
         assert_eq!(byline(&b), "2019");
+        b.pages = Some(1);
+        assert_eq!(byline(&b), "2019 · 1 página");
+        b.pages = Some(0);
         assert_eq!(shelf_status(&b), "Para ler");
         b.read = true;
         assert_eq!(shelf_status(&b), "Lido");
