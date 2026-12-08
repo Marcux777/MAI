@@ -1,5 +1,7 @@
 pub mod bookbrainz;
 pub mod covers;
+pub mod download;
+pub mod net;
 pub mod crossref;
 pub mod datacite;
 pub mod google_books;
@@ -333,6 +335,9 @@ mod scholarly_tests {
 mod plugin_tests {
     use super::*;
     use mai_core::domain::LocalMetadata;
+    use serde_json::json;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn title(text: &str) -> LocalMetadata {
         LocalMetadata { title: Some(text.into()), authors: Vec::new(), identifiers: Vec::new(), language: None, year: None, pages: None }
@@ -349,6 +354,48 @@ mod plugin_tests {
             let legacy = ["crossref", "datacite", "openlibrary", "google_books", "bookbrainz"];
             assert!(!legacy.contains(&plugin.descriptor.id), "{}", plugin.descriptor.id);
         }
+    }
+
+    /// SPEC-DB DB-4: o DOI vai no caminho, codificado; a escolha pula `pdf_url` nulo, `is_oa` falso e
+    /// resolvedores; um trabalho de outro DOI não serve.
+    #[tokio::test]
+    async fn db4_openalex_locator_picks_the_first_open_pdf() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).and(path("/works/doi:10.1038/nature12373"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "doi": "https://doi.org/10.1038/NATURE12373",
+                "best_oa_location": {"is_oa": true, "pdf_url": null, "landing_page_url": "https://pmc.example.org/x"},
+                "locations": [
+                    {"is_oa": false, "pdf_url": "https://closed.example.org/a.pdf"},
+                    {"is_oa": true, "pdf_url": "https://doi.org/10.1038/nature12373"},
+                    {"is_oa": true, "pdf_url": "http://plain.example.org/a.pdf"},
+                    {"is_oa": true, "pdf_url": "https://Repo.Example.org/b.pdf"},
+                ]
+            })))
+            .mount(&server).await;
+        // Vírgula e barra vertical vão codificadas; o trabalho devolvido é de outro DOI e é descartado.
+        Mock::given(method("GET")).and(path("/works/doi:10.1000/a%2Cb%7Cc"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "doi": "https://doi.org/10.1000/other",
+                "best_oa_location": {"is_oa": true, "pdf_url": "https://wrong.example.org/x.pdf"},
+            })))
+            .mount(&server).await;
+        let locator = plugins::oa_pdf_locator_for_test(format!("{}/works", server.uri()), server.uri());
+        let found = tokio::task::spawn_blocking(move || {
+            (locator.pdf_url("10.1038/nature12373"), locator.pdf_url("10.1000/a,b|c"), locator.pdf_url("10.1000/absent"))
+        })
+        .await
+        .unwrap();
+        assert_eq!(found.0.unwrap().as_deref(), Some("https://Repo.Example.org/b.pdf"));
+        assert_eq!(found.1.unwrap(), None, "outro DOI");
+        assert_eq!(found.2.unwrap(), None, "404 do OpenAlex é \"sem PDF\"");
+
+        let none = json!({"best_oa_location": null, "locations": [{"is_oa": true, "pdf_url": null}]});
+        assert_eq!(plugins::openalex::pick_pdf_url(&none), None);
+        let long = json!({"best_oa_location": {"is_oa": true, "pdf_url": format!("https://a.org/{}", "x".repeat(3000))}});
+        assert_eq!(plugins::openalex::pick_pdf_url(&long), None);
+        let openalex = json!({"best_oa_location": {"is_oa": true, "pdf_url": "https://content.openalex.org/x.pdf"}});
+        assert_eq!(plugins::openalex::pick_pdf_url(&openalex), None);
     }
 
     /// A política do OpenAlex é a da v0.5.1; os testes de `mai-runtime::lookup` usam este mesmo valor.
@@ -400,7 +447,7 @@ mod plugin_tests {
         let forbidden = [
             "reqwest", "std::fs", "std::net", "std::process", "std::os", "std::env", "std::{", "tokio", "ureq",
             "hyper", "libc", "mai_providers", "HttpRetryConfig", "get_json_with_retry", "unsafe", "include!",
-            "extern", "asm!", "#[path", "macro_rules!", "usestdas", "use::stdas", "usecrateas", "use::{",
+            "extern", "asm!", "#[path", "macro_rules!", "usestdas", "use::stdas", "usecrateas", "use::{", "OpenDownload", "download::",
         ];
         let allowed = ["crate::http::PluginHttp", "crate::scholarly::", "crate::ProviderConfig", "super::"];
         let mut files = 0;

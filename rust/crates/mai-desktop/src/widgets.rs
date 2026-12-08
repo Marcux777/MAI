@@ -149,6 +149,13 @@ pub fn cover(app: &Rc<App>, book: &Book, large: bool) -> gtk::Widget {
 }
 
 pub fn card(app: &Rc<App>, book: &Book) -> gtk::Button {
+    let id = book.id;
+    let handle = Rc::clone(app);
+    card_with(app, book, move || handle.go(core::Screen::Book(id)))
+}
+
+/// O cartão de um livro com outra ação no clique (no modo "Selecionar", marcar em vez de abrir a ficha).
+pub fn card_with(app: &Rc<App>, book: &Book, on_click: impl Fn() + 'static) -> gtk::Button {
     let column = vbox(0);
     column.append(&cover(app, book, false));
     let button = classed(gtk::Button::new(), &["card"]);
@@ -164,10 +171,8 @@ pub fn card(app: &Rc<App>, book: &Book) -> gtk::Button {
         gtk::accessible::Property::Description("Abre a ficha. Shift+F10 mostra os detalhes rápidos."),
     ]);
     button.set_widget_name(&format!("book-{}", book.id));
-    let id = book.id;
-    let handle = Rc::clone(app);
-    button.connect_clicked(move |_| handle.go(core::Screen::Book(id)));
-    quick_details_on(app, &button, id);
+    button.connect_clicked(move |_| on_click());
+    quick_details_on(app, &button, book.id);
     button
 }
 

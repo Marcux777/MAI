@@ -88,7 +88,7 @@ impl SearchGate for EveryProvider {
 impl Library {
     /// Antes da primeira importação: repara organizações interrompidas e trava a pasta de importação.
     /// Um erro bloqueia a importação e é tentado de novo na próxima.
-    fn prepare_import(&self) -> Result<Arc<StagingDirLock>, AppError> {
+    pub(crate) fn prepare_import(&self) -> Result<Arc<StagingDirLock>, AppError> {
         let mut session = self.import.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(staging) = &session.staging {
             return Ok(Arc::clone(staging));

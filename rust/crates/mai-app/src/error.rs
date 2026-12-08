@@ -31,6 +31,12 @@ pub enum AppError {
     Cover(crate::CoverRefusal),
     /// Mesclagem recusada ou sem a cópia de segurança; nada foi alterado.
     Merge(crate::MergeRefusal),
+    /// A MAI está offline: nenhum pedido saiu.
+    Offline,
+    /// Crossref e DataCite responderam, e nenhum conhece o identificador.
+    WorkUnknown,
+    /// Download do PDF aberto (DB-5): só o tipo da falha e o host.
+    Download(mai_providers::download::DownloadError),
 }
 
 impl From<CatalogError> for AppError {
@@ -124,6 +130,9 @@ impl AppError {
             }
             Self::Restore(why) => format!("Não foi possível restaurar: {why}. Nenhum acervo foi alterado."),
             Self::Export(why) => format!("Não foi possível exportar: {why}."),
+            Self::Offline => "A MAI está offline (ou a busca online está desligada em Dados › Internet). Nada foi enviado.".into(),
+            Self::WorkUnknown => "Nem o Crossref nem o DataCite conhecem esse identificador. Confira o DOI ou o arXiv.".into(),
+            Self::Download(error) => format!("O PDF não foi baixado: {error}. O artigo continua cadastrado, sem arquivo."),
             Self::Cover(_) => "Não foi possível usar essa capa. Nada foi alterado.".into(),
         }
     }

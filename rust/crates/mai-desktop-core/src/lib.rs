@@ -6,10 +6,12 @@ pub mod cover;
 pub mod enrich;
 pub mod organize;
 pub mod review;
+pub mod selection;
 pub mod update;
 
 pub use mai_app::{Book, Collection, ItemKinds, ReadingStatuses, Snapshot};
 pub use mai_core::csl::Kind;
+pub use selection::Selection;
 use mai_core::reading::{ReadingStatus, UiLanguage};
 
 /// Telas da barra superior, na ordem do protótipo. A ficha de um livro é aberta a partir delas.

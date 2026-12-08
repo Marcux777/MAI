@@ -20,6 +20,7 @@ mod library;
 mod query;
 mod shelves;
 pub mod update;
+mod work_import;
 
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
@@ -41,4 +42,7 @@ pub use organize_preview::{OrganizationPreview, ProposedPath, ProposedStatus, DE
 pub use import::{local_extractor, online_providers, ImportResult, ImportStatus};
 pub use shelves::ShelfChoice;
 pub use library::{candidates, suggest_folders, Candidate, Library, UpgradePlan};
+pub use work_import::{find_open_pdf, lookup_work, open_download, parse_work, AttachOutcome, PdfFetcher, PdfSource, RegisterOutcome, WorkMatch};
+pub use mai_core::ids::WorkId;
+pub use mai_providers::download::{download_host, DownloadError, OpenDownload};
 pub use query::{Book, Collection, ItemKinds, ReadingStatuses, Snapshot, Task};

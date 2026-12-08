@@ -43,6 +43,21 @@ pub(crate) fn native_plugins() -> Vec<NativePlugin> {
     }]
 }
 
+/// SPEC-DB DB-4: o localizador de PDF aberto do OpenAlex, com o cliente do descritor. `None` com o plugin
+/// desligado.
+pub fn oa_pdf_locator(config: &ProviderConfig, online: Arc<AtomicBool>) -> Option<openalex::OaPdfLocator> {
+    let (enabled, _) = registry().enabled(&[]);
+    enabled.iter().any(|p| p.descriptor.id == openalex::DESCRIPTOR.id).then(|| {
+        openalex::OaPdfLocator::new(config.openalex_base_url.clone(), PluginHttp::new(openalex::DESCRIPTOR.network_hosts, online))
+    })
+}
+
+/// Só nos testes deste crate: o localizador falando com a origem local.
+#[cfg(test)]
+pub(crate) fn oa_pdf_locator_for_test(base_url: String, origin: String) -> openalex::OaPdfLocator {
+    openalex::OaPdfLocator::new(base_url, PluginHttp::new(&[], Arc::new(AtomicBool::new(true))).with_test_origin(origin))
+}
+
 /// O registro dos plugins nativos, validado uma vez por processo. Um descritor inválido é defeito do
 /// repositório e falha no teste `native_registry_is_valid` (PLG-1, PLG-5), nunca na máquina da pessoa.
 pub fn registry() -> &'static Registry<NativePlugin> {
