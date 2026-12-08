@@ -5,6 +5,7 @@ use crate::domain::{
     EditionDetail, ExtractedMetadata, LibraryStats, LocalMetadata, OrganizeManifestRecord,
     OrganizeOpRecord, TaskRecord,
 };
+use crate::plugin::MetadataPolicy;
 use crate::social::{GoodreadsRow, GoodreadsSyncOptions, GoodreadsSyncResult};
 
 #[derive(Debug, Error)]
@@ -55,6 +56,11 @@ pub trait SearchIndex: Send + Sync {
 pub trait MetadataProvider: Send + Sync {
     fn name(&self) -> &'static str;
     fn search(&self, local: &LocalMetadata) -> Result<Vec<Candidate>, PortError>;
+
+    /// Política declarada do plugin (SPEC-PLG-1 PLG-4). `None`: provedor ainda não migrado, regido por nome.
+    fn policy(&self) -> Option<&MetadataPolicy> {
+        None
+    }
 }
 
 pub trait FileExtractor: Send + Sync {

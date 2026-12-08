@@ -9,6 +9,7 @@ use mai_core::domain::{Candidate, LocalMetadata};
 use mai_core::matching::{reconcile, score_candidate};
 use mai_core::ports::{BookRepository, MetadataProvider, PortError};
 use mai_db::SqliteBookRepository;
+use mai_runtime::lookup::takes_full_metadata;
 
 use crate::middleware::RequireAdminAuth;
 use crate::security::ApiError;
@@ -61,17 +62,15 @@ pub async fn fetch(
         return Err(ApiError::unprocessable("edition_id inválido"));
     }
 
+    // Esta rota manda a ficha inteira: plugins ficam de fora e só entram pela busca da interface
+    // (`search_catalogs`, PLG-4 e PLG-8).
+    let full = state.providers.iter().filter(|p| takes_full_metadata(p.as_ref()));
     let selected: Vec<std::sync::Arc<dyn MetadataProvider>> = match body.providers {
         Some(ref allow) => {
             let allow_lower: Vec<String> = allow.iter().map(|s| s.to_ascii_lowercase()).collect();
-            state
-                .providers
-                .iter()
-                .filter(|p| allow_lower.contains(&p.name().to_ascii_lowercase()))
-                .cloned()
-                .collect()
+            full.filter(|p| allow_lower.contains(&p.name().to_ascii_lowercase())).cloned().collect()
         }
-        None => state.providers.clone(),
+        None => full.cloned().collect(),
     };
 
     if selected.is_empty() {
