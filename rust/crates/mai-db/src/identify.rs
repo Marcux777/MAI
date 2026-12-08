@@ -259,6 +259,93 @@ pub(crate) fn back_to_pending_tx(conn: &Connection, edition_id: i64) -> Result<(
     Ok(())
 }
 
+/// O resultado anterior de um livro, guardado enquanto a pessoa pede uma busca nova.
+pub struct StoredResult {
+    auto_accepted: i64,
+    chosen_provider: Option<String>,
+    top_score: f64,
+    candidates_json: String,
+    created_at: Option<String>,
+}
+
+impl StoredResult {
+    /// O resultado era uma identificação (aceita ou escolhida na revisão): o título do livro veio de um catálogo.
+    pub fn identified(&self) -> bool {
+        self.auto_accepted != 0 || self.chosen_provider.as_deref().is_some_and(|p| p != NO_RESULT)
+    }
+}
+
+/// O que a última busca gravou para o livro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchState {
+    /// Nenhuma busca gravada (o livro segue pendente).
+    None,
+    Identified,
+    Review,
+    NotFound,
+}
+
+/// "Buscar metadados" de um livro: tira o resultado anterior, e o livro volta a pendente para a busca.
+/// Devolve o que foi tirado, para `restore_search_tx` repor se a busca nova não gravar nada.
+pub fn reopen_search_tx(conn: &Connection, edition_id: i64) -> Result<Option<StoredResult>, PortError> {
+    let stored = conn
+        .query_row(
+            "SELECT auto_accepted, chosen_provider, top_score, candidates_json, created_at
+             FROM identify_result WHERE edition_id = ?1",
+            params![edition_id],
+            |r| {
+                Ok(StoredResult {
+                    auto_accepted: r.get(0)?,
+                    chosen_provider: r.get(1)?,
+                    top_score: r.get(2)?,
+                    candidates_json: r.get(3)?,
+                    created_at: r.get(4)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(storage)?;
+    conn.execute("DELETE FROM identify_result WHERE edition_id = ?1", params![edition_id]).map_err(storage)?;
+    Ok(stored)
+}
+
+/// Repõe o resultado anterior no lugar do que a busca nova gravou, se o livro ainda existe.
+pub fn restore_search_tx(conn: &Connection, edition_id: i64, stored: &StoredResult) -> Result<(), PortError> {
+    conn.execute(
+        "INSERT OR REPLACE INTO identify_result(edition_id, auto_accepted, chosen_provider, top_score, candidates_json, created_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM edition WHERE id = ?1)",
+        params![
+            edition_id,
+            stored.auto_accepted,
+            stored.chosen_provider,
+            stored.top_score,
+            stored.candidates_json,
+            stored.created_at
+        ],
+    )
+    .map_err(storage)?;
+    Ok(())
+}
+
+pub fn search_state_conn(conn: &Connection, edition_id: i64) -> Result<SearchState, PortError> {
+    let row: Option<(i64, Option<String>, f64)> = conn
+        .query_row(
+            "SELECT auto_accepted, chosen_provider, top_score FROM identify_result WHERE edition_id = ?1",
+            params![edition_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(storage)?;
+    Ok(match row {
+        None => SearchState::None,
+        Some((accepted, _, _)) if accepted != 0 => SearchState::Identified,
+        Some((_, Some(provider), _)) if provider == NO_RESULT => SearchState::NotFound,
+        Some((_, Some(_), _)) => SearchState::Identified,
+        Some((_, None, score)) if score >= REVIEW_MIN_SCORE => SearchState::Review,
+        Some(_) => SearchState::NotFound,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

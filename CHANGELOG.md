@@ -7,6 +7,11 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- "Buscar metadados" nos detalhes rápidos (botão direito num livro): identifica o livro nos catálogos online e
+  preenche só os campos vazios; resultado incerto vai para a revisão. Sem resposta ou sem resultado, a identificação
+  anterior fica.
+
 ## [0.5.2] - 2026-12-08
 
 ### Added

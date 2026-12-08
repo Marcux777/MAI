@@ -95,6 +95,8 @@ pub(crate) struct State {
     pub metadata: Option<MetadataRun>,
     /// Livro nos detalhes rápidos (janela sobre a tela), se aberto.
     pub quick: Option<i64>,
+    /// "Buscar metadados" de um livro pelos detalhes rápidos: o livro e, depois de terminar, o recado.
+    pub research: Option<(i64, Option<String>)>,
     /// `updates.toml` e o cartão de atualização (SPEC-UPD).
     pub updates: UpdatesConfig,
     /// Arquivo ilegível: nada é buscado e Dados avisa.
@@ -136,6 +138,8 @@ pub struct App {
     pub(crate) enrich: Arc<EnrichSession>,
     /// Um lote ainda está com o acervo na mão.
     pub(crate) metadata_busy: Arc<AtomicBool>,
+    /// Uma busca de metadados pedida para um livro está segurando o acervo.
+    pub(crate) research_busy: Arc<AtomicBool>,
     /// Aplicar ou desfazer organização em curso: fechar a janela pergunta antes (P2.6).
     pub(crate) organizing: Cell<bool>,
     pub(crate) update_layer: RefCell<Option<gtk::Widget>>,
@@ -250,6 +254,7 @@ impl App {
                 organizer: OrganizerGate::default(),
                 organizations: Vec::new(),
                 review_pending: 0,
+                research: None,
             }),
             css,
             topbar,
@@ -270,6 +275,7 @@ impl App {
             metadata_jobs: Cell::new(0),
             enrich,
             metadata_busy: Arc::default(),
+            research_busy: Arc::default(),
             organizing: Cell::new(false),
             update_layer: RefCell::new(None),
             update_progress: RefCell::new(None),
@@ -455,11 +461,11 @@ impl App {
         self.render();
         let app = Rc::clone(self);
         let dirs = self.environment.dirs.clone();
-        let metadata_busy = Arc::clone(&self.metadata_busy);
+        let (metadata_busy, research_busy) = (Arc::clone(&self.metadata_busy), Arc::clone(&self.research_busy));
         self.background(async move {
             let opened = gio::spawn_blocking(move || {
-                // O lote da busca automática solta o acervo anterior depois do livro em curso.
-                while metadata_busy.load(Ordering::SeqCst) {
+                // O lote da busca automática e a busca de um livro soltam o acervo anterior no fim do livro em curso.
+                while metadata_busy.load(Ordering::SeqCst) || research_busy.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(50));
                 }
                 work(&dirs)
@@ -959,7 +965,14 @@ impl App {
     }
 
     pub(crate) fn close_quick(self: &Rc<Self>) {
-        self.state.borrow_mut().quick = None;
+        {
+            let mut state = self.state.borrow_mut();
+            state.quick = None;
+            // O recado de uma busca terminada sai com o painel; a busca em curso continua.
+            if state.research.as_ref().is_some_and(|(_, message)| message.is_some()) {
+                state.research = None;
+            }
+        }
         self.render_quick();
         if let Some(from) = self.opener.borrow_mut().take().and_then(|w| w.upgrade()) {
             from.grab_focus();
@@ -967,7 +980,7 @@ impl App {
     }
 
     /// Camada modal: o resto da janela não recebe foco nem clique enquanto ela existe.
-    fn render_quick(self: &Rc<Self>) {
+    pub(crate) fn render_quick(self: &Rc<Self>) {
         if let Some(old) = self.layer.borrow_mut().take() {
             self.overlay.remove_overlay(&old);
         }
