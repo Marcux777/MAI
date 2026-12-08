@@ -2,10 +2,10 @@
 
 - **Revisão:** 5 (2026-11-26). **Estado:** `rascunho`, sem revisão independente. Nada aqui está aprovado. A implementação só começa depois da revisão independente desta revisão (REV-1).
 - **Responsável:** VSDD Architect.
-- **Contrato:** decisões do usuário de 2026-11-25 (mensagem 1666; texto integral em `~/OpenBot/Shared/specs/mai-rust-goal/DECISOES.md`), que prevalecem sobre esta spec. A decisão anterior "Tudo em Rust" (pergunta da seq. 1611) continua valendo.
+- **Contrato:** decisões do usuário de 2026-11-25 (mensagem 1666; o texto integral ficava em `~/OpenBot/Shared/specs/mai-rust-goal/DECISOES.md`, apagado em 2026-12-08), que prevalecem sobre esta spec. A decisão anterior "Tudo em Rust" (pergunta da seq. 1611) continua valendo.
 - **Fechamento:** os critérios estão **só** em `docs/specs/rust-migration-closure.md` (matriz normativa). Aqui ficam os requisitos (UI-*), e a matriz os cita pelo ID.
 - **Base:** `docs/specs/rust-backend-migration.md` rev. 18 (núcleo, com o §A0 de proteção dos acervos). Repositório em HEAD `8e9f7c8`, com working tree não commitado.
-- **Referência de comportamento:** `src/mai_qt/` do working tree, **com** o redesenho não commitado do usuário (9 arquivos alterados, +1987/−409; arquivos novos `icons.py` e `widgets/covers.py`). Cópia congelada: `~/OpenBot/Shared/specs/mai-rust-goal/baseline-python-2026-11-25/` (172 arquivos; `SHA256SUMS` com SHA-256 `4ff709cc…37b6`; nenhum teste executado; ver EQ-1).
+- **Referência de comportamento:** `src/mai_qt/` do working tree, **com** o redesenho não commitado do usuário (9 arquivos alterados, +1987/−409; arquivos novos `icons.py` e `widgets/covers.py`). Cópia congelada: `~/OpenBot/Shared/specs/mai-rust-goal/baseline-python-2026-11-25/` (172 arquivos; `SHA256SUMS` com SHA-256 `4ff709cc…37b6`; nenhum teste executado; ver EQ-1), apagada em 2026-12-08; o Python commitado segue no commit `c8f7741`, sem o redesenho não commitado.
 - **Mudanças da rev. 5 (sobre a rev. 4, SHA-256 `9e567120…046fb`):** `$T` em `/var/tmp` no comando de widget e no baseline (Segurança seq. 1755, item 6); custo da opção (b) na D15 (VSDD seq. 1741, V5); tabela desta rodada e conflitos no §10 (a da rodada 3 foi para o registro, §E). Nada mais muda.
 - **Mudanças da rev. 4 (sobre a rev. 3, SHA-256 `87832c66…e52f`):** correção pontual (VSDD seq. 1720; Segurança seq. 1722): comando de widget com `CARGO_HOME` e `RUSTUP_HOME`; limites do EPUB coerentes (Segurança 9); nova decisão pendente D15; tabela desta rodada no §10 (a da rodada 2 foi para o registro, §D). Nada mais muda.
 - **Mudanças da rev. 3 (sobre a rev. 2, SHA-256 `86b755ef…afa739`):** correções da rodada 2 (VSDD seq. 1693: B-1, B-2, N1–N10; Segurança seq. 1696: 1–9), com a tabela no §10. Leitor de EPUB por subconjunto saneado (UI-F8); modo remoto normativo e condicional (§5.4); procedimento do baseline (§7.1); fatia A0 antes de tudo (§8); trava no inode (§4.1); D13 e D14 novas. A tabela da rodada 1 foi para o registro (`rust-backend-migration-history.md` §C).
@@ -221,7 +221,7 @@ Roda uma vez, na U0, sem rede e sem tocar nos bancos reais. Nada aqui é executa
 
 ```sh
 R=/home/marcusvinicus/p/MAI
-B=~/OpenBot/Shared/specs/mai-rust-goal/baseline-python-2026-11-25
+B=~/OpenBot/Shared/specs/mai-rust-goal/baseline-python-2026-11-25   # apagado em 2026-12-08; procedimento só histórico
 T=$(mktemp -d /var/tmp/mai-baseline.XXXXXX); mkdir -p "$T"/{base,home,cfg,data,cache,state,run,tmp}
 (cd "$B" && sha256sum -c SHA256SUMS)                            # cópia íntegra
 tar -xzf "$B/tree.tar.gz" -C "$T/base"

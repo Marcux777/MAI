@@ -366,7 +366,7 @@ Nenhuma afirmação da tabela foi conferida em fonte externa nem em build. Tamb�
 | D4 | Docker | Só `mai-api`/OPDS; sai o serviço `qt` (GUI em contêiner exige o socket do X11 ou do Wayland e amplia C12) |
 | D5 | O "tudo em Rust" alcança testes e ferramentas? | Sim: portar `tests/contract` (U9) e apagar todo o Python na U10. Alternativa: manter `tests/contract` em Python só para desenvolvimento, mudando o critério da META |
 | D6 | Rede e instalação para começar | Autorizar, uma vez, o download das crates do GTK4 (`gtk4`, `glib`, `gio` e dependências; registrar no `Cargo.lock`) e `sudo dnf install gtk4-devel`. Sem isso nada da U0 em diante compila. As regras do canal proíbem rede até essa autorização |
-| D7 | Código Rust sem consumidor (N16.3 `--listen-fd`, N16.6 `mai-fake-api`, `MAI_MANAGED_PARENT_PID`), ainda não commitado | Retirar antes do commit da Fatia 4. O código revisado fica preservado em `~/OpenBot/Shared/specs/mai-rust-goal/fix14/` |
+| D7 | Código Rust sem consumidor (N16.3 `--listen-fd`, N16.6 `mai-fake-api`, `MAI_MANAGED_PARENT_PID`), ainda não commitado | Retirar antes do commit da Fatia 4. O código revisado ficou preservado em `~/OpenBot/Shared/specs/mai-rust-goal/fix14/` (apagado em 2026-12-08) |
 | D8 | Preview de PDF dentro do app | Renderizar as primeiras páginas com o `pdftoppm` já usado pelo OCR (processo à parte, protegido por N16.5, sem ligação a biblioteca GPL). Alternativas: `pdfium` (biblioteca binária externa) ou só abrir no app do sistema |
 | D9 | Critérios de "app funcional" (META, propostos na seq. 1511 e ainda não confirmados) | Confirmar com dois ajustes: "imagem Docker" passa a ser só a API (D4); "gates sem Python" só depois da U9 (D5) |
 
