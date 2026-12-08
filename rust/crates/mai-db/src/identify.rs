@@ -268,6 +268,13 @@ pub struct StoredResult {
     created_at: Option<String>,
 }
 
+impl StoredResult {
+    /// O resultado era uma identificação (aceita ou escolhida na revisão): o título do livro veio de um catálogo.
+    pub fn identified(&self) -> bool {
+        self.auto_accepted != 0 || self.chosen_provider.as_deref().is_some_and(|p| p != NO_RESULT)
+    }
+}
+
 /// O que a última busca gravou para o livro.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchState {

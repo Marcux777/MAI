@@ -120,6 +120,13 @@ impl EnrichSession {
     pub fn halted(&self) -> bool {
         self.halted.load(Ordering::SeqCst)
     }
+
+    /// Busca pedida pela pessoa: os provedores parados por falhas seguidas ganham outra chance; os que
+    /// pediram para esperar (ocupados) seguem parados até reabrir.
+    fn forgive_failures(&self) {
+        let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        failures.retain(|_, count| *count == STOPPED);
+    }
 }
 
 impl SearchGate for EnrichSession {
@@ -186,7 +193,7 @@ impl Library {
                 break;
             }
             // A falha de um livro não para os outros: ele segue pendente.
-            let _ = self.enrich_book(id, extractor, providers, session);
+            let _ = self.enrich_book(id, extractor, providers, session, None);
             handled += 1;
             progress();
         }
@@ -208,7 +215,9 @@ impl Library {
             let _guard = self.op_lock.acquire_blocking();
             self.pool().write_immediate(|conn| reopen_search_tx(conn, edition_id))?
         };
-        let searched = self.enrich_book(edition_id, extractor, providers, session);
+        let confirmed = stored.as_ref().is_some_and(|stored| stored.identified());
+        session.forgive_failures();
+        let searched = self.enrich_book(edition_id, extractor, providers, session, Some(confirmed));
         let _guard = self.op_lock.acquire_blocking();
         let state = self.pool().write_immediate(|conn| {
             let state = search_state_conn(conn, edition_id)?;
@@ -226,7 +235,11 @@ impl Library {
         extractor: &dyn FileExtractor,
         providers: &[&dyn MetadataProvider],
         session: &EnrichSession,
+        // `None`: passada automática. `Some(confirmado)`: busca pedida pela pessoa; `confirmado` diz se o livro
+        // já estava identificado, com o título vindo de um catálogo.
+        requested: Option<bool>,
     ) -> Result<(), AppError> {
+        let file_required = requested.is_none();
         let Some(book) = self.pool().read(|conn| pending_book_conn(conn, edition_id))? else {
             return self.fill_csl(edition_id, providers, session);
         };
@@ -238,17 +251,35 @@ impl Library {
                     self.roots.source_roots.iter().chain(&self.roots.organizer_roots).cloned().collect();
                 // Se a leitura derrubar o processo, a marca fica e o livro é pulado depois.
                 if !session.begin_reading(self.reading_file(), edition_id) {
-                    return Ok(());
+                    if file_required {
+                        return Ok(());
+                    }
+                    None
+                } else {
+                    let read = extract_in_roots(&roots, path, extractor);
+                    session.end_reading();
+                    match read {
+                        // Arquivo sumido ou movido: na passada automática, falha passageira deste livro; na
+                        // busca pedida pela pessoa, a busca segue só com o que o banco sabe.
+                        Err(_) if file_required => return Err(AppError::NotFound),
+                        Err(_) => None,
+                        // Ilegível: só o banco.
+                        Ok(read) => read.ok(),
+                    }
                 }
-                let read = extract_in_roots(&roots, path, extractor);
-                session.end_reading();
-                // Arquivo sumido ou movido: falha passageira deste livro. Ilegível: só o banco.
-                read.map_err(|_| AppError::NotFound)?.ok()
             }
         };
 
-        let stem = path.as_deref().and_then(Path::file_stem).and_then(|s| s.to_str());
-        let title = searchable_title(&book, extracted.as_ref().and_then(|m| m.title.as_deref()), stem);
+        let file_stem = path.as_deref().and_then(Path::file_stem).and_then(|s| s.to_str());
+        // Livro já identificado: o título igual ao nome do arquivo não é provisório, veio do catálogo.
+        let stem = file_stem.filter(|_| requested != Some(true));
+        let mut title = searchable_title(&book, extracted.as_ref().and_then(|m| m.title.as_deref()), stem);
+        let provisional_title = title.is_none();
+        if title.is_none() && requested.is_some() {
+            // Pedida pela pessoa, a busca leva o título que ela vê, como na importação (provisório na nota).
+            let mine = book.title.trim();
+            title = (!mine.is_empty() && mine != UNTITLED).then(|| mine.to_string());
+        }
         let known = |authors: &[String]| -> Vec<String> {
             authors.iter().filter(|a| !a.trim().is_empty() && *a != UNKNOWN_AUTHOR).cloned().collect()
         };
@@ -279,7 +310,7 @@ impl Library {
         };
         let query = SearchQuery {
             local: &local,
-            provisional_title: local.title.is_none(),
+            provisional_title,
             send_title: local.title.is_some(),
             is_pdf: path.as_deref().and_then(Path::extension).is_some_and(|e| e.eq_ignore_ascii_case("pdf")),
         };
@@ -682,9 +713,45 @@ mod tests {
             openlibrary.retry_config.max_retries = 0;
             let found = library.research_book(id, &NoMetadata, &[&openlibrary], &EnrichSession::new(false)).unwrap();
             assert_eq!((found, row(&library, id).2.as_deref()), (SearchState::None, Some("openlibrary")));
-            // O catálogo responde, sem o livro.
-            let found = library.research_book(id, &NoMetadata, &[&openlibrary], &EnrichSession::new(true)).unwrap();
+            // O catálogo responde, sem o livro; três falhas antes, na mesma sessão, não impedem a busca pedida.
+            let session = EnrichSession::new(true);
+            for _ in 0..MAX_FAILURES {
+                session.report("openlibrary", Some(&PortError::External("fora do ar".into())));
+            }
+            let found = library.research_book(id, &NoMetadata, &[&openlibrary], &session).unwrap();
             assert_eq!((found, row(&library, id).2.as_deref()), (SearchState::NotFound, Some("openlibrary")));
+            // Arquivo movido para fora do acervo: a busca pedida segue com o que o banco sabe (defeito do QA).
+            sql(&library, &format!("INSERT INTO file(edition_id, path, ext) VALUES ({id}, '/lugar/que/sumiu/b7e1-copia.epub', 'epub')"));
+            let found = library.research_book(id, &NoMetadata, &[&openlibrary], &EnrichSession::new(true)).unwrap();
+            assert_eq!(found, SearchState::NotFound);
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Defeito do QA: livro identificado com o título igual ao nome do arquivo ("dom-casmurro.epub") saía na
+    /// busca pedida sem título nenhum, e o recado culpava os catálogos.
+    #[tokio::test]
+    async fn research_of_an_identified_book_named_like_its_file_still_sends_the_title() {
+        let server = MockServer::start().await;
+        reply(&server, ("q", "Dom Casmurro Ana Souza"), docs(json!([
+            {"title": "Dom Casmurro", "author_name": ["Ana Souza"], "publisher": ["Garnier"], "first_publish_year": 1899}
+        ]))).await;
+        let uri = server.uri();
+        let (_tmp, library) = library();
+        tokio::task::spawn_blocking(move || {
+            let id = book(&library, "Dom Casmurro", "");
+            sql(&library, &format!(
+                "INSERT INTO identify_result(edition_id, auto_accepted, chosen_provider, top_score, candidates_json)
+                 VALUES ({id}, 1, 'openlibrary', 1.0, '[]');
+                 INSERT INTO file(edition_id, path, ext) VALUES ({id}, '/lugar/que/sumiu/dom-casmurro.epub', 'epub');"
+            ));
+            let config = ProviderConfig { openlibrary_base_url: uri, ..Default::default() };
+            let mut openlibrary = config.openlibrary();
+            openlibrary.retry_config.max_retries = 0;
+            let found = library.research_book(id, &NoMetadata, &[&openlibrary], &EnrichSession::new(true)).unwrap();
+            assert_eq!(found, SearchState::Identified);
+            assert_eq!(row(&library, id), ("Dom Casmurro".into(), Some("Garnier".into()), Some("openlibrary".into())));
         })
         .await
         .unwrap();
