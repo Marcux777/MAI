@@ -52,8 +52,30 @@ impl OpenLibraryProvider {
         // ficha falhar, fica o que a busca trouxe.
         if let Ok(Some(edition)) = self.edition_by_isbn(isbn) {
             apply_edition(&mut candidate, &edition);
+            // A sinopse fica na ficha da edição ou, mais comum, na da obra.
+            let description = text_of(edition.get("description")).or_else(|| {
+                let work = edition.get("works")?.as_array()?.first()?.get("key")?.as_str()?;
+                self.work(work).ok().flatten().and_then(|work| text_of(work.get("description")))
+            });
+            if let Some(description) = description {
+                set_payload_description(&mut candidate, description);
+            }
         }
         Ok(Some(candidate))
+    }
+
+    /// A ficha da obra (`/works/OL…W.json`). A chave vem do catálogo: só passa no formato esperado.
+    fn work(&self, key: &str) -> Result<Option<Value>, PortError> {
+        let id = key.strip_prefix("/works/").unwrap_or_default();
+        let valid = id.len() > 3
+            && id.starts_with("OL")
+            && id.ends_with('W')
+            && id[2..id.len() - 1].bytes().all(|b| b.is_ascii_digit());
+        if !valid {
+            return Ok(None);
+        }
+        let url = format!("{}/works/{id}.json", self.base_url);
+        get_json_with_retry(url, Vec::new(), self.retry_config.clone())
     }
 
     /// A ficha da edição (`/isbn/{isbn}.json`, que redireciona para `/books/OL…M.json`).
@@ -169,6 +191,73 @@ fn apply_edition(candidate: &mut Candidate, edition: &Value) {
     if let Some(pages) = parse_page_count(edition.get("number_of_pages")) {
         candidate.pages = Some(pages);
     }
+    let languages: Vec<Value> = edition
+        .get("languages")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|item| item.get("key")?.as_str()?.strip_prefix("/languages/"))
+                .map(|code| Value::String(code.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(language) = only_value(Some(&Value::Array(languages))) {
+        candidate.language = Some(short_language(&language));
+    }
+}
+
+/// O texto de uma descrição do Open Library: uma string ou `{"type": "/type/text", "value": "..."}`.
+fn text_of(value: Option<&Value>) -> Option<String> {
+    let value = value?;
+    let text = value.as_str().or_else(|| value.get("value")?.as_str())?.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// O `Candidate` não tem campo para a sinopse: ela vai no payload, de onde `candidate_description` a lê.
+fn set_payload_description(candidate: &mut Candidate, description: String) {
+    let mut payload: Value = candidate
+        .payload_json
+        .as_deref()
+        .and_then(|json| serde_json::from_str(json).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| Value::Object(Default::default()));
+    payload["description"] = Value::String(description);
+    candidate.payload_json = serde_json::to_string(&payload).ok();
+}
+
+/// O Open Library usa os códigos de três letras (MARC, ISO 639-2/B); o resto do acervo usa os de duas
+/// (ISO 639-1), como o Google Books. Um código fora da tabela fica como veio.
+fn short_language(code: &str) -> String {
+    let code = code.trim().to_ascii_lowercase();
+    let short = match code.as_str() {
+        "eng" => "en",
+        "por" => "pt",
+        "spa" => "es",
+        "fre" | "fra" => "fr",
+        "ger" | "deu" => "de",
+        "ita" => "it",
+        "dut" | "nld" => "nl",
+        "rus" => "ru",
+        "jpn" => "ja",
+        "chi" | "zho" => "zh",
+        "kor" => "ko",
+        "ara" => "ar",
+        "lat" => "la",
+        "gre" | "ell" => "el",
+        "pol" => "pl",
+        "swe" => "sv",
+        "dan" => "da",
+        "nor" => "no",
+        "fin" => "fi",
+        "cat" => "ca",
+        "cze" | "ces" => "cs",
+        "hun" => "hu",
+        "tur" => "tr",
+        "heb" => "he",
+        "hin" => "hi",
+        _ => return code,
+    };
+    short.to_string()
 }
 
 /// O único valor distinto de uma lista de textos; `None` se a lista tem zero ou mais de um.
@@ -230,7 +319,7 @@ fn doc_to_candidate(doc: &Value, isbn_hint: Option<&str>) -> Candidate {
     // A busca do Open Library devolve a obra com as editoras e idiomas de todas as edições: o primeiro
     // da lista é de uma edição qualquer (Dom Casmurro saía em inglês). Só entra quando há um só.
     let publisher = only_value(doc.get("publisher"));
-    let language = only_value(doc.get("language"));
+    let language = only_value(doc.get("language")).map(|code| short_language(&code));
 
     let categories = merge_categories(&[
         as_string_list(doc.get("subject")),
@@ -271,8 +360,9 @@ mod tests {
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    /// QA F2: a busca agrega as editoras da obra; com o ISBN, a editora e as páginas vêm da ficha da edição. Sem
-    /// a ficha, fica o resultado da busca.
+    /// QA F2, F3 e F9: a busca agrega as editoras da obra; com o ISBN, a editora, as páginas e o idioma vêm da
+    /// ficha da edição, e a sinopse, da ficha da obra. Sem a ficha, fica o resultado da busca. O idioma sai com
+    /// duas letras.
     #[tokio::test]
     async fn isbn_lookup_takes_publisher_and_pages_from_the_edition_record() {
         let server = MockServer::start().await;
@@ -282,11 +372,16 @@ mod tests {
             .mount(&server).await;
         Mock::given(method("GET")).and(path("/isbn/9780132350884.json"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "publishers":["Prentice Hall"],"number_of_pages":464})))
+                "publishers":["Prentice Hall"],"number_of_pages":464,
+                "languages":[{"key":"/languages/eng"}],"works":[{"key":"/works/OL123W"}]})))
+            .mount(&server).await;
+        Mock::given(method("GET")).and(path("/works/OL123W.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "description":{"type":"/type/text","value":"Um guia de código limpo."}})))
             .mount(&server).await;
         Mock::given(method("GET")).and(path("/search.json")).and(query_param("q", "isbn:9781449373320"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"docs":[{
-                "title":"DDIA","publisher":["O'Reilly"],"number_of_pages_median":590}]})))
+                "title":"DDIA","publisher":["O'Reilly"],"number_of_pages_median":590,"language":["eng"]}]})))
             .mount(&server).await;
         let provider = OpenLibraryProvider::new(server.uri(), Duration::from_secs(5));
         let (with_edition, without) = tokio::task::spawn_blocking(move || {
@@ -296,5 +391,8 @@ mod tests {
         .unwrap();
         assert_eq!((with_edition.publisher.as_deref(), with_edition.pages), (Some("Prentice Hall"), Some(464)));
         assert_eq!((without.publisher.as_deref(), without.pages), (Some("O'Reilly"), Some(590)));
+        assert_eq!((with_edition.language.as_deref(), without.language.as_deref()), (Some("en"), Some("en")));
+        assert_eq!(crate::candidate_description(&with_edition).as_deref(), Some("Um guia de código limpo."));
+        assert_eq!(crate::candidate_description(&without), None);
     }
 }

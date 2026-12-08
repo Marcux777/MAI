@@ -87,6 +87,8 @@ pub(crate) struct State {
     pub found: Option<BTreeSet<i64>>,
     pub discover: Discover,
     pub detail: Option<Rc<EditionDetail>>,
+    /// Livros que parecem o mesmo que o da ficha (mesma regra da mesclagem); lido junto com `detail`.
+    pub similar: Vec<mai_app::MergeTarget>,
     pub book_tab: String,
     pub imports: Imports,
     /// A passada de busca automática em curso, se houver.
@@ -237,6 +239,7 @@ impl App {
                 found: None,
                 discover: Discover::default(),
                 detail: None,
+                similar: Vec::new(),
                 book_tab: "geral".into(),
                 imports: Imports::default(),
                 metadata: None,
@@ -656,13 +659,22 @@ impl App {
         let ticket = self.detail_turn.borrow_mut().next();
         let app = Rc::clone(self);
         self.background(async move {
-            let read = gio::spawn_blocking(move || library.detail(id)).await;
+            let read = gio::spawn_blocking(move || {
+                let detail = library.detail(id)?;
+                // A sugestão é só um aviso: se a leitura falhar, a ficha abre sem ele.
+                Ok::<_, mai_app::AppError>((detail, library.merge_suggestions(id).unwrap_or_default()))
+            })
+            .await;
             if !app.detail_turn.borrow().is_current(ticket) {
                 return;
             }
             match read {
-                Ok(Ok(detail)) => {
-                    app.state.borrow_mut().detail = Some(Rc::new(detail));
+                Ok(Ok((detail, similar))) => {
+                    {
+                        let mut state = app.state.borrow_mut();
+                        state.detail = Some(Rc::new(detail));
+                        state.similar = similar;
+                    }
                     app.render();
                 }
                 Ok(Err(e)) => app.fail(e.message()),
@@ -817,6 +829,7 @@ impl App {
                 source,
                 status: ImportStatus::Failed("Falha interna ao importar.".into()),
             });
+            let added = result.status == ImportStatus::Added;
             let more = {
                 let mut state = app.state.borrow_mut();
                 state.imports.running = false;
@@ -825,6 +838,10 @@ impl App {
                 !state.imports.queue.is_empty()
             };
             if more {
+                // Cada livro novo aparece na estante assim que entra (QA F10), sem esperar o fim da fila.
+                if added {
+                    app.refresh();
+                }
                 app.pump();
             } else {
                 app.render_status();

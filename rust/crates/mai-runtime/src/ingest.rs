@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use mai_core::domain::{Candidate, ExtractedMetadata, LocalMetadata, RuntimeStatusSnapshot, ScoredCandidate};
 use mai_core::matching::{is_provisional_title, reconcile, score_candidate, REVIEW_MIN_SCORE};
 use mai_core::ports::{FileExtractor, MetadataProvider, PortError};
-use mai_core::text::normalize;
+use mai_core::text::{clean_remote, normalize};
 use mai_db::fts::FtsIndexer;
 use mai_db::time::now_utc_sqlite;
 use mai_db::DbPool;
@@ -15,6 +15,9 @@ use crate::error::RuntimeError;
 use crate::fs_anchored::{compute_sha256_file, open_regular_in_roots, AuthorizedRoots};
 use crate::lock::OperationLock;
 use crate::lookup::{search_catalogs, takes_full_metadata, SearchGate, SearchQuery};
+
+/// O mesmo teto da busca automática (`mai-app`, enrich).
+const MAX_DESCRIPTION_CHARS: usize = 8000;
 
 #[derive(Debug, Clone)]
 pub struct IngestOutcome {
@@ -378,6 +381,11 @@ fn persist_ingested_book(
         .and_then(|c| c.language.clone())
         .or_else(|| local.language.clone());
     let pages = chosen.and_then(|c| c.pages).or(local.pages);
+    // A sinopse do catálogo vai para a obra, limpa como na busca automática; a que já existe fica.
+    let description = chosen
+        .and_then(mai_providers::candidate_description)
+        .map(|text| clean_remote(&text, MAX_DESCRIPTION_CHARS, true))
+        .filter(|text| !text.is_empty());
 
     let authors = if let Some(c) = chosen.filter(|c| !c.authors.is_empty()) {
         c.authors.clone()
@@ -407,6 +415,13 @@ fn persist_ingested_book(
                 conn.last_insert_rowid()
             }
         };
+        if let Some(description) = &description {
+            conn.execute(
+                "UPDATE work SET description = COALESCE(NULLIF(description, ''), ?1) WHERE id = ?2",
+                params![description, work_id],
+            )
+            .map_err(|e| PortError::Storage(e.to_string()))?;
+        }
 
         for author_name in &authors {
             let aid: i64 = match conn
