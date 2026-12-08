@@ -213,6 +213,108 @@ fn sanitize_candidate(candidate: &mut Candidate) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// Provedor falso: guarda o que recebeu e devolve `answer` (ou nada).
+    struct Fake {
+        name: &'static str,
+        answer: Option<Candidate>,
+        calls: Mutex<Vec<LocalMetadata>>,
+    }
+
+    impl Fake {
+        fn new(name: &'static str, answer: Option<Candidate>) -> Self {
+            Self { name, answer, calls: Mutex::new(Vec::new()) }
+        }
+        fn calls(&self) -> Vec<LocalMetadata> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl MetadataProvider for Fake {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+        fn search(&self, local: &LocalMetadata) -> Result<Vec<Candidate>, PortError> {
+            self.calls.lock().unwrap().push(local.clone());
+            Ok(self.answer.iter().cloned().collect())
+        }
+    }
+
+    struct Open;
+    impl SearchGate for Open {
+        fn allows(&self, _: &str) -> bool {
+            true
+        }
+        fn report(&self, _: &str, _: Option<&PortError>) {}
+    }
+
+    fn book(title: &str, authors: &[&str], identifiers: &[&str]) -> LocalMetadata {
+        LocalMetadata {
+            title: Some(title.into()),
+            authors: authors.iter().map(|a| a.to_string()).collect(),
+            identifiers: identifiers.iter().map(|i| i.to_string()).collect(),
+            language: None,
+            year: None,
+            pages: None,
+        }
+    }
+
+    fn exact(source: &str, local: &LocalMetadata) -> Candidate {
+        Candidate {
+            source: source.into(),
+            title: local.title.clone(),
+            authors: local.authors.clone(),
+            year: None,
+            publisher: None,
+            language: None,
+            ids: Default::default(),
+            cover_url: None,
+            pages: None,
+            author_ids: Default::default(),
+            categories: Vec::new(),
+            series: None,
+            series_position: None,
+            payload_json: None,
+        }
+    }
+
+    fn search(providers: &[&dyn MetadataProvider], local: &LocalMetadata, is_pdf: bool) -> SearchFound {
+        let query = SearchQuery { local, provisional_title: false, send_title: true, is_pdf };
+        search_catalogs(providers, &query, &Open)
+    }
+
+    /// Caracterização do OpenAlex na v0.5.1 (SPEC-PLG-1 §6 item 1): escrita antes da migração para o
+    /// contrato de plugins e mantida sem mudança depois dela.
+    #[test]
+    fn openalex_is_asked_only_by_title_for_a_pdf_without_identifiers_and_never_saves_alone() {
+        let local = book("Deep Learning Foundations", &["Ian Goodfellow", "Yoshua Bengio"], &[]);
+        // Controle: um provedor qualquer com o mesmo candidato exato grava sozinho.
+        let other = Fake::new("other", Some(exact("other", &local)));
+        let found = search(&[&other], &local, true);
+        assert_eq!(found.outcome.chosen.map(|c| c.source).as_deref(), Some("other"));
+
+        let openalex = Fake::new("openalex", Some(exact("openalex", &local)));
+        let found = search(&[&openalex], &local, true);
+        assert!(found.outcome.chosen.is_none() && found.outcome.needs_review);
+        let calls = openalex.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].authors, ["Ian Goodfellow"], "só o primeiro autor");
+        assert!(calls[0].identifiers.is_empty());
+
+        // Sem ser PDF, não é consultado.
+        let openalex = Fake::new("openalex", Some(exact("openalex", &local)));
+        search(&[&openalex], &local, false);
+        assert!(openalex.calls().is_empty());
+
+        // Com identificador, nem por identificador nem por título.
+        let with_doi = book("Deep Learning Foundations", &["Ian Goodfellow"], &["doi:10.1000/dl"]);
+        let crossref = Fake::new("crossref", None);
+        let openalex = Fake::new("openalex", Some(exact("openalex", &with_doi)));
+        search(&[&crossref, &openalex], &with_doi, true);
+        assert_eq!(crossref.calls().len(), 1);
+        assert!(openalex.calls().is_empty());
+    }
 
     #[test]
     fn hostile_text_and_identifiers_from_a_provider_are_cut_or_dropped() {

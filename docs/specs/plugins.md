@@ -2,7 +2,7 @@
 
 - **Estado:** rev. 3, 08/12/2026. A rev. 2 corrigiu os achados da revisão independente da rev. 1 (VSDD
   O1–O9, segurança A1–A6 e B1–B6; tabela na §9); os revisores fecharam todos na rev. 2, salvo O9, que
-  depende do usuário. A rev. 3 corrige os achados novos da conferência (§9). Aguarda aprovação do usuário.
+  depende do usuário. A rev. 3 corrige os achados novos da conferência (§9). **Aprovada pelo usuário em 08/12/2026**, inclusive U2 (terceiros só com a SPEC-PLG-2; fecha O9).
 - **Nível de rigor:** 2. A spec define uma interface compartilhada entre o núcleo e as extensões, e trata de
   rede e de confiança em código de terceiros. Profundidade F0: o registro é um cálculo puro sobre listas
   pequenas, sem concorrência nem máquina de estados, então F1 fica dispensado.
