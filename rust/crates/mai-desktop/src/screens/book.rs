@@ -106,7 +106,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     shelves.set_widget_name("book-shelves");
     shelves.set_halign(gtk::Align::Start);
     summary.append(&shelves);
-    summary.append(&overview(&detail));
+    summary.append(&overview(app, &detail));
     pages.add_titled(&summary, Some("geral"), "Visão geral");
     pages.add_titled(
         &widgets::unavailable(&["Progresso", "Sessões de leitura", "Leitor dentro da MAI"]),
@@ -209,7 +209,7 @@ fn stars(app: &Rc<App>, id: i64, rating: Option<f64>) -> gtk::Box {
     line
 }
 
-fn overview(detail: &EditionDetail) -> gtk::Box {
+fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
     let line = hbox(20);
     let left = vbox(10);
     left.set_hexpand(true);
@@ -232,6 +232,7 @@ fn overview(detail: &EditionDetail) -> gtk::Box {
     let none = || "Não informado".to_string();
     let csl = &detail.csl;
     fact("Tipo", mai_core::csl::type_label(&csl.item_type).into());
+    facts.append(&kind_buttons(app, detail.edition_id, mai_core::csl::kind(&csl.item_type)));
     for (name, value) in [
         ("Periódico ou evento", &csl.container_title),
         ("Data", &csl.issued),
@@ -266,6 +267,22 @@ fn overview(detail: &EditionDetail) -> gtk::Box {
     fact("Nota pública", if public.is_empty() { none() } else { public.join("\n") });
     fact("Ritmo e avisos de conteúdo", "Ainda não disponível".into());
     line.append(&facts);
+    line
+}
+
+/// LA-5: troca manual do grupo; um item do grupo Outro mostra as duas opções.
+fn kind_buttons(app: &Rc<App>, id: i64, kind: core::Kind) -> gtk::Box {
+    let line = hbox(8);
+    for (article, text, name) in [(true, "Marcar como artigo", "mark-article"), (false, "Marcar como livro", "mark-book")] {
+        let target = if article { core::Kind::Article } else { core::Kind::Book };
+        if kind == target {
+            continue;
+        }
+        let app = Rc::clone(app);
+        let control = button(text, &["chip"], move || app.write(move |library| library.set_article(id, article)));
+        control.set_widget_name(name);
+        line.append(&control);
+    }
     line
 }
 

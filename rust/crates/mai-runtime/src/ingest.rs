@@ -245,8 +245,8 @@ fn ingest(
 
     let hint = stem_hint(path);
     // S-E: extraction reads the SAME validated inode that was hashed (not a re-opened name).
-    let extracted = with_pinned_source(&file, path, |p| {
-        extractor.extract_pinned(p, std::os::fd::AsFd::as_fd(&file))
+    let (extracted, guessed_type) = with_pinned_source(&file, path, |p| {
+        extractor.extract_pinned_with_type(p, std::os::fd::AsFd::as_fd(&file))
     })??;
     let mut identifiers = extracted.identifiers.clone();
     if !hint.is_empty() {
@@ -325,6 +325,8 @@ fn ingest(
         &outcome.ranked,
         outcome.top_score,
         complete && outcome.top_score < REVIEW_MIN_SCORE,
+        // LA-3: o palpite vale só sem candidato de catálogo aceito.
+        guessed_type.filter(|_| chosen.is_none()),
     )?;
 
     if let Some(stx) = status_tx {
@@ -358,6 +360,7 @@ fn persist_ingested_book(
     ranked: &[ScoredCandidate],
     top_score: f64,
     no_result: bool,
+    item_type: Option<&str>,
 ) -> Result<(i64, i64), RuntimeError> {
     let now = now_utc_sqlite();
     let path_str = path.to_str().ok_or(RuntimeError::PathTraversalOrSymlink)?;
@@ -468,8 +471,9 @@ fn persist_ingested_book(
         let cover_url = chosen.and_then(|c| c.cover_url.as_deref());
 
         conn.execute(
-            "INSERT INTO edition(work_id, title, publisher, pub_year, pages, format, language, cover_url, read_status, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'unread', ?9)",
+            "INSERT INTO edition(work_id, title, publisher, pub_year, pages, format, language, cover_url, read_status, created_at,
+                                 item_type)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'unread', ?9, COALESCE(?10, 'book'))",
             params![
                 work_id,
                 &title,
@@ -479,7 +483,8 @@ fn persist_ingested_book(
                 fmt.as_deref(),
                 language.as_deref(),
                 cover_url,
-                &now
+                &now,
+                item_type
             ],
         )
         .map_err(|e| PortError::Storage(e.to_string()))?;
@@ -648,5 +653,54 @@ mod tests {
         let plugin = Recorder { name: "plugin", policy: Some(policy), calls: Mutex::new(0) };
         ingest_file_blocking(&pool, &roots, &OperationLock::new(), &Extractor, &[&legacy, &plugin], &book, None).unwrap();
         assert_eq!((*legacy.calls.lock().unwrap(), *plugin.calls.lock().unwrap()), (1, 0));
+    }
+    /// Extrator com o palpite de tipo de LA-3.
+    struct Typed(Option<&'static str>);
+    impl FileExtractor for Typed {
+        fn extract(&self, path: &str) -> Result<ExtractedMetadata, PortError> {
+            Extractor.extract(path)
+        }
+        fn extract_pinned_with_type(
+            &self,
+            path: &str,
+            _source: std::os::fd::BorrowedFd<'_>,
+        ) -> Result<(ExtractedMetadata, Option<&'static str>), PortError> {
+            self.extract(path).map(|meta| (meta, self.0))
+        }
+    }
+
+    /// LA-3: sem candidato de catálogo, a edição nasce com o tipo do palpite; sem palpite, `book`.
+    #[test]
+    fn la3_ingest_records_the_guessed_type() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let inbox = tmp.path().join("inbox");
+        let library = tmp.path().join("library");
+        for dir in [tmp.path(), inbox.as_path(), library.as_path()] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let request = crate::catalog::OpenRequest {
+            db_path: tmp.path().join("t.db"),
+            create: true,
+            readers: 1,
+            ..Default::default()
+        };
+        let pool = crate::catalog::open(&request).unwrap().pool;
+        let roots = AuthorizedRoots::new(vec![inbox.clone()], vec![library]);
+        let lock = OperationLock::new();
+        let mut kinds = Vec::new();
+        for (name, guess) in [("artigo.pdf", Some("article")), ("livro.pdf", None)] {
+            let file = inbox.join(name);
+            std::fs::write(&file, name.as_bytes()).unwrap();
+            let outcome = ingest_file_blocking(&pool, &roots, &lock, &Typed(guess), &[], &file, None).unwrap();
+            let kind: String = pool
+                .read(|conn| {
+                    conn.query_row("SELECT item_type FROM edition WHERE id = ?1", [outcome.edition_id], |r| r.get(0))
+                        .map_err(|e| PortError::Storage(e.to_string()))
+                })
+                .unwrap();
+            kinds.push(kind);
+        }
+        assert_eq!(kinds, ["article", "book"]);
     }
 }

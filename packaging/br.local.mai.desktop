@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=MAI
+GenericName=Gerenciador de Livros
+Comment=Catálogo local-first de livros e artigos (EPUB/PDF/MOBI)
+Exec=mai-desktop
+Icon=br.local.mai
+Terminal=false
+Categories=Office;
+StartupWMClass=br.local.mai

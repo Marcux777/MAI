@@ -77,6 +77,16 @@ pub trait FileExtractor: Send + Sync {
         let _ = source;
         self.extract(path)
     }
+
+    /// LA-3: `extract_pinned` mais o palpite de tipo CSL tirado do conteúdo, numa só leitura do arquivo.
+    /// O padrão não dá palpite.
+    fn extract_pinned_with_type(
+        &self,
+        path: &str,
+        source: std::os::fd::BorrowedFd<'_>,
+    ) -> Result<(ExtractedMetadata, Option<&'static str>), PortError> {
+        self.extract_pinned(path, source).map(|meta| (meta, None))
+    }
 }
 
 pub trait FileSystem: Send + Sync {

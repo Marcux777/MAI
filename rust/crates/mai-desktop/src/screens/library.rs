@@ -63,9 +63,16 @@ fn grid(app: &Rc<App>, books: Vec<&Book>) -> gtk::Widget {
 }
 
 pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
-    let (filter, full, found, search, statuses) = {
+    let (filter, full, found, search, statuses, kinds) = {
         let state = app.state.borrow();
-        (state.filter.clone(), state.full_shelf, state.found.clone(), state.search.clone(), Rc::clone(&state.reading_statuses))
+        (
+            state.filter.clone(),
+            state.full_shelf,
+            state.found.clone(),
+            state.search.clone(),
+            Rc::clone(&state.reading_statuses),
+            Rc::clone(&state.item_kinds),
+        )
     };
     let header = vbox(14);
     let top = hbox(10);
@@ -125,6 +132,10 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         let text = format!("{} {count}", status.label(lang));
         chips.append(&chip(app, text, wanted, &filter));
     }
+    for (kind, count) in core::kind_counts(snapshot, &kinds) {
+        let text = format!("{} {count}", kind.plural_label());
+        chips.append(&chip(app, text, Filter::Kind(kind), &filter));
+    }
     for collection in &snapshot.collections {
         let text = format!("{} {}", collection.name, collection.books.len());
         chips.append(&chip(app, text, Filter::Collection(collection.id), &filter));
@@ -149,7 +160,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     header.set_margin_end(36);
     header.set_margin_bottom(16);
 
-    let books = core::filtered_with_statuses(snapshot, &filter, found.as_ref(), &statuses);
+    let books = core::filtered_with(snapshot, &filter, found.as_ref(), &statuses, &kinds);
     let page = vbox(0);
     page.append(&header);
     if snapshot.books.is_empty() {

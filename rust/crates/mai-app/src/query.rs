@@ -3,6 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
+use mai_core::csl::Kind;
 use mai_core::domain::{BookFilter, BookPatch, EditionDetail, LibraryStats};
 use mai_core::ports::{BookRepository, TaskStore};
 use mai_core::reading::ReadingStatus;
@@ -60,6 +61,9 @@ pub struct Snapshot {
 
 /// Estado atual por edição, separado do contrato binário de `Snapshot`.
 pub type ReadingStatuses = HashMap<i64, ReadingStatus>;
+
+/// Grupo do tipo CSL por edição, também fora de `Snapshot`; edição ausente é `Kind::Book` (o padrão da coluna).
+pub type ItemKinds = HashMap<i64, Kind>;
 
 fn split_tags(raw: &str) -> Vec<String> {
     raw.split(',')
@@ -237,8 +241,68 @@ impl Library {
         Ok(())
     }
 
+    /// O grupo (Livro, Artigo, Outro) de cada edição, para o filtro da biblioteca (LA-2).
+    pub fn item_kinds(&self) -> Result<ItemKinds, AppError> {
+        let rows = self.pool().read(mai_db::csl::item_types_conn)?;
+        Ok(rows.into_iter().map(|(id, item_type)| (id, mai_core::csl::kind(&item_type))).collect())
+    }
+
+    /// LA-5: marca a edição como artigo (`article`) ou como livro (`book`).
+    pub fn set_article(&self, edition_id: i64, article: bool) -> Result<(), AppError> {
+        let item_type = if article { "article" } else { "book" };
+        let found = self.pool().write_immediate(|conn| mai_db::csl::set_item_type_tx(conn, edition_id, item_type))?;
+        if found { Ok(()) } else { Err(AppError::NotFound) }
+    }
+
     fn patch(&self, edition_id: i64, patch: BookPatch) -> Result<(), AppError> {
         SqliteBookRepository::new(self.pool()).update_edition(edition_id, &patch)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mai_core::csl::Kind;
+
+    use crate::{AppDirs, AppError, BookDraft, Library};
+
+    /// LA-2 e LA-5: o grupo de cada edição e a troca manual, que leva junto o `type` do registro CSL.
+    #[test]
+    fn la5_marking_an_article_updates_the_column_and_the_csl_record() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap().join("home");
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+        let dirs = AppDirs { config: home.join("config"), data: home.join("data"), home };
+        let library = Library::create(&dirs, dirs.default_db()).unwrap();
+        let book = library.register_book(BookDraft { title: "Um livro".into(), ..Default::default() }).unwrap();
+        let paper = library.register_book(BookDraft { title: "Um artigo".into(), ..Default::default() }).unwrap();
+        library
+            .pool()
+            .write_immediate(|conn| mai_db::csl::mark_csl_done_tx(conn, paper, &mai_core::csl::minimal("book", None)))
+            .unwrap();
+        assert_eq!(library.item_kinds().unwrap().get(&paper), Some(&Kind::Book));
+
+        library.set_article(paper, true).unwrap();
+        let kinds = library.item_kinds().unwrap();
+        assert_eq!((kinds.get(&book), kinds.get(&paper)), (Some(&Kind::Book), Some(&Kind::Article)));
+        let types: (String, Option<String>, Option<String>) = library
+            .pool()
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT item_type, json_extract(csl_json, '$.type'),
+                            (SELECT csl_json FROM edition WHERE id = ?2) FROM edition WHERE id = ?1",
+                    [paper, book],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .map_err(|e| mai_core::ports::PortError::Storage(e.to_string()))
+            })
+            .unwrap();
+        // O livro sem registro continua sem registro.
+        assert_eq!(types, ("article".into(), Some("article".into()), None));
+
+        library.set_article(paper, false).unwrap();
+        assert_eq!(library.item_kinds().unwrap().get(&paper), Some(&Kind::Book));
+        assert_eq!(library.set_article(9_999, true), Err(AppError::NotFound));
     }
 }

@@ -108,6 +108,14 @@ impl FileExtractor for LocalFileExtractor {
     ) -> Result<ExtractedMetadata, PortError> {
         self.extract_from(path, Some(source))
     }
+
+    fn extract_pinned_with_type(
+        &self,
+        path: &str,
+        source: BorrowedFd<'_>,
+    ) -> Result<(ExtractedMetadata, Option<&'static str>), PortError> {
+        self.extract_typed_from(path, Some(source))
+    }
 }
 
 impl LocalFileExtractor {
@@ -116,6 +124,15 @@ impl LocalFileExtractor {
         path: &str,
         source: Option<BorrowedFd<'_>>,
     ) -> Result<ExtractedMetadata, PortError> {
+        self.extract_typed_from(path, source).map(|(meta, _)| meta)
+    }
+
+    /// Os metadados e o palpite de tipo (LA-3, só PDF).
+    fn extract_typed_from(
+        &self,
+        path: &str,
+        source: Option<BorrowedFd<'_>>,
+    ) -> Result<(ExtractedMetadata, Option<&'static str>), PortError> {
         let p = Path::new(path);
         if !p.exists() {
             return Err(PortError::NotFound(format!("arquivo não encontrado: {path}")));
@@ -127,9 +144,9 @@ impl LocalFileExtractor {
             .map(|s| format!(".{}", s.to_ascii_lowercase()))
             .unwrap_or_default();
 
-        match ext.as_str() {
+        let untyped = match ext.as_str() {
+            ".pdf" => return pdf::extract_pdf_meta_typed(p, &self.config, source),
             ".epub" => epub::extract_epub_meta(p, self.config.ebook_chars_per_page),
-            ".pdf" => pdf::extract_pdf_meta_pinned(p, &self.config, source),
             ".mobi" | ".azw" | ".azw3" => mobi::extract_mobi_meta(p),
             _ => Ok(ExtractedMetadata {
                 title: p
@@ -144,6 +161,7 @@ impl LocalFileExtractor {
                 format: None,
                 drm: false,
             }),
-        }
+        };
+        untyped.map(|meta| (meta, None))
     }
 }
