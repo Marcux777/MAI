@@ -268,21 +268,24 @@ pub fn score_candidate_with(
 
     // Score (2026-12-07): título 45%, autor 45% e ano 10%, só sobre o que os dois lados têm; resultado sem autor
     // conta como autor diferente. Sem autor local, só o título, até 0,70 (no máximo revisão). Editora e idioma
-    // não pontuam. Autor (2026-12-08): o maior entre a lista inteira e a cobertura dos autores locais
-    // (`author_coverage`); co-autores que o arquivo não traz não pesam contra o artigo.
+    // não pontuam. Autor (2026-12-08): no score, o maior entre a lista inteira e a cobertura dos autores locais
+    // (`author_coverage`); co-autores que o arquivo não traz não pesam contra o artigo. O `author_sim` devolvido
+    // continua sendo a lista inteira: é ele que decide a gravação automática (`same_work`), e a cobertura sozinha
+    // gravaria a obra errada quando duas obras de mesmo título trazem o autor local, ou um nome comum.
     let score = if local.authors.is_empty() {
         0.70 * title_sim
     } else {
+        let mut author_score = 0.0;
         if !candidate.authors.is_empty() {
-            author_sim = token_sort_ratio(&local.authors.join(" "), &candidate.authors.join(" "))
-                .max(author_coverage(&local.authors, &candidate.authors));
+            author_sim = token_sort_ratio(&local.authors.join(" "), &candidate.authors.join(" "));
+            author_score = author_sim.max(author_coverage(&local.authors, &candidate.authors));
         }
         let year = match (local.year, candidate.year) {
             (Some(ly), Some(cy)) => Some(if (ly - cy).abs() <= 1 { 1.0 } else { 0.0 }),
             _ => None,
         };
         let weight = 0.90 + year.map_or(0.0, |_| 0.10);
-        (0.45 * title_sim + 0.45 * author_sim + year.map_or(0.0, |y| 0.10 * y)) / weight
+        (0.45 * title_sim + 0.45 * author_score + year.map_or(0.0, |y| 0.10 * y)) / weight
     };
 
     (score, title_sim, author_sim)
@@ -738,9 +741,33 @@ mod tests {
             "Timothy Lillicrap", "Madeleine Leach", "Koray Kavukcuoglu", "Thore Graepel", "Demis Hassabis",
         ];
         let real = paper(title, &twenty, Some(2016));
-        let (score, _, author_sim) = score_candidate(&local, &real);
-        assert!((author_sim - 1.0).abs() < 1e-9, "{author_sim}");
+        let (score, title_sim, author_sim) = score_candidate(&local, &real);
         assert!(score >= 0.95, "{score}");
+        // A cobertura só ordena: a gravação automática segue pela lista inteira, e o artigo vai para a revisão.
+        assert!(author_sim < 0.95, "{author_sim}");
+        let outcome = reconcile(vec![ScoredCandidate {
+            stage: "search".into(),
+            candidate: real.clone(),
+            score,
+            title_sim,
+            author_sim,
+        }]);
+        assert!(outcome.chosen.is_none() && outcome.needs_review);
+
+        // Duas obras de mesmo título com o autor local: nenhuma grava sozinha.
+        let book = |authors: &[&str]| Candidate { source: "openlibrary".into(), ..paper("Introduction to Algorithms", authors, None) };
+        let clrs_local = LocalMetadata { title: Some("Introduction to Algorithms".into()), authors: vec!["Thomas H. Cormen".into()], ..local.clone() };
+        let scored: Vec<ScoredCandidate> = [
+            book(&["Victor J. Rayward-Smith", "Thomas H. Cormen", "Charles E. Leiserson"]),
+            book(&["Thomas H. Cormen", "Charles E. Leiserson", "Ronald L. Rivest", "Clifford Stein"]),
+        ]
+        .into_iter()
+        .map(|candidate| {
+            let (score, title_sim, author_sim) = score_candidate(&clrs_local, &candidate);
+            ScoredCandidate { stage: "search".into(), candidate, score, title_sim, author_sim }
+        })
+        .collect();
+        assert!(reconcile(scored).chosen.is_none());
 
         // O registro avulso com outro título não passa à frente do artigo.
         let stray = paper("Faculty Opinions recommendation of Mastering the game of Go", &["David Silver"], None);
