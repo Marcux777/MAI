@@ -119,7 +119,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         "Sua biblioteca",
         &format!(
             "{} · {with_file} com arquivo",
-            core::plural(snapshot.books.len(), "livro", "livros")
+            core::plural(snapshot.books.len(), "item", "itens")
         ),
     ));
     for (text, wanted) in [("Prateleiras", false), ("Estante completa", true)] {
@@ -177,7 +177,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     order_controls.append(&order_label);
     let order_menu = gtk::DropDown::from_strings(&BookOrder::ALL.map(BookOrder::label));
     order_menu.set_widget_name("library-order");
-    order_menu.update_property(&[gtk::accessible::Property::Label("Ordenar livros por")]);
+    order_menu.update_property(&[gtk::accessible::Property::Label("Ordenar itens por")]);
     order_menu.set_selected(BookOrder::ALL.iter().position(|&choice| choice == order).unwrap_or_default() as u32);
     let weak = Rc::downgrade(app);
     order_menu.connect_selected_notify(move |menu| {
@@ -236,7 +236,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         page.append(&super::scrolled(&column));
     } else if books.is_empty() {
         let column = vbox(0);
-        let nothing = classed(label("Nenhum livro com esse filtro ou busca.", &["muted"]), &["panel"]);
+        let nothing = classed(label("Nenhum item com esse filtro ou busca.", &["muted"]), &["panel"]);
         nothing.set_widget_name("no-results");
         column.append(&nothing);
         page.append(&super::scrolled(&column));
@@ -252,9 +252,15 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         page.append(&grid(app, books, None));
     } else {
         let title = if found.is_some() { format!("Busca: {search}") } else { "Resultado".into() };
+        // Os itens de um grupo têm o nome dele; os de outro filtro podem ser livros e artigos.
+        let noun = match filter {
+            Filter::Kind(core::Kind::Book) => ("livro", "livros"),
+            Filter::Kind(core::Kind::Article) => ("artigo", "artigos"),
+            _ => ("item", "itens"),
+        };
         let result = Shelf {
             title,
-            subtitle: core::plural(books.len(), "livro", "livros"),
+            subtitle: core::plural(books.len(), noun.0, noun.1),
             books: books.iter().map(|b| b.id).collect(),
         };
         let column = vbox(0);

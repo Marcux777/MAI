@@ -84,18 +84,52 @@ pub fn item_types_conn(conn: &Connection) -> Result<Vec<(i64, String)>, PortErro
     rows.collect::<Result<_, _>>().map_err(storage)
 }
 
-/// LA-5: troca o tipo de uma edição na coluna e no `type` do registro CSL, quando ele existe. `item_type`
-/// tem de ser um tipo CSL (o `CHECK` da coluna recusa o resto). Devolve `false` se a edição não existe.
-pub fn set_item_type_tx(conn: &Connection, edition_id: i64, item_type: &str) -> Result<bool, PortError> {
-    let changed = conn
-        .execute(
-            "UPDATE edition SET item_type = ?2,
-               csl_json = CASE WHEN csl_json IS NULL THEN NULL ELSE json_set(csl_json, '$.type', ?2) END
-             WHERE id = ?1",
-            params![edition_id, item_type],
+/// Onde o registro CSL guarda o subtipo de artigo enquanto a edição está marcada como livro (`custom`, o
+/// campo livre do CSL-JSON 1.0.2).
+const SAVED_ARTICLE_TYPE: &str = "$.custom.\"mai-article-type\"";
+
+/// LA-5: marca uma edição como artigo ou como livro, na coluna e no `type` do registro CSL, quando ele
+/// existe. Ao virar livro, um subtipo de artigo (`article-journal`, `paper-conference`…) fica guardado no
+/// registro; ao voltar a artigo, ele é restaurado, e sem ele o tipo é `article`. Um artigo marcado de novo
+/// como artigo fica como está. Devolve `false` se a edição
+/// não existe.
+pub fn set_article_tx(conn: &Connection, edition_id: i64, article: bool) -> Result<bool, PortError> {
+    let current: Option<(String, Option<String>)> = conn
+        .query_row(
+            &format!("SELECT item_type, json_extract(csl_json, '{SAVED_ARTICLE_TYPE}') FROM edition WHERE id = ?1"),
+            params![edition_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
+        .optional()
         .map_err(storage)?;
-    Ok(changed == 1)
+    let Some((current, saved)) = current else { return Ok(false) };
+    let is_article = |t: &str| mai_core::csl::kind(t) == mai_core::csl::Kind::Article;
+    let update = |record: &str, item_type: &str, saved: Option<&str>| {
+        let sql = format!(
+            "UPDATE edition SET item_type = ?2,
+               csl_json = CASE WHEN csl_json IS NULL THEN NULL ELSE {record} END
+             WHERE id = ?1"
+        );
+        match saved {
+            Some(saved) => conn.execute(&sql, params![edition_id, item_type, saved]),
+            None => conn.execute(&sql, params![edition_id, item_type]),
+        }
+        .map_err(storage)
+    };
+    if article {
+        let restored = saved
+            .filter(|t| is_article(t))
+            .or_else(|| is_article(&current).then(|| current.clone()))
+            .unwrap_or_else(|| "article".into());
+        let record = format!("json_remove(json_set(csl_json, '$.type', ?2), '{SAVED_ARTICLE_TYPE}')");
+        update(&record, &restored, None)?;
+    } else if is_article(&current) && current != "article" {
+        let record = format!("json_set(csl_json, '$.type', ?2, '{SAVED_ARTICLE_TYPE}', ?3)");
+        update(&record, "book", Some(&current))?;
+    } else {
+        update("json_set(csl_json, '$.type', ?2)", "book", None)?;
+    }
+    Ok(true)
 }
 
 /// Marca a consulta como feita sem dados (DOI inexistente nos catálogos ou de outra obra): o registro mínimo
