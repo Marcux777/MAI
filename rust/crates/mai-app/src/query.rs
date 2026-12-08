@@ -249,8 +249,7 @@ impl Library {
 
     /// LA-5: marca a edição como artigo (`article`) ou como livro (`book`).
     pub fn set_article(&self, edition_id: i64, article: bool) -> Result<(), AppError> {
-        let item_type = if article { "article" } else { "book" };
-        let found = self.pool().write_immediate(|conn| mai_db::csl::set_item_type_tx(conn, edition_id, item_type))?;
+        let found = self.pool().write_immediate(|conn| mai_db::csl::set_article_tx(conn, edition_id, article))?;
         if found { Ok(()) } else { Err(AppError::NotFound) }
     }
 
@@ -304,5 +303,50 @@ mod tests {
         library.set_article(paper, false).unwrap();
         assert_eq!(library.item_kinds().unwrap().get(&paper), Some(&Kind::Book));
         assert_eq!(library.set_article(9_999, true), Err(AppError::NotFound));
+    }
+
+    /// LA-5: marcar como livro e de novo como artigo devolve o subtipo que o catálogo deu, não `article`.
+    #[test]
+    fn la5_round_trip_keeps_the_article_subtype() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap().join("home");
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+        let dirs = AppDirs { config: home.join("config"), data: home.join("data"), home };
+        let library = Library::create(&dirs, dirs.default_db()).unwrap();
+        let paper = library.register_book(BookDraft { title: "Um artigo".into(), ..Default::default() }).unwrap();
+        let journal = r#"{"type":"article-journal","title":"Um artigo","container-title":"Revista"}"#;
+        library
+            .pool()
+            .write_immediate(|conn| {
+                conn.execute("UPDATE edition SET item_type = 'article-journal', csl_json = ?2 WHERE id = ?1", rusqlite::params![paper, journal])
+                    .map(drop)
+                    .map_err(|e| mai_core::ports::PortError::Storage(e.to_string()))
+            })
+            .unwrap();
+        let types = || -> (String, Option<String>, Option<String>) {
+            library
+                .pool()
+                .read(|conn| {
+                    conn.query_row(
+                        "SELECT item_type, json_extract(csl_json, '$.type'), json_extract(csl_json, '$.container-title')
+                         FROM edition WHERE id = ?1",
+                        [paper],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .map_err(|e| mai_core::ports::PortError::Storage(e.to_string()))
+                })
+                .unwrap()
+        };
+        let revista = Some("Revista".to_string());
+
+        library.set_article(paper, false).unwrap();
+        assert_eq!(types(), ("book".into(), Some("book".into()), revista.clone()));
+        library.set_article(paper, false).unwrap();
+        library.set_article(paper, true).unwrap();
+        assert_eq!(types(), ("article-journal".into(), Some("article-journal".into()), revista.clone()));
+        // Marcar de novo como artigo não rebaixa o subtipo para `article`.
+        library.set_article(paper, true).unwrap();
+        assert_eq!(types().0, "article-journal");
     }
 }

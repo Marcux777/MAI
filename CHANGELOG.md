@@ -7,6 +7,15 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-08
+
+### Fixed
+- A Biblioteca não chama mais artigos de "livros": contagens e mensagens dizem "itens", ou "artigos"/"livros"
+  no filtro do grupo.
+- As legendas das prateleiras (páginas, nota) ficam alinhadas com as capas.
+- Marcar um artigo como livro e depois como artigo de novo mantém o subtipo do catálogo (por exemplo, artigo de
+  periódico) em vez de gravar o tipo genérico "artigo".
+
 ## [0.6.0] - 2026-12-08
 
 ### Added
