@@ -154,7 +154,12 @@ pub fn lookup_books(field: CatalogField, term: &str, google_key: Option<String>)
         None
     };
     let term = isbn.as_deref().unwrap_or(term);
-    let config = ProviderConfig { google_books_key: google_key, timeout: Duration::from_secs(6), ..ProviderConfig::default() };
+    // Sem chave, o Google Books fica de fora, como na importação: a cota sem chave responde 429 quase o dia
+    // todo, e a recusa dele somada a um Open Library lento virava "busca indisponível" (QA F8).
+    let google_key = google_key.filter(|key| !key.trim().is_empty());
+    let with_google = google_key.is_some();
+    // Com ISBN, o Open Library faz até três pedidos (busca, edição e obra).
+    let config = ProviderConfig { google_books_key: google_key, timeout: Duration::from_secs(10), ..ProviderConfig::default() };
     let mut open = config.openlibrary();
     let mut google = config.google_books();
     // A leitora pode tentar de novo pelo botão. Uma consulta não prende o formulário em tentativas.
@@ -162,10 +167,16 @@ pub fn lookup_books(field: CatalogField, term: &str, google_key: Option<String>)
     google.retry_config.max_retries = 0;
     let (open, google) = std::thread::scope(|scope| {
         let open = scope.spawn(|| open.search_catalog(field, term));
-        let google = google.search_catalog(field, term).ok();
+        let google = with_google.then(|| google.search_catalog(field, term).ok());
         (open.join().ok().and_then(Result::ok), google)
     });
-    combine_matches(open, google, isbn.as_deref())
+    match google {
+        Some(google) => combine_matches(open, google, isbn.as_deref()),
+        None => match open {
+            Some(open) => combine_matches(Some(open), Some(Vec::new()), isbn.as_deref()),
+            None => Err(AppError::CatalogLookup),
+        },
+    }
 }
 
 /// Crossref primeiro; sem resposta útil dele, DataCite (que também cobre os DOIs do arXiv).
@@ -225,23 +236,25 @@ fn combine_matches(open: Option<Vec<Candidate>>, google: Option<Vec<Candidate>>,
 
 fn book_match(candidate: Candidate, isbn: Option<&str>, is_google: bool) -> Option<BookMatch> {
     let title = optional_text(candidate.title.as_deref()?)?;
-    // Open Library devolve dados agregados por obra nessa busca. Não atribua uma edição aleatória.
+    // Na busca por título ou autor, o Open Library devolve a obra com as editoras de todas as edições: só o ano
+    // (da primeira publicação, como na importação) é da obra. Com o ISBN, a editora, as páginas e o idioma vêm
+    // da ficha daquela edição.
     let mut draft = BookDraft {
         title,
         authors: candidate.authors,
         isbn: isbn.unwrap_or_default().to_owned(),
         ..Default::default()
     };
-    if is_google {
-        if isbn.is_none() {
-            draft.isbn = ["ISBN13", "ISBN10"].into_iter()
-                .filter_map(|key| candidate.ids.get(key))
-                .find_map(|value| catalogue_isbn(value)).unwrap_or_default();
-        }
+    draft.year = candidate.year.filter(|year| (1..=9999).contains(year));
+    if is_google || isbn.is_some() {
         draft.publisher = candidate.publisher.unwrap_or_default();
-        draft.year = candidate.year.filter(|year| (1..=9999).contains(year));
         draft.pages = candidate.pages.filter(|pages| *pages > 0);
         draft.language = candidate.language.unwrap_or_default();
+    }
+    if is_google && isbn.is_none() {
+        draft.isbn = ["ISBN13", "ISBN10"].into_iter()
+            .filter_map(|key| candidate.ids.get(key))
+            .find_map(|value| catalogue_isbn(value)).unwrap_or_default();
     }
     Some(BookMatch { draft, cover_url: candidate.cover_url, source: if is_google { "Google Books" } else { "Open Library" } })
 }

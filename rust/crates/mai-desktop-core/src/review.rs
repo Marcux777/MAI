@@ -45,6 +45,9 @@ pub struct ReviewTexts {
     pub no_undo: &'static str,
     pub isbn_taken: &'static str,
     pub merge_with_that: &'static str,
+    /// Aviso na ficha: há outro livro com o mesmo título e autor (QA F7).
+    pub looks_same: &'static str,
+    pub compare_merge: &'static str,
 }
 
 pub fn texts(language: UiLanguage) -> ReviewTexts {
@@ -88,6 +91,8 @@ pub fn texts(language: UiLanguage) -> ReviewTexts {
             no_undo: "Não há botão de desfazer: para voltar atrás, use Restaurar cópia em Dados, que cria um acervo novo sem tocar neste.",
             isbn_taken: "Esse ISBN já pertence a outro livro. Nada foi gravado.",
             merge_with_that: "Mesclar com esse livro",
+            looks_same: "Parece o mesmo livro que outro do acervo. Compare e, se for, mescle os dois:",
+            compare_merge: "Comparar e mesclar",
         },
         UiLanguage::En => ReviewTexts {
             title: "Identification review",
@@ -128,6 +133,8 @@ pub fn texts(language: UiLanguage) -> ReviewTexts {
             no_undo: "There is no undo button: to go back, use Restore copy in Data, which creates a new library without touching this one.",
             isbn_taken: "That ISBN already belongs to another book. Nothing was saved.",
             merge_with_that: "Merge with that book",
+            looks_same: "This looks like the same book as another one in your library. Compare them and merge if so:",
+            compare_merge: "Compare and merge",
         },
     }
 }

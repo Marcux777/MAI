@@ -6,9 +6,12 @@ pub mod cover;
 pub mod enrich;
 pub mod organize;
 pub mod review;
+pub mod selection;
 pub mod update;
 
-pub use mai_app::{Book, Collection, ReadingStatuses, Snapshot};
+pub use mai_app::{Book, Collection, ItemKinds, ReadingStatuses, Snapshot};
+pub use mai_core::csl::Kind;
+pub use selection::Selection;
 use mai_core::reading::{ReadingStatus, UiLanguage};
 
 /// Telas da barra superior, na ordem do protótipo. A ficha de um livro é aberta a partir delas.
@@ -80,6 +83,8 @@ pub enum Filter {
     ReadingStatus(ReadingStatus),
     Collection(i64),
     Tag(String),
+    /// LA-2: só os itens de um grupo (livros, artigos, outros).
+    Kind(Kind),
 }
 
 pub fn find(snapshot: &Snapshot, id: i64) -> Option<&Book> {
@@ -123,6 +128,31 @@ pub fn filtered_with_statuses<'a>(
     found: Option<&BTreeSet<i64>>,
     statuses: &ReadingStatuses,
 ) -> Vec<&'a Book> {
+    filtered_with(snapshot, filter, found, statuses, &ItemKinds::new())
+}
+
+/// O grupo de um item; sem entrada em `kinds`, é livro, o padrão da coluna (LA-2).
+pub fn kind_of(book: &Book, kinds: &ItemKinds) -> Kind {
+    kinds.get(&book.id).copied().unwrap_or(Kind::Book)
+}
+
+/// Os grupos presentes com a contagem, na ordem de `Kind::ALL`; vazio quando há um grupo só (LA-2).
+pub fn kind_counts(snapshot: &Snapshot, kinds: &ItemKinds) -> Vec<(Kind, usize)> {
+    let counts: Vec<(Kind, usize)> = Kind::ALL
+        .into_iter()
+        .map(|kind| (kind, snapshot.books.iter().filter(|b| kind_of(b, kinds) == kind).count()))
+        .filter(|(_, count)| *count > 0)
+        .collect();
+    if counts.len() > 1 { counts } else { Vec::new() }
+}
+
+pub fn filtered_with<'a>(
+    snapshot: &'a Snapshot,
+    filter: &Filter,
+    found: Option<&BTreeSet<i64>>,
+    statuses: &ReadingStatuses,
+    kinds: &ItemKinds,
+) -> Vec<&'a Book> {
     let members: Option<BTreeSet<i64>> = match filter {
         Filter::Collection(id) => Some(
             snapshot
@@ -145,6 +175,7 @@ pub fn filtered_with_statuses<'a>(
             Filter::ReadingStatus(status) => current_status(b, statuses) == *status,
             Filter::Collection(_) => members.as_ref().is_some_and(|m| m.contains(&b.id)),
             Filter::Tag(tag) => b.tags.iter().any(|t| t == tag),
+            Filter::Kind(kind) => kind_of(b, kinds) == *kind,
         })
         .collect()
 }
@@ -463,8 +494,13 @@ pub fn byline(book: &Book) -> String {
         parts.push(book.authors.clone());
     }
     parts.extend(book.year.map(|y| y.to_string()));
-    parts.extend(book.pages.filter(|p| *p > 0).map(|p| format!("{p} páginas")));
+    parts.extend(book.pages.filter(|p| *p > 0).map(pages_label));
     parts.join(" · ")
+}
+
+/// "1 página", "264 páginas".
+pub fn pages_label(pages: i32) -> String {
+    if pages == 1 { "1 página".into() } else { format!("{pages} páginas") }
 }
 
 mod order;
@@ -487,6 +523,32 @@ mod presentation_tests {
             rating: None,
             cover_path: None,
             has_file: false,
+        }
+    }
+
+    fn tests_snapshot() -> Snapshot {
+        let books = (1..=3)
+            .map(|id| {
+                let mut b = book(None);
+                b.id = id;
+                b
+            })
+            .collect();
+        Snapshot {
+            books,
+            collections: vec![],
+            stats: mai_core::domain::LibraryStats {
+                work_count: 0, edition_count: 3, file_count: 0, author_count: 0, format_count: 0,
+                read_count: 0, unread_count: 3, total_pages: 0, pages_with_count: 0,
+                avg_pages: None, max_pages: None, max_pages_title: None, reading_hours: None,
+                pages_per_hour: 40.0, total_file_bytes: 0, avg_file_bytes: None,
+                year_min: None, year_max: None, top_authors: vec![], top_series: vec![],
+                series_without_gaps: 0, series_with_gaps: 0, series_unknown: 0,
+                tag_counts: vec![], format_counts: vec![], year_counts: vec![], missing_year_count: 0,
+            },
+            tasks: vec![],
+            db_path: Default::default(),
+            db_bytes: 0,
         }
     }
 
@@ -550,6 +612,29 @@ mod presentation_tests {
         assert!(filtered_with_statuses(&snapshot, &paused, Some(&BTreeSet::from([2])), &statuses).is_empty());
     }
 
+    /// LA-2: o filtro por grupo e os chips, que só aparecem com mais de um grupo no acervo.
+    #[test]
+    fn la2_kind_filter_and_counts() {
+        let mut snapshot = tests_snapshot();
+        let none = ReadingStatuses::new();
+        let ids = |books: Vec<&Book>| books.iter().map(|b| b.id).collect::<Vec<_>>();
+        // Sem tipos lidos, tudo é livro: um grupo só, nenhum chip.
+        assert!(kind_counts(&snapshot, &ItemKinds::new()).is_empty());
+        assert_eq!(ids(filtered_with(&snapshot, &Filter::Kind(Kind::Book), None, &none, &ItemKinds::new())), [1, 2, 3]);
+        let kinds = ItemKinds::from([(2, Kind::Article), (3, Kind::Other)]);
+        assert_eq!(kind_counts(&snapshot, &kinds), [(Kind::Book, 1), (Kind::Article, 1), (Kind::Other, 1)]);
+        assert_eq!(ids(filtered_with(&snapshot, &Filter::Kind(Kind::Article), None, &none, &kinds)), [2]);
+        assert_eq!(ids(filtered_with(&snapshot, &Filter::Kind(Kind::Book), None, &none, &kinds)), [1]);
+        // A busca continua restringindo.
+        let found = BTreeSet::from([1]);
+        assert!(filtered_with(&snapshot, &Filter::Kind(Kind::Article), Some(&found), &none, &kinds).is_empty());
+        // Sem outros, o chip "Outros" some; com um grupo só, somem todos.
+        let kinds = ItemKinds::from([(2, Kind::Article)]);
+        assert_eq!(kind_counts(&snapshot, &kinds), [(Kind::Book, 2), (Kind::Article, 1)]);
+        snapshot.books.retain(|b| b.id == 2);
+        assert!(kind_counts(&snapshot, &kinds).is_empty());
+    }
+
     #[test]
     fn rating_and_byline_only_show_what_exists() {
         assert_eq!(rating_line(None), "Ainda sem nota sua");
@@ -562,6 +647,9 @@ mod presentation_tests {
         b.authors.clear();
         b.pages = Some(0);
         assert_eq!(byline(&b), "2019");
+        b.pages = Some(1);
+        assert_eq!(byline(&b), "2019 · 1 página");
+        b.pages = Some(0);
         assert_eq!(shelf_status(&b), "Para ler");
         b.read = true;
         assert_eq!(shelf_status(&b), "Lido");

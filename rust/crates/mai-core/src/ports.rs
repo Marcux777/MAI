@@ -5,6 +5,7 @@ use crate::domain::{
     EditionDetail, ExtractedMetadata, LibraryStats, LocalMetadata, OrganizeManifestRecord,
     OrganizeOpRecord, TaskRecord,
 };
+use crate::plugin::MetadataPolicy;
 use crate::social::{GoodreadsRow, GoodreadsSyncOptions, GoodreadsSyncResult};
 
 #[derive(Debug, Error)]
@@ -73,6 +74,11 @@ pub trait SearchIndex: Send + Sync {
 pub trait MetadataProvider: Send + Sync {
     fn name(&self) -> &'static str;
     fn search(&self, local: &LocalMetadata) -> Result<Vec<Candidate>, PortError>;
+
+    /// Política declarada do plugin (SPEC-PLG-1 PLG-4). `None`: provedor ainda não migrado, regido por nome.
+    fn policy(&self) -> Option<&MetadataPolicy> {
+        None
+    }
 }
 
 pub trait FileExtractor: Send + Sync {
@@ -88,6 +94,16 @@ pub trait FileExtractor: Send + Sync {
     ) -> Result<ExtractedMetadata, PortError> {
         let _ = source;
         self.extract(path)
+    }
+
+    /// LA-3: `extract_pinned` mais o palpite de tipo CSL tirado do conteúdo, numa só leitura do arquivo.
+    /// O padrão não dá palpite.
+    fn extract_pinned_with_type(
+        &self,
+        path: &str,
+        source: std::os::fd::BorrowedFd<'_>,
+    ) -> Result<(ExtractedMetadata, Option<&'static str>), PortError> {
+        self.extract_pinned(path, source).map(|meta| (meta, None))
     }
 }
 

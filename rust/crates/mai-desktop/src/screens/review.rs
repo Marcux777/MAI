@@ -108,6 +108,7 @@ fn resolve(app: &Rc<App>, screen: &Screen, edition_id: i64, action: ReviewAction
             Ok(Ok(ReviewOutcome::Resolved)) => {
                 app.refresh();
                 reload(&app, &screen);
+                app.fetch_covers();
             }
             Ok(Ok(ReviewOutcome::DuplicateIsbn { .. })) => {}
             Ok(Err(error)) => app.fail(fail_text(&app, &error)),

@@ -17,11 +17,12 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     };
     back.set_halign(gtk::Align::Start);
     column.append(&back);
-    let (detail, tab) = {
+    let (detail, tab, similar) = {
         let state = app.state.borrow();
         (
             state.detail.clone().filter(|d| d.edition_id == id),
             state.book_tab.clone(),
+            state.similar.clone(),
         )
     };
     let (Some(detail), Some(book)) = (detail, core::find(snapshot, id)) else {
@@ -52,12 +53,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     words.append(&title);
     let mut about = vec![detail.authors.join(", ")];
     about.extend(detail.year.map(|y| y.to_string()));
-    about.extend(
-        detail
-            .pages
-            .filter(|p| *p > 0)
-            .map(|p| format!("{p} páginas")),
-    );
+    about.extend(detail.pages.filter(|p| *p > 0).map(mai_desktop_core::pages_label));
     about.extend(detail.publisher.clone());
     about.extend(detail.language.clone());
     about.retain(|s| !s.is_empty());
@@ -136,7 +132,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     shelves.set_widget_name("book-shelves");
     shelves.set_halign(gtk::Align::Start);
     summary.append(&shelves);
-    summary.append(&overview(&detail));
+    summary.append(&overview(app, &detail));
     pages.add_titled(&summary, Some("geral"), "Visão geral");
     let reading = vbox(12);
     reading.append(&super::progress::build(app, id, detail.pages));
@@ -171,6 +167,9 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     switcher.set_halign(gtk::Align::Start);
     top.append(&switcher);
     column.append(&top);
+    if !similar.is_empty() {
+        column.append(&similar_notice(app, id, &similar));
+    }
     column.append(&pages);
 
     let same: Vec<i64> = snapshot
@@ -189,6 +188,30 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         column.append(&widgets::shelf(app, snapshot, &more));
     }
     super::scrolled(&column)
+}
+
+/// Outro livro com o mesmo título e autor (por exemplo, o cadastrado à mão e o importado depois): a ficha oferece
+/// comparar e mesclar, sem mesclar sozinha.
+fn similar_notice(app: &Rc<App>, id: i64, similar: &[mai_app::MergeTarget]) -> gtk::Box {
+    let texts = mai_desktop_core::review::texts(app.language());
+    let notice = classed(vbox(8), &["notice"]);
+    notice.set_widget_name("book-similar");
+    notice.append(&label(texts.looks_same, &["strong"]));
+    for other in similar {
+        let line = hbox(12);
+        let mut about = vec![other.title.clone()];
+        about.extend((!other.author.is_empty()).then(|| other.author.clone()));
+        about.extend(other.year.map(|y| y.to_string()));
+        let name = label(&about.join(" · "), &[]);
+        name.set_hexpand(true);
+        line.append(&name);
+        let (handle, drop_id) = (Rc::clone(app), other.edition_id);
+        line.append(&button(texts.compare_merge, &[], move || {
+            super::merge::open_compare(&handle, id, drop_id, Rc::new(|| {}));
+        }));
+        notice.append(&line);
+    }
+    notice
 }
 
 fn stars(app: &Rc<App>, id: i64, rating: Option<f64>) -> gtk::Box {
@@ -225,7 +248,7 @@ fn stars(app: &Rc<App>, id: i64, rating: Option<f64>) -> gtk::Box {
     line
 }
 
-fn overview(detail: &EditionDetail) -> gtk::Box {
+fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
     let line = hbox(20);
     let left = vbox(10);
     left.set_hexpand(true);
@@ -254,6 +277,7 @@ fn overview(detail: &EditionDetail) -> gtk::Box {
     let none = || "Não informado".to_string();
     let csl = &detail.csl;
     fact("Tipo", mai_core::csl::type_label(&csl.item_type).into());
+    facts.append(&kind_buttons(app, detail.edition_id, mai_core::csl::kind(&csl.item_type)));
     for (name, value) in [
         ("Periódico ou evento", &csl.container_title),
         ("Data", &csl.issued),
@@ -307,6 +331,22 @@ fn overview(detail: &EditionDetail) -> gtk::Box {
     );
     fact("Ritmo e avisos de conteúdo", "Ainda não disponível".into());
     line.append(&facts);
+    line
+}
+
+/// LA-5: troca manual do grupo; um item do grupo Outro mostra as duas opções.
+fn kind_buttons(app: &Rc<App>, id: i64, kind: core::Kind) -> gtk::Box {
+    let line = hbox(8);
+    for (article, text, name) in [(true, "Marcar como artigo", "mark-article"), (false, "Marcar como livro", "mark-book")] {
+        let target = if article { core::Kind::Article } else { core::Kind::Book };
+        if kind == target {
+            continue;
+        }
+        let app = Rc::clone(app);
+        let control = button(text, &["chip"], move || app.write(move |library| library.set_article(id, article)));
+        control.set_widget_name(name);
+        line.append(&control);
+    }
     line
 }
 

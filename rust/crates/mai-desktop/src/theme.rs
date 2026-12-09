@@ -62,7 +62,7 @@ window.mai { background-color: @bg; background-image: radial-gradient(ellipse at
 window.mai scrolledwindow, window.mai viewport, window.mai gridview, window.mai stack { background: transparent; }
 .topbar { background: @bg; border-bottom: 3px double @strong_line; padding: 12px 28px; }
 .brand { font-family: 'EB Garamond', 'Libre Baskerville', 'Noto Serif', Georgia, serif; font-size: 24px; font-weight: 700; letter-spacing: 3px; }
-.logo { background: @leather; border: 1px solid @gilt; border-radius: 4px; min-width: 34px; min-height: 34px; color: @gilt; font-size: 20px; }
+.logo { border: 1px solid @gilt; border-radius: 6px; min-width: 34px; min-height: 34px; }
 
 button { background: @panel; color: @ink; border: 1px solid @line; border-radius: 6px; padding: 7px 16px; box-shadow: none; text-shadow: none; min-height: 24px; }
 button:hover { background: @raised; border-color: @strong_line; }

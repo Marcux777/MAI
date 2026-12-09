@@ -20,7 +20,6 @@ A interface gráfica é GTK4 (`mai-desktop`; SPEC-UI-1, etapa 1).
   Não pule teste em silêncio: declare-o lá.
 - **Testes congelados** (verifier_paths): `tests/fixtures/**`, `rust/crates/*/tests/**`. Uma missão não edita
   esses testes para passar.
-- **Contexto e estado:** `~/OpenBot/Shared/mai/CONTEXTO-INICIAL.md` e `STATE.md`.
 - **Lições em estrutura:** `REVIEW.md`. `CLAUDE.md` é link para este arquivo.
 - Não duplicar regras globais de `vsdd.md` aqui.
 

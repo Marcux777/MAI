@@ -17,7 +17,7 @@ use mai_app::{
     UpdatesConfig,
 };
 use mai_core::domain::EditionDetail;
-use mai_desktop_core::{self as core, Book, Discover, Filter, Generation, ReadingStatuses, Screen, Snapshot};
+use mai_desktop_core::{self as core, Book, Discover, Filter, Generation, ItemKinds, ReadingStatuses, Screen, Snapshot};
 use mai_core::reading::{ReadingStatus, UiLanguage};
 
 use crate::enrich::MetadataRun;
@@ -74,6 +74,8 @@ pub(crate) struct State {
     pub library: Option<Arc<Library>>,
     pub snapshot: Option<Rc<Snapshot>>,
     pub reading_statuses: Rc<ReadingStatuses>,
+    /// Grupo (livro, artigo, outro) de cada edição, para o filtro da biblioteca (LA-2).
+    pub item_kinds: Rc<ItemKinds>,
     /// Idioma dos nomes de status, lido uma vez do locale do sistema.
     pub language: UiLanguage,
     pub screen: Screen,
@@ -83,16 +85,22 @@ pub(crate) struct State {
     pub filter: Filter,
     pub full_shelf: bool,
     pub book_order: mai_desktop_core::BookOrder,
+    /// Modo "Selecionar" da Biblioteca e os itens marcados para exportar (DB-7).
+    pub selection: mai_desktop_core::Selection,
     pub search: String,
     pub found: Option<BTreeSet<i64>>,
     pub discover: Discover,
     pub detail: Option<Rc<EditionDetail>>,
+    /// Livros que parecem o mesmo que o da ficha (mesma regra da mesclagem); lido junto com `detail`.
+    pub similar: Vec<mai_app::MergeTarget>,
     pub book_tab: String,
     pub imports: Imports,
     /// A passada de busca automática em curso, se houver.
     pub metadata: Option<MetadataRun>,
     /// Livro nos detalhes rápidos (janela sobre a tela), se aberto.
     pub quick: Option<i64>,
+    /// "Buscar metadados" de um livro pelos detalhes rápidos: o livro e, depois de terminar, o recado.
+    pub research: Option<(i64, Option<String>)>,
     /// `updates.toml` e o cartão de atualização (SPEC-UPD).
     pub updates: UpdatesConfig,
     /// Arquivo ilegível: nada é buscado e Dados avisa.
@@ -134,6 +142,8 @@ pub struct App {
     pub(crate) enrich: Arc<EnrichSession>,
     /// Um lote ainda está com o acervo na mão.
     pub(crate) metadata_busy: Arc<AtomicBool>,
+    /// Uma busca de metadados pedida para um livro está segurando o acervo.
+    pub(crate) research_busy: Arc<AtomicBool>,
     /// Aplicar ou desfazer organização em curso: fechar a janela pergunta antes (P2.6).
     pub(crate) organizing: Cell<bool>,
     pub(crate) update_layer: RefCell<Option<gtk::Widget>>,
@@ -171,7 +181,7 @@ impl App {
 
         let topbar = classed(hbox(6), &["topbar"]);
         let brand = hbox(10);
-        let logo = classed(gtk::Label::new(Some("◆")), &["logo"]);
+        let logo = widgets::logo();
         logo.set_valign(gtk::Align::Center);
         brand.append(&logo);
         brand.append(&classed(gtk::Label::new(Some("MAI")), &["brand"]));
@@ -230,13 +240,16 @@ impl App {
                 error,
                 filter: Filter::All,
                 reading_statuses: Rc::default(),
+                item_kinds: Rc::default(),
                 language,
                 full_shelf: false,
                 book_order: Default::default(),
+                selection: Default::default(),
                 search: String::new(),
                 found: None,
                 discover: Discover::default(),
                 detail: None,
+                similar: Vec::new(),
                 book_tab: "geral".into(),
                 imports: Imports::default(),
                 metadata: None,
@@ -247,6 +260,7 @@ impl App {
                 organizer: OrganizerGate::default(),
                 organizations: Vec::new(),
                 review_pending: 0,
+                research: None,
             }),
             css,
             topbar,
@@ -267,6 +281,7 @@ impl App {
             metadata_jobs: Cell::new(0),
             enrich,
             metadata_busy: Arc::default(),
+            research_busy: Arc::default(),
             organizing: Cell::new(false),
             update_layer: RefCell::new(None),
             update_progress: RefCell::new(None),
@@ -452,11 +467,11 @@ impl App {
         self.render();
         let app = Rc::clone(self);
         let dirs = self.environment.dirs.clone();
-        let metadata_busy = Arc::clone(&self.metadata_busy);
+        let (metadata_busy, research_busy) = (Arc::clone(&self.metadata_busy), Arc::clone(&self.research_busy));
         self.background(async move {
             let opened = gio::spawn_blocking(move || {
-                // O lote da busca automática solta o acervo anterior depois do livro em curso.
-                while metadata_busy.load(Ordering::SeqCst) {
+                // O lote da busca automática e a busca de um livro soltam o acervo anterior no fim do livro em curso.
+                while metadata_busy.load(Ordering::SeqCst) || research_busy.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(50));
                 }
                 work(&dirs)
@@ -598,20 +613,23 @@ impl App {
             let read = gio::spawn_blocking(move || {
                 let found = (!search.is_empty()).then(|| library.search(&search)).transpose()?;
                 let (snapshot, statuses) = library.snapshot_with_reading_statuses()?;
+                let kinds = library.item_kinds()?;
                 let history = library.organization_history().unwrap_or_default();
                 let pending = library.review_pending().unwrap_or(0);
-                Ok::<_, mai_app::AppError>((snapshot, statuses, found, history, pending))
+                Ok::<_, mai_app::AppError>((snapshot, statuses, kinds, found, history, pending))
             })
             .await;
             if !app.load.borrow().is_current(ticket) {
                 return;
             }
             match read {
-                Ok(Ok((snapshot, statuses, found, history, pending))) => {
+                Ok(Ok((snapshot, statuses, kinds, found, history, pending))) => {
                     {
                         let mut state = app.state.borrow_mut();
+                        state.selection.prune(snapshot.books.iter().map(|b| b.id));
                         state.snapshot = Some(Rc::new(snapshot));
                         state.reading_statuses = Rc::new(statuses);
+                        state.item_kinds = Rc::new(kinds);
                         state.organizations = history;
                         state.review_pending = pending;
                         if !state.search.is_empty() && found.is_some() {
@@ -656,13 +674,22 @@ impl App {
         let ticket = self.detail_turn.borrow_mut().next();
         let app = Rc::clone(self);
         self.background(async move {
-            let read = gio::spawn_blocking(move || library.detail(id)).await;
+            let read = gio::spawn_blocking(move || {
+                let detail = library.detail(id)?;
+                // A sugestão é só um aviso: se a leitura falhar, a ficha abre sem ele.
+                Ok::<_, mai_app::AppError>((detail, library.merge_suggestions(id).unwrap_or_default()))
+            })
+            .await;
             if !app.detail_turn.borrow().is_current(ticket) {
                 return;
             }
             match read {
-                Ok(Ok(detail)) => {
-                    app.state.borrow_mut().detail = Some(Rc::new(detail));
+                Ok(Ok((detail, similar))) => {
+                    {
+                        let mut state = app.state.borrow_mut();
+                        state.detail = Some(Rc::new(detail));
+                        state.similar = similar;
+                    }
                     app.render();
                 }
                 Ok(Err(e)) => app.fail(e.message()),
@@ -817,6 +844,7 @@ impl App {
                 source,
                 status: ImportStatus::Failed("Falha interna ao importar.".into()),
             });
+            let added = result.status == ImportStatus::Added;
             let more = {
                 let mut state = app.state.borrow_mut();
                 state.imports.running = false;
@@ -825,11 +853,16 @@ impl App {
                 !state.imports.queue.is_empty()
             };
             if more {
+                // Cada livro novo aparece na estante assim que entra (QA F10), sem esperar o fim da fila.
+                if added {
+                    app.refresh();
+                }
                 app.pump();
             } else {
                 app.render_status();
                 app.refresh();
                 app.step_metadata();
+                app.fetch_covers();
             }
         });
     }
@@ -941,7 +974,14 @@ impl App {
     }
 
     pub(crate) fn close_quick(self: &Rc<Self>) {
-        self.state.borrow_mut().quick = None;
+        {
+            let mut state = self.state.borrow_mut();
+            state.quick = None;
+            // O recado de uma busca terminada sai com o painel; a busca em curso continua.
+            if state.research.as_ref().is_some_and(|(_, message)| message.is_some()) {
+                state.research = None;
+            }
+        }
         self.render_quick();
         if let Some(from) = self.opener.borrow_mut().take().and_then(|w| w.upgrade()) {
             from.grab_focus();
@@ -949,7 +989,7 @@ impl App {
     }
 
     /// Camada modal: o resto da janela não recebe foco nem clique enquanto ela existe.
-    fn render_quick(self: &Rc<Self>) {
+    pub(crate) fn render_quick(self: &Rc<Self>) {
         if let Some(old) = self.layer.borrow_mut().take() {
             self.overlay.remove_overlay(&old);
         }

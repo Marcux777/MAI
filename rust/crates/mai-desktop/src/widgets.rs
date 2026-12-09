@@ -149,6 +149,13 @@ pub fn cover(app: &Rc<App>, book: &Book, large: bool) -> gtk::Widget {
 }
 
 pub fn card(app: &Rc<App>, book: &Book) -> gtk::Button {
+    let id = book.id;
+    let handle = Rc::clone(app);
+    card_with(app, book, move || handle.go(core::Screen::Book(id)))
+}
+
+/// O cartão de um livro com outra ação no clique (no modo "Selecionar", marcar em vez de abrir a ficha).
+pub fn card_with(app: &Rc<App>, book: &Book, on_click: impl Fn() + 'static) -> gtk::Button {
     let column = vbox(0);
     column.append(&cover(app, book, false));
     let button = classed(gtk::Button::new(), &["card"]);
@@ -164,10 +171,8 @@ pub fn card(app: &Rc<App>, book: &Book) -> gtk::Button {
         gtk::accessible::Property::Description("Abre a ficha. Shift+F10 mostra os detalhes rápidos."),
     ]);
     button.set_widget_name(&format!("book-{}", book.id));
-    let id = book.id;
-    let handle = Rc::clone(app);
-    button.connect_clicked(move |_| handle.go(core::Screen::Book(id)));
-    quick_details_on(app, &button, id);
+    button.connect_clicked(move |_| on_click());
+    quick_details_on(app, &button, book.id);
     button
 }
 
@@ -227,10 +232,15 @@ pub fn shelf(app: &Rc<App>, snapshot: &Snapshot, shelf: &Shelf) -> gtk::Box {
     captions.set_margin_start(14);
     for id in &shelf.books {
         let Some(book) = core::find(snapshot, *id) else { continue };
-        books.append(&card(app, book));
+        let card = card(app, book);
+        books.append(&card);
         let text = core::caption_with_fallback(book, app.status_label(book));
         let caption = label(&text, &["muted", "small", "strong"]);
         caption.set_size_request(SHELF_WIDTH, -1);
+        // A capa tem a borda da lombada além da largura; a legenda segue a largura real do cartão.
+        let pair = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+        pair.add_widget(&card);
+        pair.add_widget(&caption);
         caption.set_max_width_chars(1);
         caption.set_ellipsize(pango::EllipsizeMode::End);
         caption.set_wrap(false);
@@ -338,4 +348,35 @@ pub fn segmented(options: &[(&str, bool)], pick: impl Fn(usize) + Clone + 'stati
         group.append(&option);
     }
     group
+}
+
+/// O logo da MAI (`packaging/logo/mai-logo.png`, reduzido a 68 px para a barra de 34 px em tela 2x).
+pub(crate) const LOGO_PNG: &[u8] = include_bytes!("../assets/mai-logo-68.png");
+
+/// O logo da barra superior. O PNG vem embutido no binário; se não decodificar, fica o losango de antes.
+pub(crate) fn logo() -> gtk::Widget {
+    let widget: gtk::Widget = match gdk::Texture::from_bytes(&glib::Bytes::from_static(LOGO_PNG)) {
+        Ok(texture) => {
+            let picture = gtk::Picture::for_paintable(&texture);
+            picture.set_content_fit(gtk::ContentFit::Contain);
+            picture.set_can_shrink(true);
+            picture.set_size_request(34, 34);
+            picture.set_overflow(gtk::Overflow::Hidden);
+            picture.upcast()
+        }
+        Err(_) => gtk::Label::new(Some("◆")).upcast(),
+    };
+    widget.add_css_class("logo");
+    widget.set_widget_name("brand-logo");
+    widget.update_property(&[gtk::accessible::Property::Label("MAI")]);
+    widget
+}
+
+#[cfg(test)]
+mod tests {
+    /// O logo embutido é um PNG quadrado de 68 px (dobro da barra).
+    #[test]
+    fn the_embedded_logo_is_a_square_png() {
+        assert_eq!(mai_app::image_dimensions(super::LOGO_PNG), Some((68, 68)));
+    }
 }

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use mai_core::domain::{Candidate, ExtractedMetadata, LocalMetadata, RuntimeStatusSnapshot, ScoredCandidate};
 use mai_core::matching::{is_provisional_title, reconcile, score_candidate, REVIEW_MIN_SCORE};
 use mai_core::ports::{FileExtractor, MetadataProvider, PortError};
-use mai_core::text::normalize;
+use mai_core::text::{clean_remote, normalize};
 use mai_db::fts::FtsIndexer;
 use mai_db::time::now_utc_sqlite;
 use mai_db::DbPool;
@@ -14,7 +14,10 @@ use tokio::sync::broadcast;
 use crate::error::RuntimeError;
 use crate::fs_anchored::{compute_sha256_file, open_regular_in_roots, AuthorizedRoots};
 use crate::lock::OperationLock;
-use crate::lookup::{search_catalogs, SearchGate, SearchQuery};
+use crate::lookup::{search_catalogs, takes_full_metadata, SearchGate, SearchQuery};
+
+/// O mesmo teto da busca automática (`mai-app`, enrich).
+const MAX_DESCRIPTION_CHARS: usize = 8000;
 
 #[derive(Debug, Clone)]
 pub struct IngestOutcome {
@@ -242,8 +245,8 @@ fn ingest(
 
     let hint = stem_hint(path);
     // S-E: extraction reads the SAME validated inode that was hashed (not a re-opened name).
-    let extracted = with_pinned_source(&file, path, |p| {
-        extractor.extract_pinned(p, std::os::fd::AsFd::as_fd(&file))
+    let (extracted, guessed_type) = with_pinned_source(&file, path, |p| {
+        extractor.extract_pinned_with_type(p, std::os::fd::AsFd::as_fd(&file))
     })??;
     let mut identifiers = extracted.identifiers.clone();
     if !hint.is_empty() {
@@ -278,7 +281,7 @@ fn ingest(
         search_catalogs(providers, &query, gate)
     });
     let mut scored: Vec<ScoredCandidate> = Vec::new();
-    for provider in providers.iter().filter(|_| planned.is_none()) {
+    for provider in providers.iter().filter(|p| planned.is_none() && takes_full_metadata(**p)) {
         match provider.search(&local) {
             Ok(cands) => {
                 for cand in cands {
@@ -322,6 +325,8 @@ fn ingest(
         &outcome.ranked,
         outcome.top_score,
         complete && outcome.top_score < REVIEW_MIN_SCORE,
+        // LA-3: o palpite vale só sem candidato de catálogo aceito.
+        guessed_type.filter(|_| chosen.is_none()),
     )?;
 
     if let Some(stx) = status_tx {
@@ -355,6 +360,7 @@ fn persist_ingested_book(
     ranked: &[ScoredCandidate],
     top_score: f64,
     no_result: bool,
+    item_type: Option<&str>,
 ) -> Result<(i64, i64), RuntimeError> {
     let now = now_utc_sqlite();
     let path_str = path.to_str().ok_or(RuntimeError::PathTraversalOrSymlink)?;
@@ -378,6 +384,11 @@ fn persist_ingested_book(
         .and_then(|c| c.language.clone())
         .or_else(|| local.language.clone());
     let pages = chosen.and_then(|c| c.pages).or(local.pages);
+    // A sinopse do catálogo vai para a obra, limpa como na busca automática; a que já existe fica.
+    let description = chosen
+        .and_then(mai_providers::candidate_description)
+        .map(|text| clean_remote(&text, MAX_DESCRIPTION_CHARS, true))
+        .filter(|text| !text.is_empty());
 
     let authors = if let Some(c) = chosen.filter(|c| !c.authors.is_empty()) {
         c.authors.clone()
@@ -407,6 +418,13 @@ fn persist_ingested_book(
                 conn.last_insert_rowid()
             }
         };
+        if let Some(description) = &description {
+            conn.execute(
+                "UPDATE work SET description = COALESCE(NULLIF(description, ''), ?1) WHERE id = ?2",
+                params![description, work_id],
+            )
+            .map_err(|e| PortError::Storage(e.to_string()))?;
+        }
 
         for author_name in &authors {
             let aid: i64 = match conn
@@ -453,8 +471,9 @@ fn persist_ingested_book(
         let cover_url = chosen.and_then(|c| c.cover_url.as_deref());
 
         conn.execute(
-            "INSERT INTO edition(work_id, title, publisher, pub_year, pages, format, language, cover_url, read_status, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'unread', ?9)",
+            "INSERT INTO edition(work_id, title, publisher, pub_year, pages, format, language, cover_url, read_status, created_at,
+                                 item_type)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'unread', ?9, COALESCE(?10, 'book'))",
             params![
                 work_id,
                 &title,
@@ -464,7 +483,8 @@ fn persist_ingested_book(
                 fmt.as_deref(),
                 language.as_deref(),
                 cover_url,
-                &now
+                &now,
+                item_type
             ],
         )
         .map_err(|e| PortError::Storage(e.to_string()))?;
@@ -564,4 +584,123 @@ fn persist_ingested_book(
     })?;
 
     Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mai_core::domain::ExtractedMetadata;
+    use mai_core::plugin::{MetadataPolicy, TitleUse};
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Mutex;
+
+    struct Extractor;
+    impl FileExtractor for Extractor {
+        fn extract(&self, _path: &str) -> Result<ExtractedMetadata, PortError> {
+            Ok(ExtractedMetadata {
+                title: Some("Um livro".into()),
+                authors: vec!["Ana".into(), "Bia".into()],
+                identifiers: vec!["9780131103627".into()],
+                language: Some("pt".into()),
+                year: Some(2001),
+                pages: Some(100),
+                format: Some("epub".into()),
+                drm: false,
+            })
+        }
+    }
+
+    struct Recorder {
+        name: &'static str,
+        policy: Option<MetadataPolicy>,
+        calls: Mutex<usize>,
+    }
+    impl MetadataProvider for Recorder {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+        fn search(&self, _local: &LocalMetadata) -> Result<Vec<Candidate>, PortError> {
+            *self.calls.lock().unwrap() += 1;
+            Ok(Vec::new())
+        }
+        fn policy(&self) -> Option<&MetadataPolicy> {
+            self.policy.as_ref()
+        }
+    }
+
+    /// PLG-8: sem `SearchGate`, a ingestão manda a ficha inteira; um plugin fica de fora desse caminho.
+    #[test]
+    fn plg8_ingest_without_a_gate_never_asks_a_plugin() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let inbox = tmp.path().join("inbox");
+        let library = tmp.path().join("library");
+        for dir in [tmp.path(), inbox.as_path(), library.as_path()] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let request = crate::catalog::OpenRequest {
+            db_path: tmp.path().join("t.db"),
+            create: true,
+            readers: 1,
+            ..Default::default()
+        };
+        let pool = crate::catalog::open(&request).unwrap().pool;
+        let roots = AuthorizedRoots::new(vec![inbox.clone()], vec![library]);
+        let book = inbox.join("livro.epub");
+        std::fs::write(&book, b"conteudo").unwrap();
+        let legacy = Recorder { name: "legacy", policy: None, calls: Mutex::new(0) };
+        let policy = MetadataPolicy { identifiers: &[], by_title: TitleUse::Always, auto_apply: true };
+        let plugin = Recorder { name: "plugin", policy: Some(policy), calls: Mutex::new(0) };
+        ingest_file_blocking(&pool, &roots, &OperationLock::new(), &Extractor, &[&legacy, &plugin], &book, None).unwrap();
+        assert_eq!((*legacy.calls.lock().unwrap(), *plugin.calls.lock().unwrap()), (1, 0));
+    }
+    /// Extrator com o palpite de tipo de LA-3.
+    struct Typed(Option<&'static str>);
+    impl FileExtractor for Typed {
+        fn extract(&self, path: &str) -> Result<ExtractedMetadata, PortError> {
+            Extractor.extract(path)
+        }
+        fn extract_pinned_with_type(
+            &self,
+            path: &str,
+            _source: std::os::fd::BorrowedFd<'_>,
+        ) -> Result<(ExtractedMetadata, Option<&'static str>), PortError> {
+            self.extract(path).map(|meta| (meta, self.0))
+        }
+    }
+
+    /// LA-3: sem candidato de catálogo, a edição nasce com o tipo do palpite; sem palpite, `book`.
+    #[test]
+    fn la3_ingest_records_the_guessed_type() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let inbox = tmp.path().join("inbox");
+        let library = tmp.path().join("library");
+        for dir in [tmp.path(), inbox.as_path(), library.as_path()] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let request = crate::catalog::OpenRequest {
+            db_path: tmp.path().join("t.db"),
+            create: true,
+            readers: 1,
+            ..Default::default()
+        };
+        let pool = crate::catalog::open(&request).unwrap().pool;
+        let roots = AuthorizedRoots::new(vec![inbox.clone()], vec![library]);
+        let lock = OperationLock::new();
+        let mut kinds = Vec::new();
+        for (name, guess) in [("artigo.pdf", Some("article")), ("livro.pdf", None)] {
+            let file = inbox.join(name);
+            std::fs::write(&file, name.as_bytes()).unwrap();
+            let outcome = ingest_file_blocking(&pool, &roots, &lock, &Typed(guess), &[], &file, None).unwrap();
+            let kind: String = pool
+                .read(|conn| {
+                    conn.query_row("SELECT item_type FROM edition WHERE id = ?1", [outcome.edition_id], |r| r.get(0))
+                        .map_err(|e| PortError::Storage(e.to_string()))
+                })
+                .unwrap();
+            kinds.push(kind);
+        }
+        assert_eq!(kinds, ["article", "book"]);
+    }
 }

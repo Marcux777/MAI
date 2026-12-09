@@ -1,3 +1,4 @@
+pub mod bibtex;
 pub mod csl;
 pub mod domain;
 pub mod duplicates;
@@ -5,6 +6,7 @@ pub mod ids;
 pub mod isbn;
 pub mod matching;
 pub mod namer;
+pub mod plugin;
 pub mod ports;
 pub mod progress;
 pub mod reading;

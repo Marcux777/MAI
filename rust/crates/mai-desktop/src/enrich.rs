@@ -17,6 +17,8 @@ use crate::app::App;
 use crate::widgets::{self, classed, hbox, label, vbox};
 
 const BATCH: usize = 10;
+/// Capas por lote: cada uma pode levar até 10 s.
+const COVER_BATCH: usize = 5;
 
 /// Uma passada sobre o acervo aberto.
 #[derive(Clone, Default)]
@@ -46,6 +48,80 @@ impl App {
             work.await;
             app.metadata_jobs.set(app.metadata_jobs.get() - 1);
         });
+    }
+
+    /// Baixa, em lotes pequenos, as capas que os provedores indicaram e que ainda não estão no acervo. A tela
+    /// recarrega a cada lote com capa nova; um lote cheio puxa o seguinte.
+    pub(crate) fn fetch_covers(self: &Rc<Self>) {
+        let Some(library) = self.library() else { return };
+        if !self.online() {
+            return;
+        }
+        let session = Arc::clone(&self.enrich);
+        let app = Rc::clone(self);
+        self.background(async move {
+            let saved = gio::spawn_blocking(move || library.download_missing_covers(&session, COVER_BATCH))
+                .await
+                .unwrap_or(0);
+            if saved > 0 {
+                app.refresh();
+            }
+            if saved == COVER_BATCH {
+                app.fetch_covers();
+            }
+        });
+    }
+
+    /// "Buscar metadados" de um livro, pelos detalhes rápidos (botão direito). Uma busca por vez; o recado
+    /// aparece no próprio painel.
+    pub(crate) fn research_metadata(self: &Rc<Self>, id: i64) {
+        let Some(library) = self.library() else { return };
+        if !self.online() || self.research_running() {
+            return;
+        }
+        self.state.borrow_mut().research = Some((id, None));
+        self.render_quick();
+        let session = Arc::clone(&self.enrich);
+        let key = self.environment.google_key.clone();
+        let busy = Arc::clone(&self.research_busy);
+        busy.store(true, Ordering::SeqCst);
+        let app = Rc::clone(self);
+        self.background(async move {
+            let found = gio::spawn_blocking(move || {
+                let extractor = mai_app::local_extractor();
+                let providers = mai_app::online_providers(key, session.online_flag());
+                let refs: Vec<_> = providers.iter().map(|p| p.as_ref()).collect();
+                let found = library.research_book(id, &extractor, &refs, &session);
+                // A trava do acervo sai antes de avisar que a busca acabou.
+                drop(library);
+                busy.store(false, Ordering::SeqCst);
+                found
+            })
+            .await;
+            app.research_busy.store(false, Ordering::SeqCst);
+            let message = match found {
+                Ok(Ok(mai_app::SearchState::Identified)) => {
+                    "Livro identificado. Só os campos que estavam vazios foram preenchidos.".to_string()
+                }
+                Ok(Ok(mai_app::SearchState::Review)) => {
+                    "Resultado incerto: o livro foi para a fila de revisão, na tela Dados.".to_string()
+                }
+                Ok(Ok(mai_app::SearchState::NotFound)) => "Nenhum catálogo encontrou este livro. Nada mudou.".to_string(),
+                Ok(Ok(mai_app::SearchState::None)) => {
+                    "Os catálogos não responderam. Nada mudou; tente de novo mais tarde.".to_string()
+                }
+                Ok(Err(e)) => e.message(),
+                Err(_) => "Falha interna na busca de metadados.".to_string(),
+            };
+            app.state.borrow_mut().research = Some((id, Some(message)));
+            app.refresh();
+            app.fetch_covers();
+        });
+    }
+
+    /// Há uma busca de livro em curso?
+    pub(crate) fn research_running(&self) -> bool {
+        self.state.borrow().research.as_ref().is_some_and(|(_, message)| message.is_none())
     }
 
     pub(crate) fn start_metadata(self: &Rc<Self>) {
@@ -104,6 +180,7 @@ impl App {
                 if changed {
                     self.refresh();
                 }
+                self.fetch_covers();
                 return;
             }
         };

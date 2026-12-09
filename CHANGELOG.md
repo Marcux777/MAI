@@ -7,6 +7,60 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-08
+
+### Fixed
+- A Biblioteca não chama mais artigos de "livros": contagens e mensagens dizem "itens", ou "artigos"/"livros"
+  no filtro do grupo.
+- As legendas das prateleiras (páginas, nota) ficam alinhadas com as capas.
+- Marcar um artigo como livro e depois como artigo de novo mantém o subtipo do catálogo (por exemplo, artigo de
+  periódico) em vez de gravar o tipo genérico "artigo".
+
+## [0.6.0] - 2026-12-08
+
+### Added
+- Livros e artigos separados na Biblioteca (filtros "Livros", "Artigos" e "Outros"), com palpite do tipo na
+  importação de PDF e "Marcar como livro/artigo" na ficha.
+- "+ Artigo por DOI": cadastra um artigo pelo DOI ou id do arXiv (Crossref, com DataCite como reserva) e, se
+  houver, baixa o PDF aberto (arXiv ou OpenAlex), pedindo confirmação antes de baixar de outro site.
+- Modo "Selecionar" na Biblioteca e "Exportar .bib…": exporta os itens marcados em BibTeX, com chaves no estilo
+  do Zotero.
+- Logo novo da MAI na barra superior e no ícone da janela.
+## [0.5.3] - 2026-12-08
+
+### Added
+- "Buscar metadados" nos detalhes rápidos (botão direito num livro): identifica o livro nos catálogos online e
+  preenche só os campos vazios; resultado incerto vai para a revisão. Sem resposta ou sem resultado, a identificação
+  anterior fica.
+
+### Fixed
+- Artigo com muitos autores (o arquivo traz só o primeiro) não cai mais para o fim da lista nem fica fora da revisão:
+  a semelhança de autor considera cada autor do arquivo. Isso só ordena os resultados; não grava nada sozinho.
+
+## [0.5.2] - 2026-12-08
+
+### Added
+- A página do livro avisa quando ele parece o mesmo livro que outro do acervo (mesmo título e primeiro autor) e
+  oferece "Comparar e mesclar".
+- Sinopse do Open Library (da edição ou, se ela não tiver, da obra) na consulta por ISBN; a importação passa a
+  gravar a sinopse do resultado escolhido, sem trocar a que já existe.
+
+### Changed
+- O OpenAlex passa a ser o primeiro plugin nativo, pelo contrato de plugins (SPEC-PLG-1); o comportamento visível é
+  o mesmo.
+- A estante recarrega a cada livro importado, sem esperar o fim do lote.
+- O painel "Tarefas" da tela Dados vira "Tarefas do servidor" e diz que as importações da janela aparecem na barra
+  de baixo.
+
+### Fixed
+- Capas indicadas pelos catálogos são baixadas depois da importação, da busca automática e da revisão (antes só o
+  endereço era gravado).
+- Editora e páginas vêm da ficha da edição no Open Library (`/isbn/{isbn}.json`), não da obra.
+- Idioma do Open Library gravado em duas letras ("en", não "eng").
+- "Adicionar livro" guarda o ano do resultado escolhido; editora, páginas e idioma quando a busca foi por ISBN.
+- Sem chave do Google Books, a busca manual não diz mais "Busca online indisponível" quando o Open Library responde.
+- "1 página" no singular; "Nada para revisar" só com a fila de revisão vazia.
+
 ## [0.5.1] - 2026-12-07
 
 ### Added

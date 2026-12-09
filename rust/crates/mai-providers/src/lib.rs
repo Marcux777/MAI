@@ -1,12 +1,14 @@
 pub mod bookbrainz;
 pub mod covers;
+pub mod download;
+pub mod net;
 pub mod crossref;
 pub mod datacite;
 pub mod google_books;
 pub mod http;
-pub mod openalex;
 pub mod openlibrary;
 pub mod parsing;
+pub mod plugins;
 pub mod releases;
 mod scholarly;
 
@@ -18,8 +20,7 @@ pub use bookbrainz::BookBrainzProvider;
 pub use crossref::CrossrefProvider;
 pub use datacite::DataCiteProvider;
 pub use google_books::GoogleBooksProvider;
-pub use http::{is_busy, HttpRetryConfig};
-pub use openalex::OpenAlexProvider;
+pub use http::{is_busy, HttpRetryConfig, PluginHttp};
 pub use scholarly::{candidate_csl, candidate_description};
 pub use openlibrary::OpenLibraryProvider;
 
@@ -122,10 +123,6 @@ impl ProviderConfig {
 
     pub fn datacite(&self) -> DataCiteProvider {
         DataCiteProvider { base_url: self.datacite_base_url.clone(), retry_config: self.single_attempt() }
-    }
-
-    pub fn openalex(&self) -> OpenAlexProvider {
-        OpenAlexProvider { base_url: self.openalex_base_url.clone(), retry_config: self.single_attempt() }
     }
 
     pub fn openlibrary(&self) -> OpenLibraryProvider {
@@ -272,7 +269,11 @@ mod scholarly_tests {
         let csl = candidate_csl(preprint).unwrap();
         assert_eq!((csl.item_type, csl.first_family.as_deref(), csl.issued.as_deref()), ("article", Some("Vaswani"), Some("2017")));
 
-        let found = &run(config.openalex(), local(Some("Deep: Learning!"), &[])).await.unwrap()[0];
+        let openalex = plugins::openalex::OpenAlexProvider::new(
+            config.openalex_base_url.clone(),
+            PluginHttp::new(&[], Arc::new(AtomicBool::new(true))).with_test_origin(server.uri()),
+        );
+        let found = &run(openalex, local(Some("Deep: Learning!"), &[])).await.unwrap()[0];
         assert_eq!((found.ids["DOI"].as_str(), found.year), ("10.1000/dl", Some(2016)));
         assert!(!found.payload_json.as_deref().unwrap().contains("authorships"));
         let csl = candidate_csl(found).unwrap();
@@ -327,5 +328,155 @@ mod scholarly_tests {
         let error = run(provider, local(None, &["doi:10.1000/x"])).await.unwrap_err();
         assert!(error.to_string().contains("offline"), "{error}");
         assert_eq!(server.received_requests().await.unwrap().len(), before);
+    }
+}
+
+#[cfg(test)]
+mod plugin_tests {
+    use super::*;
+    use mai_core::domain::LocalMetadata;
+    use serde_json::json;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn title(text: &str) -> LocalMetadata {
+        LocalMetadata { title: Some(text.into()), authors: Vec::new(), identifiers: Vec::new(), language: None, year: None, pages: None }
+    }
+
+    #[test]
+    fn native_registry_is_valid() {
+        let registry = plugins::registry();
+        for plugin in registry.all() {
+            let provider = plugin.build(&ProviderConfig::default(), Arc::new(AtomicBool::new(false)));
+            assert_eq!(provider.name(), plugin.descriptor.id, "PLG-1: o id é o nome do provedor");
+            assert_eq!(provider.policy(), plugin.descriptor.metadata.as_ref());
+            // Um nome de provedor ainda não migrado misturaria os dois na busca e no portão.
+            let legacy = ["crossref", "datacite", "openlibrary", "google_books", "bookbrainz"];
+            assert!(!legacy.contains(&plugin.descriptor.id), "{}", plugin.descriptor.id);
+        }
+    }
+
+    /// SPEC-DB DB-4: o DOI vai no caminho, codificado; a escolha pula `pdf_url` nulo, `is_oa` falso e
+    /// resolvedores; um trabalho de outro DOI não serve.
+    #[tokio::test]
+    async fn db4_openalex_locator_picks_the_first_open_pdf() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).and(path("/works/doi:10.1038/nature12373"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "doi": "https://doi.org/10.1038/NATURE12373",
+                "best_oa_location": {"is_oa": true, "pdf_url": null, "landing_page_url": "https://pmc.example.org/x"},
+                "locations": [
+                    {"is_oa": false, "pdf_url": "https://closed.example.org/a.pdf"},
+                    {"is_oa": true, "pdf_url": "https://doi.org/10.1038/nature12373"},
+                    {"is_oa": true, "pdf_url": "http://plain.example.org/a.pdf"},
+                    {"is_oa": true, "pdf_url": "https://Repo.Example.org/b.pdf"},
+                ]
+            })))
+            .mount(&server).await;
+        // Vírgula e barra vertical vão codificadas; o trabalho devolvido é de outro DOI e é descartado.
+        Mock::given(method("GET")).and(path("/works/doi:10.1000/a%2Cb%7Cc"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "doi": "https://doi.org/10.1000/other",
+                "best_oa_location": {"is_oa": true, "pdf_url": "https://wrong.example.org/x.pdf"},
+            })))
+            .mount(&server).await;
+        let locator = plugins::oa_pdf_locator_for_test(format!("{}/works", server.uri()), server.uri());
+        let found = tokio::task::spawn_blocking(move || {
+            (locator.pdf_url("10.1038/nature12373"), locator.pdf_url("10.1000/a,b|c"), locator.pdf_url("10.1000/absent"))
+        })
+        .await
+        .unwrap();
+        assert_eq!(found.0.unwrap().as_deref(), Some("https://Repo.Example.org/b.pdf"));
+        assert_eq!(found.1.unwrap(), None, "outro DOI");
+        assert_eq!(found.2.unwrap(), None, "404 do OpenAlex é \"sem PDF\"");
+
+        let none = json!({"best_oa_location": null, "locations": [{"is_oa": true, "pdf_url": null}]});
+        assert_eq!(plugins::openalex::pick_pdf_url(&none), None);
+        let long = json!({"best_oa_location": {"is_oa": true, "pdf_url": format!("https://a.org/{}", "x".repeat(3000))}});
+        assert_eq!(plugins::openalex::pick_pdf_url(&long), None);
+        let openalex = json!({"best_oa_location": {"is_oa": true, "pdf_url": "https://content.openalex.org/x.pdf"}});
+        assert_eq!(plugins::openalex::pick_pdf_url(&openalex), None);
+    }
+
+    /// A política do OpenAlex é a da v0.5.1; os testes de `mai-runtime::lookup` usam este mesmo valor.
+    #[test]
+    fn openalex_policy_is_pinned() {
+        use mai_core::plugin::{MetadataPolicy, TitleUse};
+        let pinned = MetadataPolicy { identifiers: &[], by_title: TitleUse::PdfWithoutIdentifiers, auto_apply: false };
+        assert_eq!(plugins::openalex::DESCRIPTOR.metadata, Some(pinned));
+        assert_eq!(plugins::openalex::DESCRIPTOR.network_hosts, ["api.openalex.org"]);
+    }
+
+    /// PLG-7: só os hosts que a v0.5.1 já consultava vêm ligados sem escolha da pessoa.
+    #[test]
+    fn plg7_default_enabled_plugins_only_reach_the_v051_hosts() {
+        const V051: [&str; 6] =
+            ["openlibrary.org", "www.googleapis.com", "bookbrainz.org", "api.crossref.org", "api.datacite.org", "api.openalex.org"];
+        for plugin in plugins::registry().all().iter().filter(|p| p.descriptor.default_enabled) {
+            for host in plugin.descriptor.network_hosts {
+                assert!(V051.contains(host), "{}: host novo {host} precisa vir desligado", plugin.descriptor.id);
+            }
+        }
+    }
+
+    /// PLG-3 sem `test_origin`: o `allows()` de verdade recusa antes de qualquer pedido sair.
+    #[test]
+    fn plg3_the_plugin_client_only_reaches_its_own_hosts_and_respects_offline() {
+        let default_host = reqwest::Url::parse(&ProviderConfig::default().openalex_base_url).unwrap();
+        assert!(plugins::openalex::DESCRIPTOR.network_hosts.contains(&default_host.host_str().unwrap()));
+        let online = Arc::new(AtomicBool::new(true));
+        for base in ["https://api.crossref.org/works", "http://api.openalex.org/works", "https://api.openalex.org:8443/works", "https://u:p@api.openalex.org/works"] {
+            let config = ProviderConfig { openalex_base_url: base.into(), ..Default::default() };
+            let provider = plugins::registry().all()[0].build(&config, online.clone());
+            let error = provider.search(&title("Deep Learning")).unwrap_err();
+            assert!(error.to_string().contains("address refused"), "{base}: {error}");
+        }
+        let offline = plugins::registry().all()[0].build(&ProviderConfig::default(), Arc::new(AtomicBool::new(false)));
+        let error = offline.search(&title("Deep Learning")).unwrap_err();
+        assert!(error.to_string().contains("offline"), "{error}");
+    }
+
+    /// Até a regra D6 (SPEC-PLG-1 §5): a rede de um plugin só passa por `PluginHttp`, que só o
+    /// `mod.rs` monta. É rede de segurança para código revisado, não barreira: o texto é lido sem
+    /// espaços, em todos os arquivos de `plugins/` e subpastas, e todo caminho `crate::`/`super::`
+    /// precisa estar na lista de permitidos. Limite conhecido: não vê o que uma macro de outro crate
+    /// gera nem o código de uma dependência; essas portas fecham com o D6 (crate próprio por plugin).
+    #[test]
+    fn plugin_code_has_no_direct_io() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/plugins");
+        let forbidden = [
+            "reqwest", "std::fs", "std::net", "std::process", "std::os", "std::env", "std::{", "tokio", "ureq",
+            "hyper", "libc", "mai_providers", "HttpRetryConfig", "get_json_with_retry", "unsafe", "include!",
+            "extern", "asm!", "#[path", "macro_rules!", "usestdas", "use::stdas", "usecrateas", "use::{", "OpenDownload", "download::",
+        ];
+        let allowed = ["crate::http::PluginHttp", "crate::scholarly::", "crate::ProviderConfig", "super::"];
+        let mut files = 0;
+        let mut pending = vec![dir.clone()];
+        let mut paths = Vec::new();
+        while let Some(at) = pending.pop() {
+            for entry in std::fs::read_dir(&at).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    paths.push(path);
+                }
+            }
+        }
+        for path in paths {
+            assert_eq!(path.extension(), Some("rs".as_ref()), "{}: só código Rust em plugins/", path.display());
+            let text: String = std::fs::read_to_string(&path).unwrap().split_whitespace().collect();
+            for word in forbidden {
+                assert!(!text.contains(word), "{}: usa {word}", path.display());
+            }
+            for (at, _) in text.match_indices("crate::").chain(text.match_indices("super::")) {
+                assert!(allowed.iter().any(|ok| text[at..].starts_with(ok)), "{}: {}", path.display(), text[at..].chars().take(40).collect::<String>());
+            }
+            if path != dir.join("mod.rs") {
+                assert!(!text.contains("PluginHttp::new") && !text.contains("PluginHttp{"), "{}", path.display());
+            }
+            files += 1;
+        }
+        assert!(files >= 2, "{}", dir.display());
     }
 }

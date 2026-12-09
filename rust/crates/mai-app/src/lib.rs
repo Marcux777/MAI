@@ -21,6 +21,7 @@ mod query;
 mod review;
 mod shelves;
 pub mod update;
+mod work_import;
 
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
@@ -36,15 +37,22 @@ pub use error::AppError;
 pub use files::{image_dimensions, FileRefusal, MAX_COVER_BYTES, MAX_COVER_SIDE};
 pub use import::{local_extractor, online_providers, ImportResult, ImportStatus};
 pub use library::{candidates, suggest_folders, Candidate, Library, UpgradePlan};
+pub use mai_core::ids::WorkId;
+pub use mai_db::identify::SearchState;
+pub use mai_providers::download::{download_host, DownloadError, OpenDownload};
 pub use organize::{
     OrganizationRecord, OrganizeOutcome, OrganizePhase, OrganizeReport, UndoReport,
 };
 pub use organize_preview::{
     OrganizationPreview, ProposedPath, ProposedStatus, DEFAULT_ORGANIZE_TEMPLATE,
 };
-pub use query::{Book, Collection, ReadingStatuses, Snapshot, Task};
+pub use query::{Book, Collection, ItemKinds, ReadingStatuses, Snapshot, Task};
 pub use review::{
     merge_backup_dir, MergeRefusal, MergeReport, MergeTarget, ReviewAction, ReviewCandidate,
     ReviewEntry, ReviewOutcome, ReviewQueue, QUEUE_PAGE,
 };
 pub use shelves::ShelfChoice;
+pub use work_import::{
+    find_open_pdf, lookup_work, open_download, parse_work, AttachOutcome, PdfFetcher, PdfSource,
+    RegisterOutcome, WorkMatch,
+};
