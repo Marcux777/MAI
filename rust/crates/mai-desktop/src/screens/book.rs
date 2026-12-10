@@ -9,6 +9,15 @@ use mai_desktop_core::{self as core, Screen, Shelf, Snapshot};
 use crate::app::App;
 use crate::widgets::{self, button, classed, hbox, label, panel, vbox};
 
+fn status_tab(status: ReadingStatus) -> &'static str {
+    match status {
+        ReadingStatus::WantToRead => "planejamento",
+        ReadingStatus::Reading => "sessoes",
+        ReadingStatus::Read => "conclusao",
+        ReadingStatus::Paused | ReadingStatus::Abandoned => "geral",
+    }
+}
+
 pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Widget {
     let column = vbox(22);
     let back = {
@@ -58,7 +67,6 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     about.extend(detail.language.clone());
     about.retain(|s| !s.is_empty());
     words.append(&label(&about.join(" · "), &["muted"]));
-    words.append(&stars(app, id, detail.rating));
     if current == ReadingStatus::Reading {
         let progress = app.state.borrow().reading_progresses.get(&id).copied();
         words.append(&super::progress::summary(app, detail.pages, progress));
@@ -116,6 +124,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         };
         if let Some(app) = weak.upgrade().filter(|_| wanted != current) {
             dropdown.set_sensitive(false);
+            app.state.borrow_mut().book_tab = status_tab(wanted).into();
             app.write(move |library| library.set_reading_status(id, wanted));
         }
     });
@@ -138,8 +147,18 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     summary.append(&shelves);
     summary.append(&overview(app, &detail));
     pages.add_titled(&summary, Some("geral"), "Visão geral");
+    if current == ReadingStatus::WantToRead {
+        let plan = panel(match app.language() { UiLanguage::Pt => "Metas e desafios", UiLanguage::En => "Goals and challenges" });
+        plan.set_widget_name("book-reading-plan");
+        plan.append(&label(match app.language() {
+            UiLanguage::Pt => "A associação deste livro a metas e desafios será disponibilizada com o RF-DES.",
+            UiLanguage::En => "Adding this book to goals and challenges will be available with RF-DES.",
+        }, &["muted"]));
+        pages.add_titled(&plan, Some("planejamento"), match app.language() { UiLanguage::Pt => "Planejamento", UiLanguage::En => "Planning" });
+    }
     if current == ReadingStatus::Reading {
         let reading = vbox(12);
+        reading.append(&super::reading_dates::build(app, id, super::reading_dates::DateKind::Start));
         reading.append(&super::progress::build(app, id, detail.pages));
         reading.append(&widgets::unavailable(match app.language() {
             UiLanguage::Pt => &["Sessões de leitura", "Leitor dentro da MAI"],
@@ -149,24 +168,31 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
             &reading,
             Some("sessoes"),
             match app.language() {
-                UiLanguage::Pt => "Progresso",
-                UiLanguage::En => "Progress",
+            UiLanguage::Pt => "Leitura",
+            UiLanguage::En => "Reading",
             },
         );
     }
-    pages.add_titled(
-        &widgets::unavailable(&["Resenha", "Citações"]),
-        Some("resenha"),
-        "Resenha e citações",
-    );
+    if current == ReadingStatus::Read {
+        let finished = vbox(12);
+        finished.append(&super::reading_dates::build(app, id, super::reading_dates::DateKind::Finish));
+        let rating = panel(match app.language() { UiLanguage::Pt => "Sua avaliação", UiLanguage::En => "Your rating" });
+        rating.set_widget_name("book-reading-rating");
+        rating.append(&stars(app, id, detail.rating));
+        finished.append(&rating);
+        finished.append(&widgets::unavailable(match app.language() {
+            UiLanguage::Pt => &["Resenha por leitura", "Citações", "Humor"],
+            UiLanguage::En => &["Review per reading", "Quotes", "Mood"],
+        }));
+        pages.add_titled(&finished, Some("conclusao"), match app.language() { UiLanguage::Pt => "Leitura concluída", UiLanguage::En => "Finished reading" });
+    }
     pages.add_titled(&files(app, &detail), Some("arquivo"), "Arquivo e metadados");
     pages.set_vhomogeneous(false);
-    let selected = if current != ReadingStatus::Reading && tab == "sessoes" {
-        app.state.borrow_mut().book_tab = "geral".into();
-        "geral"
-    } else {
-        &tab
-    };
+    let selected = if matches!(tab.as_str(), "sessoes" | "planejamento" | "conclusao") && tab != status_tab(current) {
+        let target = status_tab(current);
+        app.state.borrow_mut().book_tab = target.into();
+        target
+    } else { &tab };
     pages.set_visible_child_name(selected);
     let weak = Rc::downgrade(app);
     pages.connect_visible_child_name_notify(move |stack| {
@@ -275,9 +301,6 @@ fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
     );
     synopsis.set_selectable(true);
     left.append(&synopsis);
-    left.append(&widgets::unavailable(&[
-        "Como este livro é para você (humor)",
-    ]));
     line.append(&left);
     let facts = panel("");
     facts.set_size_request(320, -1);

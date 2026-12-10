@@ -3,6 +3,23 @@ use crate::{AppError, Library};
 use mai_core::reading::Reading;
 
 impl Library {
+    fn set_reading_date(&self, edition_id: i64, number: i32, field: mai_db::reading::ReadingDateField, date: Option<&str>) -> Result<(), AppError> {
+        self.pool().write_immediate(|conn| mai_db::reading::set_date_conn(conn, edition_id, number, field, date))
+            .map_err(|error| match error {
+                mai_core::ports::PortError::InvalidInput(_) => AppError::InvalidReadingDate,
+                other => AppError::from(other),
+            })?;
+        Ok(())
+    }
+
+    pub fn set_reading_start(&self, edition_id: i64, number: i32, date: Option<&str>) -> Result<(), AppError> {
+        self.set_reading_date(edition_id, number, mai_db::reading::ReadingDateField::Started, date)
+    }
+
+    pub fn set_reading_finish(&self, edition_id: i64, number: i32, date: Option<&str>) -> Result<(), AppError> {
+        self.set_reading_date(edition_id, number, mai_db::reading::ReadingDateField::Finished, date)
+    }
+
     pub fn readings(&self, edition_id: i64) -> Result<Vec<Reading>, AppError> {
         Ok(self
             .pool()

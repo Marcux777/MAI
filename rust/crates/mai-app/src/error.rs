@@ -10,6 +10,7 @@ pub enum AppError {
     Folder(PathBuf, &'static str),
     AlreadyExists(PathBuf),
     InvalidRating,
+    InvalidReadingDate,
     Progress(mai_core::progress::ProgressError),
     BookInput(&'static str),
     DuplicateIsbn,
@@ -93,6 +94,7 @@ impl AppError {
                 format!("Já existe um arquivo em {}. Escolha outro caminho.", path.display())
             }
             Self::InvalidRating => "Nota inválida: use de 0,5 a 5, em passos de meia estrela.".into(),
+            Self::InvalidReadingDate => "Data inválida: use AAAA-MM-DD e deixe o término igual ou posterior ao início.".into(),
             Self::Progress(error) => match error {
                 mai_core::progress::ProgressError::BothFormats => "Informe página ou porcentagem, não ambos.",
                 mai_core::progress::ProgressError::NegativePage => "A página deve ser maior ou igual a zero.",

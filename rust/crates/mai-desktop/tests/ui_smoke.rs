@@ -125,13 +125,22 @@ fn window_opens_navigates_every_screen_rates_and_imports() {
         assert!(widget("unavailable").is_some() || screen == "screen-library", "{screen}");
     }
 
-    // Ficha: abrir pelo cartão, dar nota e conferir o que foi gravado.
+    // Ficha: planejamento em "Quero ler"; a nota pertence a "Lido".
     click("tab-Biblioteca");
     settle();
     let card = widget("book-1").expect("cartão do livro");
     card.downcast::<gtk::Button>().unwrap().emit_clicked();
     settle();
     assert!(widget("screen-book").is_some());
+    assert!(widget("book-reading-plan").is_some());
+    assert!(widget("rating-text").is_none());
+    widget("read-status").unwrap().downcast::<gtk::DropDown>().unwrap().set_selected(2);
+    settle();
+    assert!(widget("reading-start-card").is_some());
+    assert!(widget("rating-text").is_none());
+    widget("read-status").unwrap().downcast::<gtk::DropDown>().unwrap().set_selected(1);
+    settle();
+    assert!(widget("reading-finish-card").is_some());
     assert_eq!(text("rating-text"), "Ainda sem nota sua");
     click("star-4");
     settle();
@@ -139,8 +148,6 @@ fn window_opens_navigates_every_screen_rates_and_imports() {
     click("star-4");
     settle();
     assert_eq!(text("rating-text"), "3,5 de 5");
-    widget("read-status").unwrap().downcast::<gtk::DropDown>().unwrap().set_selected(1);
-    settle();
     assert_eq!(widget("read-status").unwrap().downcast::<gtk::DropDown>().unwrap().selected(), 1);
 
     // Busca: leva à Biblioteca; sem resultado diz isso; limpa, volta a estante completa virtualizada.

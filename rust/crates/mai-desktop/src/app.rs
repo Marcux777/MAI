@@ -662,7 +662,12 @@ impl App {
             if let Screen::Book(id) = screen {
                 if state.detail.as_ref().is_none_or(|d| d.edition_id != id) {
                     state.detail = None;
-                    state.book_tab = "geral".into();
+                    state.book_tab = match state.reading_statuses.get(&id).copied().unwrap_or(ReadingStatus::WantToRead) {
+                        ReadingStatus::WantToRead => "planejamento",
+                        ReadingStatus::Reading => "sessoes",
+                        ReadingStatus::Read => "conclusao",
+                        ReadingStatus::Paused | ReadingStatus::Abandoned => "geral",
+                    }.into();
                 }
             }
             state.screen = screen;

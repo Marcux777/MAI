@@ -5,6 +5,7 @@
 
 use mai_core::ports::PortError;
 use mai_core::reading::{self, Reading, ReadingStatus};
+use chrono::NaiveDate;
 use rusqlite::{params, Connection, OptionalExtension};
 
 fn storage(e: rusqlite::Error) -> PortError {
@@ -74,6 +75,39 @@ pub fn set_progress_conn(
         conn.execute(
             "UPDATE reading SET current_page = ?1, progress_percentage = ?2, updated_at = CURRENT_TIMESTAMP WHERE edition_id = ?3 AND number = ?4",
             params![page, percentage, edition_id, number],
+        ).map_err(storage)?;
+        Ok(())
+    })
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum ReadingDateField { Started, Finished }
+
+/// Atualiza uma data da leitura sem alterar status ou progresso.
+pub fn set_date_conn(conn: &Connection, edition_id: i64, number: i32, field: ReadingDateField, date: Option<&str>) -> Result<(), PortError> {
+    in_immediate_tx(conn, || {
+        let mut reading = reading_conn(conn, edition_id, number)?;
+        if let Some(value) = date {
+            if value.len() != 10 || NaiveDate::parse_from_str(value, "%Y-%m-%d").is_err() {
+                return Err(PortError::InvalidInput("data de leitura inválida".into()));
+            }
+        }
+        match field {
+            ReadingDateField::Started => reading.started_on = date.map(str::to_owned),
+            ReadingDateField::Finished => reading.finished_on = date.map(str::to_owned),
+        }
+        if let (Some(start), Some(finish)) = (&reading.started_on, &reading.finished_on) {
+            let start = NaiveDate::parse_from_str(start, "%Y-%m-%d")
+                .map_err(|_| PortError::InvalidInput("data de início inválida".into()))?;
+            let finish = NaiveDate::parse_from_str(finish, "%Y-%m-%d")
+                .map_err(|_| PortError::InvalidInput("data de término inválida".into()))?;
+            if finish < start {
+                return Err(PortError::InvalidInput("término anterior ao início".into()));
+            }
+        }
+        conn.execute(
+            "UPDATE reading SET started_on=?1, finished_on=?2, updated_at=CURRENT_TIMESTAMP WHERE edition_id=?3 AND number=?4",
+            params![reading.started_on, reading.finished_on, edition_id, number],
         ).map_err(storage)?;
         Ok(())
     })
@@ -275,6 +309,23 @@ pub fn start_reread_conn(conn: &Connection, edition_id: i64) -> Result<i32, Port
 mod tests {
     use super::*;
     use crate::schema::{apply_structure, configure_connection};
+
+    #[test]
+    fn dates_are_validated_and_keep_status_and_progress() {
+        let conn = fresh_conn();
+        let ed = insert_edition(&conn, "unread");
+        set_status_conn(&conn, ed, ReadingStatus::Reading).unwrap();
+        set_progress_conn(&conn, ed, 1, None, Some(40)).unwrap();
+        set_date_conn(&conn, ed, 1, ReadingDateField::Started, Some("2026-12-10")).unwrap();
+        assert!(set_date_conn(&conn, ed, 1, ReadingDateField::Finished, Some("2026-12-09")).is_err());
+        assert!(set_date_conn(&conn, ed, 1, ReadingDateField::Finished, Some("2026-02-30")).is_err());
+        set_date_conn(&conn, ed, 1, ReadingDateField::Finished, Some("2026-12-11")).unwrap();
+        let saved = reading_conn(&conn, ed, 1).unwrap();
+        assert_eq!((saved.started_on.as_deref(), saved.finished_on.as_deref()), (Some("2026-12-10"), Some("2026-12-11")));
+        assert_eq!((saved.status, saved.progress_percentage), (ReadingStatus::Reading, Some(40)));
+        set_date_conn(&conn, ed, 1, ReadingDateField::Finished, None).unwrap();
+        assert_eq!(reading_conn(&conn, ed, 1).unwrap().finished_on, None);
+    }
 
     #[test]
     fn progress_switch_clear_and_rereads_are_independent() {

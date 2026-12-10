@@ -186,6 +186,20 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
             Ok(())
         };
         settle()?;
+        find(window.upcast_ref(), "reading-start-date")
+            .and_then(|w| w.downcast::<gtk::Entry>().ok())
+            .ok_or("start date missing while reading")?
+            .set_text("2026-12-10");
+        find(window.upcast_ref(), "reading-save-start")
+            .and_then(|w| w.downcast::<gtk::Button>().ok())
+            .ok_or("save start date missing")?
+            .emit_clicked();
+        settle()?;
+        if find(window.upcast_ref(), "reading-start-date")
+            .and_then(|w| w.downcast::<gtk::Entry>().ok())
+            .is_none_or(|entry| entry.text() != "2026-12-10") {
+            return Err("start date was not persisted".into());
+        }
         find(window.upcast_ref(), "book-update-progress")
             .and_then(|w| w.downcast::<gtk::Button>().ok())
             .ok_or("update progress shortcut missing")?
@@ -253,7 +267,9 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
             .ok_or("book tabs missing after status change")?;
         if tabs.child_by_name("sessoes").is_some()
             || find(window.upcast_ref(), "book-progress-summary").is_some()
-            || tabs.visible_child_name().as_deref() != Some("geral")
+            || tabs.visible_child_name().as_deref() != Some("planejamento")
+            || find(window.upcast_ref(), "book-reading-plan").is_none()
+            || find(window.upcast_ref(), "rating-text").is_some()
         {
             return Err("progress remained visible for want to read".into());
         }
@@ -272,6 +288,32 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
             return Err("progress did not return for reading".into());
         }
         capture(&window, &out.join(format!("progress-{code}-reading.png")))?;
+        find(window.upcast_ref(), "read-status")
+            .and_then(|w| w.downcast::<gtk::DropDown>().ok())
+            .ok_or("reading status missing before finishing")?
+            .set_selected(1);
+        settle()?;
+        if find(window.upcast_ref(), "book-reading-rating").is_none()
+            || find(window.upcast_ref(), "reading-finish-date").is_none()
+            || find(window.upcast_ref(), "book-progress-summary").is_some()
+        {
+            return Err("finished reading controls did not replace progress".into());
+        }
+        find(window.upcast_ref(), "reading-finish-date")
+            .and_then(|w| w.downcast::<gtk::Entry>().ok())
+            .ok_or("finish date missing")?
+            .set_text("2026-12-11");
+        find(window.upcast_ref(), "reading-save-finish")
+            .and_then(|w| w.downcast::<gtk::Button>().ok())
+            .ok_or("save finish date missing")?
+            .emit_clicked();
+        settle()?;
+        if find(window.upcast_ref(), "reading-finish-date")
+            .and_then(|w| w.downcast::<gtk::Entry>().ok())
+            .is_none_or(|entry| entry.text() != "2026-12-11") {
+            return Err("finish date was not persisted".into());
+        }
+        capture(&window, &out.join(format!("progress-{code}-read.png")))?;
         window.close();
         println!("progress-{code}: editing, shortcut and status-dependent visibility passed");
     }
