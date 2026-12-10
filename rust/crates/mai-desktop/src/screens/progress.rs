@@ -81,6 +81,13 @@ fn editor(app: &Rc<App>, reading: Reading, total: Option<i32>) -> gtk::Box {
         ),
         &["strong"],
     ));
+    let total_text = match total.filter(|pages| *pages > 0) {
+        Some(pages) => format!("{}: {pages} {}", text(lang, "Total", "Total"), text(lang, "páginas", "pages")),
+        None => text(lang, "Total de páginas não informado", "Page total unavailable").into(),
+    };
+    let total_label = label(&total_text, &["muted"]);
+    total_label.set_widget_name(&format!("progress-total-{}", reading.number));
+    column.append(&total_label);
     let percent = reading
         .progress_percentage
         .or_else(|| percentage_from_page(reading.current_page, total));

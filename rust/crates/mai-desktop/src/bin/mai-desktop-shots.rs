@@ -210,6 +210,12 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
         {
             return Err("reading should show one progress panel".into());
         }
+        if find(window.upcast_ref(), "progress-total-1")
+            .and_then(|w| w.downcast::<gtk::Label>().ok())
+            .is_none_or(|label| !label.text().contains("264"))
+        {
+            return Err("book page total missing from the progress panel".into());
+        }
         capture(&window, &out.join(format!("progress-{code}-page.png")))?;
         let mode = find(window.upcast_ref(), "progress-mode-1")
             .and_then(|w| w.downcast::<gtk::DropDown>().ok())

@@ -36,7 +36,7 @@ JSON antigo sem os campos desserializa com `None`; a exportação passa a inclui
 
 A aba Leitura substitui o placeholder, mantendo os avisos sobre sessões/leitor indisponíveis. Ela abre diretamente quando a leitura mais recente está em "Lendo" e reúne barra e edição em um único painel de progresso. Ao mudar para outro status, a aba some e a ficha seleciona a área correspondente. Ao retornar para "Lendo", os controles reaparecem. A mudança de status não apaga o progresso das leituras anteriores.
 
-Cada formulário identifica o número e status da leitura. Permite página, percentual inteiro, alternância de formato, salvar e remover. Alternar limpa a entrada, sem conversão ou gravação implícita. A barra mostra o percentual informado ou calculável; sem percentual calculável, permanece vazia e indica que não há progresso mensurável. A tela recarrega após salvar; erros preservam a entrada. Textos novos e mensagens de validação têm versões PT/EN.
+Cada formulário identifica o número e status da leitura e mostra o total de páginas do livro quando conhecido, mesmo sem progresso registrado. Permite página, percentual inteiro, alternância de formato, salvar e remover. Alternar limpa a entrada, sem conversão ou gravação implícita. A barra mostra o percentual informado ou calculável; sem percentual calculável, permanece vazia e indica que não há progresso mensurável. A tela recarrega após salvar; erros preservam a entrada. Textos novos e mensagens de validação têm versões PT/EN.
 
 ## Verificação e evidências
 
