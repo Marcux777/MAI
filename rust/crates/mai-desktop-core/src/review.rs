@@ -88,7 +88,7 @@ pub fn texts(language: UiLanguage) -> ReviewTexts {
             merged: "Livros mesclados.",
             backup_where: "A cópia de segurança de antes da mesclagem está em:",
             backup_delete: "Você pode apagá-la quando quiser; só a última fica guardada.",
-            no_undo: "Não há botão de desfazer: para voltar atrás, use Restaurar cópia em Dados, que cria um acervo novo sem tocar neste.",
+            no_undo: "Não há botão de desfazer: para voltar atrás, use Restaurar cópia em Configurações, que cria um acervo novo sem tocar neste.",
             isbn_taken: "Esse ISBN já pertence a outro livro. Nada foi gravado.",
             merge_with_that: "Mesclar com esse livro",
             looks_same: "Parece o mesmo livro que outro do acervo. Compare e, se for, mescle os dois:",

@@ -38,7 +38,7 @@ pub fn texts(language: UiLanguage) -> CoverTexts {
             from_search: "Buscar online…",
             remove: "Remover capa",
             undo: "Desfazer",
-            offline: "A busca online está desligada em Dados › Internet.",
+            offline: "A busca online está desligada em Configurações › Internet.",
             preview_title: "Prévia da capa",
             use_cover: "Usar esta capa",
             cancel: "Cancelar",

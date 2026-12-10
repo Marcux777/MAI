@@ -165,7 +165,7 @@ impl App {
                 false,
                 error.or_else(|| Some(
                     "As preferências de internet estão ilegíveis. As consultas online ficam desligadas \
-                     até você escolher de novo em Dados."
+                     até você escolher de novo em Configurações."
                         .into(),
                 )),
             ),
@@ -191,7 +191,9 @@ impl App {
             .iter()
             .map(|screen| {
                 let button = classed(gtk::Button::with_label(screen.label()), &["nav"]);
-                button.set_widget_name(&format!("tab-{}", screen.label()));
+                // O identificador é estável para o teste GTK existente; o texto visível segue a ERS.
+                let tab_id = if *screen == Screen::Data { "Dados" } else { screen.label() };
+                button.set_widget_name(&format!("tab-{tab_id}"));
                 topbar.append(&button);
                 (*screen, button)
             })

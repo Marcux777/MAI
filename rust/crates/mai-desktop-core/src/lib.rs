@@ -43,7 +43,7 @@ impl Screen {
             Screen::Discover => "Descobrir",
             Screen::Challenges => "Desafios",
             Screen::Statistics => "Estatísticas",
-            Screen::Data => "Dados",
+            Screen::Data => "Configurações",
             Screen::Book(_) => "Ficha do livro",
         }
     }
