@@ -59,6 +59,10 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     about.retain(|s| !s.is_empty());
     words.append(&label(&about.join(" · "), &["muted"]));
     words.append(&stars(app, id, detail.rating));
+    if current == ReadingStatus::Reading {
+        let progress = app.state.borrow().reading_progresses.get(&id).copied();
+        words.append(&super::progress::summary(app, detail.pages, progress));
+    }
 
     let actions = hbox(10);
     if let Some(file) = detail.files.first() {
@@ -134,20 +138,22 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     summary.append(&shelves);
     summary.append(&overview(app, &detail));
     pages.add_titled(&summary, Some("geral"), "Visão geral");
-    let reading = vbox(12);
-    reading.append(&super::progress::build(app, id, detail.pages));
-    reading.append(&widgets::unavailable(match app.language() {
-        UiLanguage::Pt => &["Sessões de leitura", "Leitor dentro da MAI"],
-        UiLanguage::En => &["Reading sessions", "E-book reader"],
-    }));
-    pages.add_titled(
-        &reading,
-        Some("sessoes"),
-        match app.language() {
-            UiLanguage::Pt => "Progresso",
-            UiLanguage::En => "Progress",
-        },
-    );
+    if current == ReadingStatus::Reading {
+        let reading = vbox(12);
+        reading.append(&super::progress::build(app, id, detail.pages));
+        reading.append(&widgets::unavailable(match app.language() {
+            UiLanguage::Pt => &["Sessões de leitura", "Leitor dentro da MAI"],
+            UiLanguage::En => &["Reading sessions", "E-book reader"],
+        }));
+        pages.add_titled(
+            &reading,
+            Some("sessoes"),
+            match app.language() {
+                UiLanguage::Pt => "Progresso",
+                UiLanguage::En => "Progress",
+            },
+        );
+    }
     pages.add_titled(
         &widgets::unavailable(&["Resenha", "Citações"]),
         Some("resenha"),
@@ -155,7 +161,13 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     );
     pages.add_titled(&files(app, &detail), Some("arquivo"), "Arquivo e metadados");
     pages.set_vhomogeneous(false);
-    pages.set_visible_child_name(&tab);
+    let selected = if current != ReadingStatus::Reading && tab == "sessoes" {
+        app.state.borrow_mut().book_tab = "geral".into();
+        "geral"
+    } else {
+        &tab
+    };
+    pages.set_visible_child_name(selected);
     let weak = Rc::downgrade(app);
     pages.connect_visible_child_name_notify(move |stack| {
         if let (Some(app), Some(name)) = (weak.upgrade(), stack.visible_child_name()) {

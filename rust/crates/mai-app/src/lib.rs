@@ -46,7 +46,7 @@ pub use organize::{
 pub use organize_preview::{
     OrganizationPreview, ProposedPath, ProposedStatus, DEFAULT_ORGANIZE_TEMPLATE,
 };
-pub use query::{Book, Collection, ItemKinds, ReadingStatuses, Snapshot, Task};
+pub use query::{Book, Collection, ItemKinds, ReadingProgress, ReadingProgresses, ReadingStatuses, Snapshot, Task};
 pub use review::{
     merge_backup_dir, MergeRefusal, MergeReport, MergeTarget, ReviewAction, ReviewCandidate,
     ReviewEntry, ReviewOutcome, ReviewQueue, QUEUE_PAGE,

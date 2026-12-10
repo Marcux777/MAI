@@ -18,6 +18,7 @@ use mai_app::{
 };
 use mai_core::domain::EditionDetail;
 use mai_desktop_core::{self as core, Book, Discover, Filter, Generation, ItemKinds, ReadingStatuses, Screen, Snapshot};
+use mai_app::ReadingProgresses;
 use mai_core::reading::{ReadingStatus, UiLanguage};
 
 use crate::enrich::MetadataRun;
@@ -74,6 +75,7 @@ pub(crate) struct State {
     pub library: Option<Arc<Library>>,
     pub snapshot: Option<Rc<Snapshot>>,
     pub reading_statuses: Rc<ReadingStatuses>,
+    pub reading_progresses: Rc<ReadingProgresses>,
     /// Grupo (livro, artigo, outro) de cada edição, para o filtro da biblioteca (LA-2).
     pub item_kinds: Rc<ItemKinds>,
     /// Idioma dos nomes de status, lido uma vez do locale do sistema.
@@ -240,6 +242,7 @@ impl App {
                 error,
                 filter: Filter::All,
                 reading_statuses: Rc::default(),
+                reading_progresses: Rc::default(),
                 item_kinds: Rc::default(),
                 language,
                 full_shelf: false,
@@ -612,23 +615,24 @@ impl App {
         self.background(async move {
             let read = gio::spawn_blocking(move || {
                 let found = (!search.is_empty()).then(|| library.search(&search)).transpose()?;
-                let (snapshot, statuses) = library.snapshot_with_reading_statuses()?;
+                let (snapshot, statuses, progresses) = library.snapshot_with_reading_progress()?;
                 let kinds = library.item_kinds()?;
                 let history = library.organization_history().unwrap_or_default();
                 let pending = library.review_pending().unwrap_or(0);
-                Ok::<_, mai_app::AppError>((snapshot, statuses, kinds, found, history, pending))
+                Ok::<_, mai_app::AppError>((snapshot, statuses, progresses, kinds, found, history, pending))
             })
             .await;
             if !app.load.borrow().is_current(ticket) {
                 return;
             }
             match read {
-                Ok(Ok((snapshot, statuses, kinds, found, history, pending))) => {
+                Ok(Ok((snapshot, statuses, progresses, kinds, found, history, pending))) => {
                     {
                         let mut state = app.state.borrow_mut();
                         state.selection.prune(snapshot.books.iter().map(|b| b.id));
                         state.snapshot = Some(Rc::new(snapshot));
                         state.reading_statuses = Rc::new(statuses);
+                        state.reading_progresses = Rc::new(progresses);
                         state.item_kinds = Rc::new(kinds);
                         state.organizations = history;
                         state.review_pending = pending;

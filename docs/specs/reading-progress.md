@@ -34,7 +34,9 @@ JSON antigo sem os campos desserializa com `None`; a exportação passa a inclui
 
 ## Interface
 
-A aba Progresso substitui o placeholder, mantendo os avisos sobre sessões/leitor indisponíveis. Cada formulário identifica o número e status da leitura. Permite página, percentual inteiro, alternância de formato, salvar e remover. Alternar limpa a entrada, sem conversão ou gravação implícita. A barra aparece quando há percentual informado ou calculável; página sem total continua registrável. A tela recarrega após salvar; erros preservam a entrada. Textos novos e mensagens de validação têm versões PT/EN.
+A aba Progresso substitui o placeholder, mantendo os avisos sobre sessões/leitor indisponíveis. Ela, o resumo com barra e o botão "Atualizar progresso" aparecem na ficha somente quando a leitura mais recente está em "Lendo". O botão abre a aba Progresso; ao mudar para outro status, a aba some e a ficha volta à visão geral se ela estava selecionada. Ao retornar para "Lendo", os controles reaparecem. A mudança de status não apaga o progresso das leituras anteriores.
+
+Cada formulário identifica o número e status da leitura. Permite página, percentual inteiro, alternância de formato, salvar e remover. Alternar limpa a entrada, sem conversão ou gravação implícita. A barra mostra o percentual informado ou calculável; se houver página sem total conhecido, o resumo mostra a página e deixa a barra vazia. A tela recarrega após salvar; erros preservam a entrada. Textos novos e mensagens de validação têm versões PT/EN.
 
 ## Verificação e evidências
 
@@ -44,8 +46,8 @@ Testes unitários novos estão dentro de `src`, fora dos testes congelados:
 - Serde: JSON anterior e rejeição de frações/overflow.
 - Banco: troca de formato, remoção, rollback, preservação de status/datas/pausa, releituras independentes, reabertura, CHECKs, bancos anteriores, REAL válido/inválido e idempotência.
 - Aplicação: total atualizado, erros tipados, reabertura e migração REAL pelo fluxo de autorização/backup.
-- `mai-desktop-shots`: formulário GTK real em PT/EN, página, rejeição de fração, gravação percentual, remoção e capturas.
+- `mai-desktop-shots`: formulário GTK real em PT/EN, página, rejeição de fração, gravação percentual, remoção, atalho e alternância de visibilidade ao mudar o status, com capturas.
 
 Comandos e resultados finais são registrados na PR. Evidências locais ficam em `.vsdd/evidence/`. A revisão de Marcus e eventuais bloqueios do verificador são necessários antes de declarar a entrega aprovada; não há merge automático.
 
-Capturas do catálogo sintético: [página em português](../screenshots/rf-prg-01/progress-pt-page.png), [entrada inválida em português](../screenshots/rf-prg-01/progress-pt-invalid.png) e [porcentagem em inglês](../screenshots/rf-prg-01/progress-en-percentage.png).
+Capturas do catálogo sintético: [progresso em português](../screenshots/rf-prg-01/progress-pt-page.png), ["Quero ler" sem controles de progresso](../screenshots/rf-prg-01/progress-pt-want-to-read.png), ["Lendo" com barra e atalho](../screenshots/rf-prg-01/progress-pt-reading.png), [entrada inválida em português](../screenshots/rf-prg-01/progress-pt-invalid.png) e [porcentagem em inglês](../screenshots/rf-prg-01/progress-en-percentage.png).

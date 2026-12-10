@@ -6,7 +6,8 @@ use crate::{
 use gtk::{gio, prelude::*};
 use gtk4 as gtk;
 use mai_core::progress::{page_from_percentage, percentage_from_page};
-use mai_core::reading::{Reading, UiLanguage};
+use mai_core::reading::{Reading, ReadingStatus, UiLanguage};
+use mai_app::ReadingProgress;
 use std::rc::Rc;
 
 fn text(lang: UiLanguage, pt: &'static str, en: &'static str) -> &'static str {
@@ -14,6 +15,40 @@ fn text(lang: UiLanguage, pt: &'static str, en: &'static str) -> &'static str {
         UiLanguage::Pt => pt,
         UiLanguage::En => en,
     }
+}
+
+/// Resumo visível na ficha quando a edição está sendo lida.
+pub(super) fn summary(app: &Rc<App>, total: Option<i32>, progress: Option<ReadingProgress>) -> gtk::Box {
+    let lang = app.language();
+    let card = vbox(8);
+    card.add_css_class("reading-summary");
+    card.set_widget_name("book-progress-summary");
+    let page = progress.and_then(|p| p.current_page);
+    let percent = progress.and_then(|p| p.percentage)
+        .or_else(|| percentage_from_page(page, total));
+    let description = match (percent, page) {
+        (Some(percent), _) => format!("{percent}% {}", text(lang, "lido", "read")),
+        (None, Some(page)) => format!("{} {page}", text(lang, "Página", "Page")),
+        (None, None) => text(lang, "Comece a registrar seu progresso", "Start tracking your progress").into(),
+    };
+    let row = hbox(12);
+    let title = label(&description, &["strong"]);
+    title.set_hexpand(true);
+    row.append(&title);
+    let next = Rc::clone(app);
+    let action = button(text(lang, "Atualizar progresso", "Update progress"), &["primary"], move || {
+        next.state.borrow_mut().book_tab = "sessoes".into();
+        next.render();
+    });
+    action.set_widget_name("book-update-progress");
+    row.append(&action);
+    card.append(&row);
+    let bar = gtk::ProgressBar::new();
+    bar.set_fraction(f64::from(percent.unwrap_or(0)) / 100.0);
+    bar.set_widget_name("book-progress-bar");
+    bar.update_property(&[gtk::accessible::Property::Label(text(lang, "Progresso da leitura", "Reading progress"))]);
+    card.append(&bar);
+    card
 }
 
 pub(super) fn build(app: &Rc<App>, edition_id: i64, total: Option<i32>) -> gtk::Box {
@@ -42,16 +77,16 @@ pub(super) fn build(app: &Rc<App>, edition_id: i64, total: Option<i32>) -> gtk::
             &["h2"],
         ));
         match result {
-            Ok(Ok(readings)) if readings.is_empty() => column.append(&label(
+            Ok(Ok(readings)) if !readings.iter().any(|reading| reading.status == ReadingStatus::Reading) => column.append(&label(
                 text(
                     lang,
-                    "Nenhuma leitura registrada. Defina primeiro o status de leitura do livro.",
-                    "No reading recorded. Set the book's reading status first.",
+                    "Nenhuma leitura em andamento.",
+                    "No reading in progress.",
                 ),
                 &["muted"],
             )),
             Ok(Ok(readings)) => {
-                for reading in readings {
+                for reading in readings.into_iter().filter(|reading| reading.status == ReadingStatus::Reading) {
                     column.append(&editor(&next, reading, total));
                 }
             }

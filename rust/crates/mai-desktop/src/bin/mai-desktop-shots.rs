@@ -186,11 +186,17 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
             Ok(())
         };
         settle()?;
+        find(window.upcast_ref(), "book-update-progress")
+            .and_then(|w| w.downcast::<gtk::Button>().ok())
+            .ok_or("update progress shortcut missing")?
+            .emit_clicked();
+        settle()?;
         let tabs = find(window.upcast_ref(), "book-tabs")
             .and_then(|w| w.downcast::<gtk::Stack>().ok())
             .ok_or("book tabs missing")?;
-        tabs.set_visible_child_name("sessoes");
-        settle()?;
+        if tabs.visible_child_name().as_deref() != Some("sessoes") {
+            return Err("update progress shortcut did not open the tab".into());
+        }
         capture(&window, &out.join(format!("progress-{code}-page.png")))?;
         let mode = find(window.upcast_ref(), "progress-mode-1")
             .and_then(|w| w.downcast::<gtk::DropDown>().ok())
@@ -237,8 +243,37 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
             return Err("progress was not cleared".into());
         }
         capture(&window, &out.join(format!("progress-{code}-empty.png")))?;
+        find(window.upcast_ref(), "read-status")
+            .and_then(|w| w.downcast::<gtk::DropDown>().ok())
+            .ok_or("reading status missing")?
+            .set_selected(0);
+        settle()?;
+        let tabs = find(window.upcast_ref(), "book-tabs")
+            .and_then(|w| w.downcast::<gtk::Stack>().ok())
+            .ok_or("book tabs missing after status change")?;
+        if tabs.child_by_name("sessoes").is_some()
+            || find(window.upcast_ref(), "book-progress-summary").is_some()
+            || tabs.visible_child_name().as_deref() != Some("geral")
+        {
+            return Err("progress remained visible for want to read".into());
+        }
+        capture(&window, &out.join(format!("progress-{code}-want-to-read.png")))?;
+        find(window.upcast_ref(), "read-status")
+            .and_then(|w| w.downcast::<gtk::DropDown>().ok())
+            .ok_or("reading status missing after refresh")?
+            .set_selected(2);
+        settle()?;
+        let tabs = find(window.upcast_ref(), "book-tabs")
+            .and_then(|w| w.downcast::<gtk::Stack>().ok())
+            .ok_or("book tabs missing after resuming")?;
+        if tabs.child_by_name("sessoes").is_none()
+            || find(window.upcast_ref(), "book-progress-summary").is_none()
+        {
+            return Err("progress did not return for reading".into());
+        }
+        capture(&window, &out.join(format!("progress-{code}-reading.png")))?;
         window.close();
-        println!("progress-{code}: page, fraction rejection, percentage, clear passed");
+        println!("progress-{code}: editing, shortcut and status-dependent visibility passed");
     }
     Ok(())
 }
