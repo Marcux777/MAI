@@ -70,7 +70,7 @@ pub(crate) struct State {
     pub config: DesktopConfig,
     /// Configuração ilegível: nada é gravado nesta sessão.
     pub config_broken: bool,
-    /// Escolha da pessoa em Dados: consultar catálogos online ou não.
+    /// Escolha da pessoa em Configurações: consultar catálogos online ou não.
     pub online_lookups: bool,
     pub library: Option<Arc<Library>>,
     pub snapshot: Option<Rc<Snapshot>>,
@@ -105,13 +105,13 @@ pub(crate) struct State {
     pub research: Option<(i64, Option<String>)>,
     /// `updates.toml` e o cartão de atualização (SPEC-UPD).
     pub updates: UpdatesConfig,
-    /// Arquivo ilegível: nada é buscado e Dados avisa.
+    /// Arquivo ilegível: nada é buscado e Configurações avisa.
     pub updates_broken: bool,
     pub update: Option<UpdateCard>,
     pub organizer: OrganizerGate,
     /// "Organizações feitas": as últimas dez, relidas a cada `refresh`.
     pub organizations: Vec<OrganizationRecord>,
-    /// Livros esperando revisão manual (o número que Dados mostra).
+    /// Livros esperando revisão manual (o número que Configurações mostra).
     pub review_pending: i64,
 }
 
@@ -167,7 +167,7 @@ impl App {
                 false,
                 error.or_else(|| Some(
                     "As preferências de internet estão ilegíveis. As consultas online ficam desligadas \
-                     até você escolher de novo em Dados."
+                     até você escolher de novo em Configurações."
                         .into(),
                 )),
             ),
@@ -193,7 +193,13 @@ impl App {
             .iter()
             .map(|screen| {
                 let button = classed(gtk::Button::with_label(screen.label()), &["nav"]);
-                button.set_widget_name(&format!("tab-{}", screen.label()));
+                // O identificador da aba permanece estável para a automação GTK.
+                let widget_name = if *screen == Screen::Data {
+                    "tab-Dados".to_string()
+                } else {
+                    format!("tab-{}", screen.label())
+                };
+                button.set_widget_name(&widget_name);
                 topbar.append(&button);
                 (*screen, button)
             })
@@ -369,7 +375,7 @@ impl App {
         self.render();
     }
 
-    /// Consultas a catálogos online: só com o ambiente ligado e com a escolha feita em Dados.
+    /// Consultas a catálogos online: só com o ambiente ligado e com a escolha feita em Configurações.
     pub(crate) fn online(&self) -> bool {
         self.environment.online && self.state.borrow().online_lookups
     }

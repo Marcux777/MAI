@@ -1,4 +1,4 @@
-//! Textos da busca automática de metadados (SPEC-META M1, M11): a barra de status e Dados > Internet.
+//! Textos da busca automática de metadados (SPEC-META M1, M11): a barra de status e Configurações > Internet.
 
 use mai_core::reading::UiLanguage;
 

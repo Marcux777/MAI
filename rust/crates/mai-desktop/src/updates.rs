@@ -149,7 +149,7 @@ impl App {
         });
     }
 
-    /// "Buscar atualizações ao abrir" em Dados. Escolher regrava o arquivo, inclusive um ilegível.
+    /// "Buscar atualizações ao abrir" em Configurações. Escolher regrava o arquivo, inclusive um ilegível.
     pub(crate) fn set_check_updates(self: &Rc<Self>, on: bool) {
         let config = {
             let mut state = self.state.borrow_mut();

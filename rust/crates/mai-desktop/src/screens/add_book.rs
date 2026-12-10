@@ -177,7 +177,7 @@ pub(crate) fn open(app: &Rc<App>) {
         add_lookup(app, &content, &form, &cover_row);
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     } else if app.environment.online {
-        content.append(&label("A busca online está desligada em Dados › Internet.", &["muted", "small"]));
+        content.append(&label("A busca online está desligada em Configurações › Internet.", &["muted", "small"]));
     }
     content.append(&label("Dados do livro", &["h2"]));
     content.append(&grid);

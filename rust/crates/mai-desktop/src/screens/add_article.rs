@@ -139,7 +139,7 @@ pub(crate) fn open(app: &Rc<App>) {
         }
     };
     if !app.online() {
-        say("A MAI está offline ou a busca online está desligada em Dados › Internet. Nada é enviado.");
+        say("A MAI está offline ou a busca online está desligada em Configurações › Internet. Nada é enviado.");
         search.set_sensitive(false);
         term.set_sensitive(false);
     }
@@ -268,7 +268,7 @@ async fn fetch_pdf(
 ) -> Option<(String, String)> {
     let saved = "Artigo cadastrado sem arquivo".to_owned();
     say("Procurando o PDF aberto…");
-    // A chave viva: desligar a busca online em Dados impede novos pedidos e para o download no próximo pedaço.
+    // A chave viva: desligar a busca online em Configurações impede novos pedidos e para o download no próximo pedaço.
     let online = app.enrich.online_flag();
     let (work_id, flag) = (work.id.clone(), Arc::clone(&online));
     let source = gio::spawn_blocking(move || find_open_pdf(&work_id, &flag)).await;
@@ -276,7 +276,7 @@ async fn fetch_pdf(
         Ok(Ok(PdfSource::Url(url))) => url,
         Ok(Ok(PdfSource::NoPdf)) => return Some((saved, "O OpenAlex não conhece um PDF aberto direto para esse DOI.".into())),
         Ok(Ok(PdfSource::PluginOff)) => {
-            return Some((saved, "O plugin OpenAlex está desligado em Dados, então o PDF aberto não foi procurado.".into()))
+            return Some((saved, "O plugin OpenAlex está desligado em Configurações, então o PDF aberto não foi procurado.".into()))
         }
         Ok(Ok(PdfSource::Unavailable)) => return Some((saved, "O OpenAlex não respondeu agora. Tente de novo mais tarde.".into())),
         Ok(Err(error)) => return Some((saved, error.message())),
