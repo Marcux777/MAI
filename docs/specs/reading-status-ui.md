@@ -11,6 +11,10 @@ Esta etapa organiza os controles da ficha conforme o status da leitura mais rece
 
 Visão geral e Arquivo e metadados são abas comuns a todos os status. Ao mudar o status, a ficha seleciona a área pertinente e remove as áreas de outros status. A mudança de status não apaga datas nem progresso já salvos. Quando a ficha é aberta a partir da biblioteca, sua área inicial acompanha o status atual.
 
+Em “Lendo”, barra e edição ficam no mesmo painel da aba Leitura; não há um segundo resumo de progresso no cabeçalho. A aba abre diretamente nesse status.
+
+O vínculo atual com **estantes** é armazenado em `collection_item` por `edition_id`, separado do status em `reading`; mudar o status não remove o livro da estante. O vínculo com **metas ou desafios** ainda não foi implementado (RF-DES). Quando existir, deve permanecer associado ao livro ao mudar o status; a área de planejamento pode ficar oculta fora de “Quero ler”, mas isso não deve apagar o vínculo.
+
 As datas são opcionais. O formato aceito é `AAAA-MM-DD`, validado como data real; o término não pode anteceder o início. Apagar o conteúdo e salvar remove somente aquela data. A gravação usa a chave `(edition_id, number)` e uma transação SQLite, sem alterar status, nota ou progresso. O banco já tinha as colunas `started_on` e `finished_on`, portanto não há migração de esquema.
 
 Verificação: teste de transação e validação no `mai-db`, testes focados do workspace, e capturas GTK sintéticas em PT/EN que mudam o status e salvam as duas datas. Nenhum banco pessoal é usado nesses testes.

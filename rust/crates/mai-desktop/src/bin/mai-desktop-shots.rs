@@ -200,16 +200,15 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
             .is_none_or(|entry| entry.text() != "2026-12-10") {
             return Err("start date was not persisted".into());
         }
-        find(window.upcast_ref(), "book-update-progress")
-            .and_then(|w| w.downcast::<gtk::Button>().ok())
-            .ok_or("update progress shortcut missing")?
-            .emit_clicked();
-        settle()?;
         let tabs = find(window.upcast_ref(), "book-tabs")
             .and_then(|w| w.downcast::<gtk::Stack>().ok())
             .ok_or("book tabs missing")?;
-        if tabs.visible_child_name().as_deref() != Some("sessoes") {
-            return Err("update progress shortcut did not open the tab".into());
+        if tabs.visible_child_name().as_deref() != Some("sessoes")
+            || find(window.upcast_ref(), "reading-progress").is_none()
+            || find(window.upcast_ref(), "book-progress-bar").is_none()
+            || find(window.upcast_ref(), "book-progress-summary").is_some()
+        {
+            return Err("reading should show one progress panel".into());
         }
         capture(&window, &out.join(format!("progress-{code}-page.png")))?;
         let mode = find(window.upcast_ref(), "progress-mode-1")
@@ -266,7 +265,7 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
             .and_then(|w| w.downcast::<gtk::Stack>().ok())
             .ok_or("book tabs missing after status change")?;
         if tabs.child_by_name("sessoes").is_some()
-            || find(window.upcast_ref(), "book-progress-summary").is_some()
+            || find(window.upcast_ref(), "reading-progress").is_some()
             || tabs.visible_child_name().as_deref() != Some("planejamento")
             || find(window.upcast_ref(), "book-reading-plan").is_none()
             || find(window.upcast_ref(), "rating-text").is_some()
@@ -283,7 +282,8 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
             .and_then(|w| w.downcast::<gtk::Stack>().ok())
             .ok_or("book tabs missing after resuming")?;
         if tabs.child_by_name("sessoes").is_none()
-            || find(window.upcast_ref(), "book-progress-summary").is_none()
+            || find(window.upcast_ref(), "reading-progress").is_none()
+            || find(window.upcast_ref(), "book-progress-summary").is_some()
         {
             return Err("progress did not return for reading".into());
         }
@@ -295,7 +295,7 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
         settle()?;
         if find(window.upcast_ref(), "book-reading-rating").is_none()
             || find(window.upcast_ref(), "reading-finish-date").is_none()
-            || find(window.upcast_ref(), "book-progress-summary").is_some()
+            || find(window.upcast_ref(), "reading-progress").is_some()
         {
             return Err("finished reading controls did not replace progress".into());
         }
@@ -315,7 +315,7 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
         }
         capture(&window, &out.join(format!("progress-{code}-read.png")))?;
         window.close();
-        println!("progress-{code}: editing, shortcut and status-dependent visibility passed");
+        println!("progress-{code}: single panel, editing and status-dependent visibility passed");
     }
     Ok(())
 }

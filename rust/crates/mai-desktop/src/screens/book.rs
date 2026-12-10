@@ -67,11 +67,6 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     about.extend(detail.language.clone());
     about.retain(|s| !s.is_empty());
     words.append(&label(&about.join(" · "), &["muted"]));
-    if current == ReadingStatus::Reading {
-        let progress = app.state.borrow().reading_progresses.get(&id).copied();
-        words.append(&super::progress::summary(app, detail.pages, progress));
-    }
-
     let actions = hbox(10);
     if let Some(file) = detail.files.first() {
         let (app, file_id) = (Rc::clone(app), file.id);

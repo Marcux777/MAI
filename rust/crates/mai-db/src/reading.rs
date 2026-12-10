@@ -311,6 +311,27 @@ mod tests {
     use crate::schema::{apply_structure, configure_connection};
 
     #[test]
+    fn changing_reading_status_keeps_book_in_its_collection() {
+        let conn = fresh_conn();
+        let edition_id = insert_edition(&conn, "unread");
+        conn.execute("INSERT INTO collection(name) VALUES ('Favoritos')", []).unwrap();
+        let collection_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO collection_item(collection_id, edition_id) VALUES (?1, ?2)",
+            params![collection_id, edition_id],
+        ).unwrap();
+        for status in [ReadingStatus::Reading, ReadingStatus::Read, ReadingStatus::WantToRead] {
+            set_catalog_status_tx(&conn, edition_id, status).unwrap();
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM collection_item WHERE collection_id=?1 AND edition_id=?2",
+                params![collection_id, edition_id],
+                |row| row.get(0),
+            ).unwrap();
+            assert_eq!(count, 1, "a estante foi alterada ao mudar para {status:?}");
+        }
+    }
+
+    #[test]
     fn dates_are_validated_and_keep_status_and_progress() {
         let conn = fresh_conn();
         let ed = insert_edition(&conn, "unread");
