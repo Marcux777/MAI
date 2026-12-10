@@ -295,7 +295,24 @@ fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
         &[],
     );
     synopsis.set_selectable(true);
+    synopsis.set_widget_name("book-synopsis");
     left.append(&synopsis);
+    let reviews = panel("Resenhas online");
+    reviews.set_widget_name("book-online-reviews");
+    let links = online_review_links(detail);
+    if links.is_empty() {
+        reviews.append(&label(
+            "Nenhuma fonte de resenhas vinculada a este livro.",
+            &["muted"],
+        ));
+    } else {
+        reviews.append(&label("Leia as resenhas disponíveis nas páginas das fontes. O conteúdo depende de cada catálogo e da conexão.", &["muted"]));
+        for (name, url) in links {
+            let app = Rc::clone(app);
+            reviews.append(&button(&name, &["link"], move || app.launch_uri(&url)));
+        }
+    }
+    left.append(&reviews);
     line.append(&left);
     let facts = panel("");
     facts.set_size_request(320, -1);
@@ -305,9 +322,46 @@ fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
         facts.append(&label(&value, &["strong"]));
     };
     let none = || "Não informado".to_string();
+    fact(
+        "Quantidade de páginas",
+        detail
+            .pages
+            .filter(|p| *p > 0)
+            .map(|p| p.to_string())
+            .unwrap_or_else(none),
+    );
+    let average = detail.external_ratings.iter().find(|r| r.average.is_some());
+    let count = average
+        .filter(|r| r.count.is_some())
+        .or_else(|| detail.external_ratings.iter().find(|r| r.count.is_some()));
+    fact(
+        "Avaliação média",
+        average
+            .and_then(|r| {
+                r.average.map(|a| {
+                    format!(
+                        "{} de {} · {}",
+                        core::decimal(a),
+                        core::decimal(r.scale.unwrap_or(5.0)),
+                        r.source
+                    )
+                })
+            })
+            .unwrap_or_else(none),
+    );
+    fact(
+        "Quantidade de avaliadores",
+        count
+            .and_then(|r| r.count.map(|c| format!("{c} · {}", r.source)))
+            .unwrap_or_else(none),
+    );
     let csl = &detail.csl;
     fact("Tipo", mai_core::csl::type_label(&csl.item_type).into());
-    facts.append(&kind_buttons(app, detail.edition_id, mai_core::csl::kind(&csl.item_type)));
+    facts.append(&kind_buttons(
+        app,
+        detail.edition_id,
+        mai_core::csl::kind(&csl.item_type),
+    ));
     for (name, value) in [
         ("Periódico ou evento", &csl.container_title),
         ("Data", &csl.issued),
@@ -321,7 +375,7 @@ fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
         }
     }
     fact(
-        "Etiquetas",
+        "Gêneros, assuntos e etiquetas",
         if detail.tags.is_empty() {
             none()
         } else {
@@ -362,6 +416,81 @@ fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
     fact("Ritmo e avisos de conteúdo", "Ainda não disponível".into());
     line.append(&facts);
     line
+}
+
+fn online_review_links(detail: &EditionDetail) -> Vec<(String, String)> {
+    let mut links = Vec::new();
+    for rating in &detail.external_ratings {
+        if let Some(url) = rating.url.as_deref().filter(|u| valid_review_url(u)) {
+            links.push((format!("Avaliações em {}", rating.source), url.to_string()));
+        }
+    }
+    let id = |scheme: &str| {
+        detail
+            .identifiers
+            .iter()
+            .find(|i| i.scheme.eq_ignore_ascii_case(scheme))
+            .map(|i| i.value.as_str())
+    };
+    if let Some(work) = id("OLWORK").filter(|s| valid_olid(s, 'W')) {
+        let url = format!("https://openlibrary.org/works/{work}");
+        if !links.iter().any(|(_, existing)| existing == &url) {
+            links.push(("Resenhas na Open Library".into(), url));
+        }
+    } else if !links.iter().any(|(_, url)| url.starts_with("https://openlibrary.org/")) {
+        if let Some(isbn) = id("ISBN13")
+        .or_else(|| id("ISBN10"))
+        .filter(|s| valid_isbn(s))
+        {
+            links.push((
+                "Resenhas na Open Library".into(),
+                format!("https://openlibrary.org/isbn/{isbn}"),
+            ));
+        }
+    }
+    if let Some(gbid) = id("GBID").filter(|s| {
+        !s.is_empty()
+            && s.len() <= 64
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    }) {
+        let url = format!("https://books.google.com/books?id={gbid}");
+        if !links.iter().any(|(_, existing)| existing == &url) {
+            links.push(("Avaliações no Google Books".into(), url));
+        }
+    }
+    links
+}
+
+fn valid_review_url(url: &str) -> bool {
+    url.strip_prefix("https://openlibrary.org/works/")
+        .is_some_and(|id| valid_olid(id, 'W'))
+        || url
+            .strip_prefix("https://books.google.com/books?id=")
+            .is_some_and(|id| {
+                !id.is_empty()
+                    && id.len() <= 64
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            })
+}
+
+fn valid_olid(value: &str, suffix: char) -> bool {
+    value.starts_with("OL")
+        && value.ends_with(suffix)
+        && value.len() > 3
+        && value[2..value.len() - 1]
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+}
+
+fn valid_isbn(value: &str) -> bool {
+    (value.len() == 10 || value.len() == 13)
+        && value
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| b.is_ascii_digit() || (value.len() == 10 && i == 9 && b == b'X'))
 }
 
 /// LA-5: troca manual do grupo; um item do grupo Outro mostra as duas opções.

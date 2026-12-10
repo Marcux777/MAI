@@ -186,6 +186,17 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
             Ok(())
         };
         settle()?;
+        let tabs = find(window.upcast_ref(), "book-tabs")
+            .and_then(|w| w.downcast::<gtk::Stack>().ok())
+            .ok_or("book tabs missing")?;
+        tabs.set_visible_child_name("geral");
+        if find(window.upcast_ref(), "book-synopsis").is_none()
+            || find(window.upcast_ref(), "book-online-reviews").is_none()
+        {
+            return Err("overview metadata or review sources missing".into());
+        }
+        capture(&window, &out.join(format!("overview-{code}.png")))?;
+        tabs.set_visible_child_name("sessoes");
         find(window.upcast_ref(), "reading-start-date")
             .and_then(|w| w.downcast::<gtk::Entry>().ok())
             .ok_or("start date missing while reading")?

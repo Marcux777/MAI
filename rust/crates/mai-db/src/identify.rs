@@ -201,6 +201,8 @@ fn fill_empty_tx(
         .map_err(storage)?;
     }
 
+    crate::books::save_candidate_rating_tx(conn, edition_id, chosen)?;
+
     // Título e autores pertencem à obra: com outras edições nela, ficam como estão.
     let editions: i64 = conn
         .query_row("SELECT COUNT(*) FROM edition WHERE work_id = ?1", params![work_id], |r| r.get(0))

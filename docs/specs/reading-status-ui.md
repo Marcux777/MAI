@@ -11,6 +11,10 @@ Esta etapa organiza os controles da ficha conforme o status da leitura mais rece
 
 Visão geral e Arquivo e metadados são abas comuns a todos os status. Ao mudar o status, a ficha seleciona a área pertinente e remove as áreas de outros status. A mudança de status não apaga datas nem progresso já salvos. Quando a ficha é aberta a partir da biblioteca, sua área inicial acompanha o status atual.
 
+Na Visão geral, a sinopse e o total de páginas vêm dos metadados locais da edição. A ficha mostra a média pública e o número de avaliadores com a fonte identificada, separados da nota pessoal da aba Leitura concluída. Google Books e Open Library podem fornecer esses números na identificação do livro; valores ausentes aparecem como “Não informado”. A lista de gêneros, assuntos e etiquetas reúne as categorias obtidas do catálogo e as etiquetas locais já associadas à edição, sem atribuir uma origem falsa a cada item. A área de resenhas online abre a página correspondente do catálogo identificado ou a página da Open Library pelo ISBN. A disponibilidade de resenhas depende do catálogo e da conexão; textos de terceiros não são copiados para o banco, pois as APIs públicas de metadados não os fornecem de modo confiável. Os vínculos externos são validados antes de abrir o navegador.
+
+Captura sintética da nova disposição: [`overview-pt.png`](../screenshots/rf-prg-01/overview-pt.png). Ela mostra o caso offline em que o catálogo não fornece avaliações nem vínculo para resenhas; números ou textos não são fabricados para preencher a ficha.
+
 Em “Lendo”, total de páginas, barra e edição ficam no mesmo painel da aba Leitura; não há um segundo resumo de progresso no cabeçalho. A aba abre diretamente nesse status.
 
 O vínculo atual com **estantes** é armazenado em `collection_item` por `edition_id`, separado do status em `reading`; mudar o status não remove o livro da estante. O vínculo com **metas ou desafios** ainda não foi implementado (RF-DES). Quando existir, deve permanecer associado ao livro ao mudar o status; a área de planejamento pode ficar oculta fora de “Quero ler”, mas isso não deve apagar o vínculo.
