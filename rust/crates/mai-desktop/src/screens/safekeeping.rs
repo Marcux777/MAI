@@ -86,7 +86,7 @@ pub(super) fn restore(app: &Rc<App>) {
             .message("Restaurar a partir desta cópia?")
             .detail(format!(
                 "{}\n\nA MAI cria um acervo novo com o conteúdo da cópia e passa a usá-lo. O acervo atual e a \
-                 cópia não são alterados nem apagados: para voltar, use Dados › Trocar de acervo.",
+                 cópia não são alterados nem apagados: para voltar, use Configurações › Trocar de acervo.",
                 path.display()
             ))
             .modal(true)

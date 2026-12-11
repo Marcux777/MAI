@@ -1221,7 +1221,73 @@ pub fn apply_candidate_tx(
         )
         .map_err(|e| PortError::Storage(e.to_string()))?;
     }
+    save_candidate_rating_tx(conn, edition_id, cand)?;
     FtsIndexer::upsert_for_edition_tx(conn, edition_id)
+}
+
+/// Ratings públicos do catálogo, independentes da avaliação pessoal da edição.
+pub(crate) fn save_candidate_rating_tx(
+    conn: &Connection,
+    edition_id: i64,
+    cand: &mai_core::domain::Candidate,
+) -> Result<(), PortError> {
+    let Some(payload) = cand
+        .payload_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+    else {
+        return Ok(());
+    };
+    let (source, average, count, url) = match cand.source.as_str() {
+        "google_books" => {
+            let info = &payload["volumeInfo"];
+            let id = payload["id"].as_str().filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 64
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            });
+            (
+                "Google Books",
+                info["averageRating"].as_f64(),
+                info["ratingsCount"].as_i64(),
+                id.map(|id| format!("https://books.google.com/books?id={id}")),
+            )
+        }
+        "openlibrary" => {
+            let key = payload["key"]
+                .as_str()
+                .or_else(|| payload["work_key"].as_str());
+            let work = key.and_then(|s| s.rsplit('/').next()).filter(|s| {
+                s.starts_with("OL")
+                    && s.ends_with('W')
+                    && s.len() > 3
+                    && s[2..s.len() - 1].bytes().all(|b| b.is_ascii_digit())
+            });
+            (
+                "Open Library",
+                payload["ratings_average"].as_f64(),
+                payload["ratings_count"].as_i64(),
+                work.map(|id| format!("https://openlibrary.org/works/{id}")),
+            )
+        }
+        _ => return Ok(()),
+    };
+    let average = average.filter(|v| v.is_finite() && (0.0..=5.0).contains(v));
+    let count = count.filter(|v| *v >= 0);
+    if average.is_none() && count.is_none() {
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT INTO external_rating(edition_id, source, average, count, scale, url)
+         VALUES (?1, ?2, ?3, ?4, 5, ?5)
+         ON CONFLICT(edition_id, source) DO UPDATE SET
+           average = excluded.average, count = excluded.count, url = excluded.url,
+           fetched_at = CURRENT_TIMESTAMP",
+        params![edition_id, source, average, count, url],
+    )
+    .map_err(|e| PortError::Storage(e.to_string()))?;
+    Ok(())
 }
 
 /// O que se faz com um item da fila de revisão.
@@ -1601,6 +1667,41 @@ mod tests {
         configure_connection(&conn).unwrap();
         apply_structure(&conn).unwrap();
         conn
+    }
+
+    #[test]
+    fn public_rating_is_stored_separately_from_personal_rating() {
+        let conn = fresh_conn();
+        conn.execute_batch("INSERT INTO work(id,title) VALUES (1,'Livro'); INSERT INTO edition(id,work_id,title,rating) VALUES (1,1,'Livro',4.5);").unwrap();
+        let candidate = mai_core::domain::Candidate {
+            source: "google_books".into(),
+            title: None,
+            authors: vec![],
+            year: None,
+            publisher: None,
+            language: None,
+            ids: Default::default(),
+            cover_url: None,
+            pages: None,
+            author_ids: Default::default(),
+            categories: vec![],
+            series: None,
+            series_position: None,
+            payload_json: Some(
+                r#"{"id":"abc_12","volumeInfo":{"averageRating":4.2,"ratingsCount":37}}"#.into(),
+            ),
+        };
+        save_candidate_rating_tx(&conn, 1, &candidate).unwrap();
+        save_candidate_rating_tx(&conn, 1, &candidate).unwrap();
+        let detail = get_detail_conn(&conn, 1).unwrap().unwrap();
+        assert_eq!(detail.rating, Some(4.5));
+        assert_eq!(detail.external_ratings.len(), 1);
+        assert_eq!(detail.external_ratings[0].average, Some(4.2));
+        assert_eq!(detail.external_ratings[0].count, Some(37));
+        assert_eq!(
+            detail.external_ratings[0].url.as_deref(),
+            Some("https://books.google.com/books?id=abc_12")
+        );
     }
 
     /// A (id 1) e B (id 2) em obras diferentes, com um pouco de tudo que a mesclagem mexe.

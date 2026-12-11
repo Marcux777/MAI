@@ -21,7 +21,7 @@ fn action(app: &Rc<App>, name: &str, text: &str, run: impl Fn(&Rc<App>) + 'stati
 pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     let column = vbox(22);
     column.append(&page_title(
-        "Dados e configurações",
+        "Configurações",
         "Sua biblioteca fica no seu computador. Sem conta e sem servidor.",
     ));
 

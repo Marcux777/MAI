@@ -421,6 +421,7 @@ impl IntoResponse for ApiError {
 impl From<PortError> for ApiError {
     fn from(err: PortError) -> Self {
         match err {
+            PortError::Progress(error) => ApiError::new(StatusCode::BAD_REQUEST, error.to_string()),
             PortError::NotFound(msg) => ApiError::not_found(msg),
             PortError::Conflict(msg) => ApiError::conflict(msg),
             PortError::InvalidInput(msg) => {
@@ -457,9 +458,7 @@ impl From<RuntimeError> for ApiError {
             | RuntimeError::SourcePinUnavailable
             | RuntimeError::AtomicRenameUnavailable
             | RuntimeError::QueueAlreadyRunning
-            | RuntimeError::InjectedCrash(_) => {
-                ApiError::internal(err.sanitized_code())
-            }
+            | RuntimeError::InjectedCrash(_) => ApiError::internal(err.sanitized_code()),
         }
     }
 }
@@ -515,7 +514,16 @@ mod redaction_tests {
             "Processando /mnt/Livros Antigos/Sub Pasta/a b.pdf agora",
         ] {
             let out = r(t);
-            for dir in ["srv", "Equipe", "reservado", "mnt", "Livros", "Antigos", "Sub", "Pasta"] {
+            for dir in [
+                "srv",
+                "Equipe",
+                "reservado",
+                "mnt",
+                "Livros",
+                "Antigos",
+                "Sub",
+                "Pasta",
+            ] {
                 assert!(!out.contains(dir), "{t:?} -> {out:?} leaks {dir}");
             }
         }

@@ -133,6 +133,9 @@ CREATE TABLE IF NOT EXISTS reading (
   stopped_at_page INTEGER CHECK (stopped_at_page IS NULL OR stopped_at_page >= 1),
   created_at      TEXT DEFAULT CURRENT_TIMESTAMP,
   updated_at      TEXT,
+  current_page INTEGER CHECK (current_page IS NULL OR (typeof(current_page) = 'integer' AND current_page >= 0 AND current_page <= 2147483647)),
+  progress_percentage INTEGER CHECK (progress_percentage IS NULL OR (typeof(progress_percentage) = 'integer' AND progress_percentage >= 0 AND progress_percentage <= 100)),
+  CHECK (current_page IS NULL OR progress_percentage IS NULL),
   UNIQUE (edition_id, number)
 );
 

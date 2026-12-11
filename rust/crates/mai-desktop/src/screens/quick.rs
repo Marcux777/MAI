@@ -81,7 +81,7 @@ pub(crate) fn build(app: &Rc<App>, book: &Book) -> (gtk::Widget, gtk::Widget) {
     let other_running = app.research_running() && !searching;
     research.set_sensitive(app.online() && !app.research_running());
     research.set_tooltip_text(Some(if !app.online() {
-        "Ligue as consultas online na tela Dados para buscar."
+        "Ligue as consultas online na tela Configurações para buscar."
     } else if other_running {
         "Outro livro está sendo buscado. Espere terminar para buscar este."
     } else {

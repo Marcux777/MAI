@@ -62,6 +62,14 @@ pub struct Snapshot {
 /// Estado atual por edição, separado do contrato binário de `Snapshot`.
 pub type ReadingStatuses = HashMap<i64, ReadingStatus>;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReadingProgress {
+    pub current_page: Option<i32>,
+    pub percentage: Option<i32>,
+}
+
+pub type ReadingProgresses = HashMap<i64, ReadingProgress>;
+
 /// Grupo do tipo CSL por edição, também fora de `Snapshot`; edição ausente é `Kind::Book` (o padrão da coluna).
 pub type ItemKinds = HashMap<i64, Kind>;
 
@@ -98,6 +106,12 @@ impl Library {
     }
 
     pub fn snapshot_with_reading_statuses(&self) -> Result<(Snapshot, ReadingStatuses), AppError> {
+        self.snapshot_with_reading_progress()
+            .map(|(snapshot, statuses, _)| (snapshot, statuses))
+    }
+
+    /// O progresso acompanha o status no mesmo lote, sem uma consulta por livro.
+    pub fn snapshot_with_reading_progress(&self) -> Result<(Snapshot, ReadingStatuses, ReadingProgresses), AppError> {
         let repo = SqliteBookRepository::new(self.pool());
         let mut rows = Vec::new();
         loop {
@@ -124,7 +138,15 @@ impl Library {
             .map(|(id, rating, cover)| (id, (rating, cover)))
             .collect();
         // A consulta ordena por edição e número: a última entrada de cada edição prevalece.
-        let mut statuses: ReadingStatuses = readings.into_iter().map(|r| (r.edition_id, r.status)).collect();
+        let mut statuses = ReadingStatuses::new();
+        let mut progresses = ReadingProgresses::new();
+        for reading in readings {
+            statuses.insert(reading.edition_id, reading.status);
+            progresses.insert(reading.edition_id, ReadingProgress {
+                current_page: reading.current_page,
+                percentage: reading.progress_percentage,
+            });
+        }
         let books = rows
             .into_iter()
             .map(|row| {
@@ -188,7 +210,7 @@ impl Library {
             db_path,
             db_bytes,
         };
-        Ok((snapshot, statuses))
+        Ok((snapshot, statuses, progresses))
     }
 
     pub fn detail(&self, edition_id: i64) -> Result<EditionDetail, AppError> {
@@ -262,8 +284,25 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use mai_core::csl::Kind;
+    use mai_core::reading::ReadingStatus;
 
     use crate::{AppDirs, AppError, BookDraft, Library};
+
+    #[test]
+    fn snapshot_reads_progress_with_status_in_one_batch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap().join("home");
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+        let dirs = AppDirs { config: home.join("config"), data: home.join("data"), home };
+        let library = Library::create(&dirs, dirs.default_db()).unwrap();
+        let id = library.register_book(BookDraft { title: "Em leitura".into(), pages: Some(200), ..Default::default() }).unwrap();
+        library.set_reading_status(id, ReadingStatus::Reading).unwrap();
+        library.set_reading_progress(id, 1, Some(50), None).unwrap();
+        let (_, statuses, progresses) = library.snapshot_with_reading_progress().unwrap();
+        assert_eq!(statuses.get(&id), Some(&ReadingStatus::Reading));
+        assert_eq!(progresses.get(&id).and_then(|p| p.current_page), Some(50));
+    }
 
     /// LA-2 e LA-5: o grupo de cada edição e a troca manual, que leva junto o `type` do registro CSL.
     #[test]

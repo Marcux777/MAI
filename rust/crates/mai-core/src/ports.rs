@@ -16,6 +16,8 @@ pub enum PortError {
     Conflict(String),
     #[error("invalid input: {0}")]
     InvalidInput(String),
+    #[error("invalid progress: {0}")]
+    Progress(#[from] crate::progress::ProgressError),
     #[error("storage error: {0}")]
     Storage(String),
     #[error("io error: {0}")]
@@ -30,16 +32,32 @@ pub enum PortError {
 pub trait BookRepository: Send + Sync {
     fn list_books(&self, filter: &BookFilter) -> Result<(i64, Vec<BookRow>), PortError>;
     fn get_detail(&self, edition_id: i64) -> Result<Option<EditionDetail>, PortError>;
-    fn update_edition(&self, edition_id: i64, patch: &BookPatch) -> Result<EditionDetail, PortError>;
+    fn update_edition(
+        &self,
+        edition_id: i64,
+        patch: &BookPatch,
+    ) -> Result<EditionDetail, PortError>;
     fn update_editions_bulk(&self, bulk: &BulkUpdate) -> Result<usize, PortError>;
     fn delete_editions(&self, edition_ids: &[i64]) -> Result<(usize, Vec<String>), PortError>;
     fn get_library_stats(&self, pages_per_hour: f64) -> Result<LibraryStats, PortError>;
     fn list_collections(&self) -> Result<CollectionsSummary, PortError>;
-    fn create_collection(&self, name: &str, parent_id: Option<i64>) -> Result<CollectionRow, PortError>;
+    fn create_collection(
+        &self,
+        name: &str,
+        parent_id: Option<i64>,
+    ) -> Result<CollectionRow, PortError>;
     fn rename_collection(&self, collection_id: i64, name: &str) -> Result<(), PortError>;
     fn delete_collection(&self, collection_id: i64) -> Result<bool, PortError>;
-    fn add_collection_items(&self, collection_id: i64, edition_ids: &[i64]) -> Result<usize, PortError>;
-    fn remove_collection_items(&self, collection_id: i64, edition_ids: &[i64]) -> Result<usize, PortError>;
+    fn add_collection_items(
+        &self,
+        collection_id: i64,
+        edition_ids: &[i64],
+    ) -> Result<usize, PortError>;
+    fn remove_collection_items(
+        &self,
+        collection_id: i64,
+        edition_ids: &[i64],
+    ) -> Result<usize, PortError>;
     fn sync_goodreads(
         &self,
         rows: &[GoodreadsRow],
@@ -111,7 +129,20 @@ pub trait TaskStore: Send + Sync {
 }
 
 pub trait OrganizeStore: Send + Sync {
-    fn create_manifest(&self, template: &str, root: &str, watcher_state: Option<&str>) -> Result<OrganizeManifestRecord, PortError>;
-    fn get_manifest(&self, id: i64) -> Result<Option<(OrganizeManifestRecord, Vec<OrganizeOpRecord>)>, PortError>;
-    fn update_op_status(&self, op_id: i64, status: &str, error: Option<&str>) -> Result<(), PortError>;
+    fn create_manifest(
+        &self,
+        template: &str,
+        root: &str,
+        watcher_state: Option<&str>,
+    ) -> Result<OrganizeManifestRecord, PortError>;
+    fn get_manifest(
+        &self,
+        id: i64,
+    ) -> Result<Option<(OrganizeManifestRecord, Vec<OrganizeOpRecord>)>, PortError>;
+    fn update_op_status(
+        &self,
+        op_id: i64,
+        status: &str,
+        error: Option<&str>,
+    ) -> Result<(), PortError>;
 }

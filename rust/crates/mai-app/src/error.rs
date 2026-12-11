@@ -10,6 +10,8 @@ pub enum AppError {
     Folder(PathBuf, &'static str),
     AlreadyExists(PathBuf),
     InvalidRating,
+    InvalidReadingDate,
+    Progress(mai_core::progress::ProgressError),
     BookInput(&'static str),
     DuplicateIsbn,
     DuplicateDoi,
@@ -48,6 +50,7 @@ impl From<CatalogError> for AppError {
 impl From<mai_core::ports::PortError> for AppError {
     fn from(e: mai_core::ports::PortError) -> Self {
         match e {
+            mai_core::ports::PortError::Progress(error) => Self::Progress(error),
             mai_core::ports::PortError::NotFound(_) => Self::NotFound,
             _ => Self::Storage,
         }
@@ -91,6 +94,13 @@ impl AppError {
                 format!("Já existe um arquivo em {}. Escolha outro caminho.", path.display())
             }
             Self::InvalidRating => "Nota inválida: use de 0,5 a 5, em passos de meia estrela.".into(),
+            Self::InvalidReadingDate => "Data inválida: use AAAA-MM-DD e deixe o término igual ou posterior ao início.".into(),
+            Self::Progress(error) => match error {
+                mai_core::progress::ProgressError::BothFormats => "Informe página ou porcentagem, não ambos.",
+                mai_core::progress::ProgressError::NegativePage => "A página deve ser maior ou igual a zero.",
+                mai_core::progress::ProgressError::BeyondTotal => "A página ultrapassa o total do livro.",
+                mai_core::progress::ProgressError::InvalidPercentage => "A porcentagem deve estar entre 0 e 100.",
+            }.into(),
             Self::BookInput(message) => (*message).into(),
             Self::DuplicateIsbn => "Já existe uma edição com esse ISBN no seu acervo.".into(),
             Self::DuplicateDoi => "Já existe uma edição com esse DOI no seu acervo.".into(),

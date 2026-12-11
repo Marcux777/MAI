@@ -104,7 +104,7 @@ impl App {
                     "Livro identificado. Só os campos que estavam vazios foram preenchidos.".to_string()
                 }
                 Ok(Ok(mai_app::SearchState::Review)) => {
-                    "Resultado incerto: o livro foi para a fila de revisão, na tela Dados.".to_string()
+                    "Resultado incerto: o livro foi para a fila de revisão, na tela Configurações.".to_string()
                 }
                 Ok(Ok(mai_app::SearchState::NotFound)) => "Nenhum catálogo encontrou este livro. Nada mudou.".to_string(),
                 Ok(Ok(mai_app::SearchState::None)) => {

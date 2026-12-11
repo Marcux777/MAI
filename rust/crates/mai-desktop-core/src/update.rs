@@ -1,4 +1,4 @@
-//! Estado e textos do cartão de atualização e da opção em Dados (SPEC-UPD R11 a R14), sem GTK e sem banco.
+//! Estado e textos do cartão de atualização e da opção em Configurações (SPEC-UPD R11 a R14), sem GTK e sem banco.
 //! Português e inglês, pelo `UiLanguage` que o locale do sistema escolhe.
 
 use mai_app::update::{InstallError, ReleaseError, UpdateError};
@@ -154,7 +154,7 @@ pub fn state_line(language: UiLanguage, state: &CardState) -> String {
     }
 }
 
-/// Aviso de destinos de Dados > Internet (R11): o GitHub vê o endereço IP.
+/// Aviso de destinos de Configurações > Internet (R11): o GitHub vê o endereço IP.
 pub fn internet_note(language: UiLanguage) -> &'static str {
     match language {
         UiLanguage::Pt => "GitHub (busca de atualizações: o GitHub vê o seu endereço IP)",
@@ -162,7 +162,7 @@ pub fn internet_note(language: UiLanguage) -> &'static str {
     }
 }
 
-/// Textos da opção "Buscar atualizações ao abrir" em Dados.
+/// Textos da opção "Buscar atualizações ao abrir" em Configurações.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheckOptionTexts {
     pub label: &'static str,
