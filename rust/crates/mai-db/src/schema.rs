@@ -378,18 +378,20 @@ fn migrate_reading_progress(conn: &Connection) -> Result<(), PortError> {
             "SELECT EXISTS(SELECT 1 FROM reading WHERE
              (current_page IS NOT NULL AND (typeof(current_page) NOT IN ('integer','real') OR current_page < 0 OR current_page > 2147483647 OR current_page != CAST(current_page AS INTEGER))) OR
              (progress_percentage IS NOT NULL AND (typeof(progress_percentage) NOT IN ('integer','real') OR progress_percentage < 0 OR progress_percentage > 100 OR progress_percentage != CAST(progress_percentage AS INTEGER))) OR
-             (current_page IS NOT NULL AND progress_percentage IS NOT NULL))", [], |r| r.get(0))?;
+             (current_page IS NOT NULL AND progress_percentage IS NOT NULL))", [], |r| r.get(0)).map_err(|e| e.to_string())?;
         if invalid {
-            return Err(rusqlite::Error::InvalidQuery);
+            return Err(
+                "fractional, out-of-range or conflicting progress values in reading".to_string(),
+            );
         }
         conn.execute_batch(&format!(
             "CREATE TABLE reading_progress_new ({canonical}\n);"
-        ))?;
-        conn.execute_batch(&format!("INSERT INTO reading_progress_new ({columns}) SELECT id, edition_id, number, status, started_on, finished_on, stopped_at_page, created_at, updated_at, CAST(current_page AS INTEGER), CAST(progress_percentage AS INTEGER) FROM reading; DROP TABLE reading; ALTER TABLE reading_progress_new RENAME TO reading;"))?;
+        )).map_err(|e| e.to_string())?;
+        conn.execute_batch(&format!("INSERT INTO reading_progress_new ({columns}) SELECT id, edition_id, number, status, started_on, finished_on, stopped_at_page, created_at, updated_at, CAST(current_page AS INTEGER), CAST(progress_percentage AS INTEGER) FROM reading; DROP TABLE reading; ALTER TABLE reading_progress_new RENAME TO reading;")).map_err(|e| e.to_string())?;
         for sql in extras {
-            conn.execute_batch(&sql)?;
+            conn.execute_batch(&sql).map_err(|e| e.to_string())?;
         }
-        Ok::<(), rusqlite::Error>(())
+        Ok::<(), String>(())
     })();
     match result {
         Ok(()) => conn
