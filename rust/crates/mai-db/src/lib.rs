@@ -8,6 +8,7 @@ pub mod identify;
 pub mod organize;
 pub mod pool;
 pub mod reading;
+pub mod session;
 pub mod repo;
 pub mod schema;
 pub mod shelf;
