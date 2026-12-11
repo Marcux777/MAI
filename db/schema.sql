@@ -141,6 +141,18 @@ CREATE TABLE IF NOT EXISTS reading (
 
 CREATE INDEX IF NOT EXISTS idx_reading_edition ON reading(edition_id);
 
+-- Sessões pertencem a uma leitura específica, inclusive depois de mudar o status.
+CREATE TABLE IF NOT EXISTS reading_session (
+  id               INTEGER PRIMARY KEY,
+  reading_id       INTEGER NOT NULL REFERENCES reading(id) ON DELETE CASCADE,
+  session_date     TEXT NOT NULL,
+  start_page       INTEGER NOT NULL CHECK (typeof(start_page) = 'integer' AND start_page >= 0),
+  end_page         INTEGER NOT NULL CHECK (typeof(end_page) = 'integer' AND end_page >= start_page),
+  duration_seconds INTEGER NOT NULL CHECK (typeof(duration_seconds) = 'integer' AND duration_seconds > 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_reading_session_reading_date ON reading_session(reading_id, session_date, id);
+
 -- Séries e participação das obras
 CREATE TABLE IF NOT EXISTS series (
   id    INTEGER PRIMARY KEY,

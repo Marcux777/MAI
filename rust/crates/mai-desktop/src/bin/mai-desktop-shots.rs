@@ -162,7 +162,7 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
             .set_reading_progress(id, 1, Some(42), None)
             .map_err(|e| e.message())?;
         let window = gtk::Window::new();
-        window.set_size_request(1100, 1100);
+        window.set_size_request(1100, 1800);
         window.set_decorated(false);
         let app = App::new(
             window.clone(),
@@ -273,6 +273,30 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
             return Err("progress was not cleared".into());
         }
         capture(&window, &out.join(format!("progress-{code}-empty.png")))?;
+        for (name, value) in [
+            ("session-date-1", "2026-12-10"),
+            ("session-start-1", "0"),
+            ("session-end-1", "30"),
+            ("session-duration-1", "45"),
+        ] {
+            find(window.upcast_ref(), name)
+                .and_then(|w| w.downcast::<gtk::Entry>().ok())
+                .ok_or(format!("{name} missing"))?
+                .set_text(value);
+        }
+        find(window.upcast_ref(), "session-save-1")
+            .and_then(|w| w.downcast::<gtk::Button>().ok())
+            .ok_or("session save missing")?
+            .emit_clicked();
+        settle()?;
+        if find(window.upcast_ref(), "reading-session-1").is_none()
+            || find(window.upcast_ref(), "progress-value-1")
+                .and_then(|w| w.downcast::<gtk::Entry>().ok())
+                .is_none_or(|entry| entry.text() != "30")
+        {
+            return Err("session did not update progress or appear in history".into());
+        }
+        capture(&window, &out.join(format!("sessions-{code}.png")))?;
         find(window.upcast_ref(), "read-status")
             .and_then(|w| w.downcast::<gtk::DropDown>().ok())
             .ok_or("reading status missing")?
@@ -313,6 +337,7 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
         if find(window.upcast_ref(), "book-reading-rating").is_none()
             || find(window.upcast_ref(), "reading-finish-date").is_none()
             || find(window.upcast_ref(), "reading-progress").is_some()
+            || find(window.upcast_ref(), "reading-session-1").is_none()
         {
             return Err("finished reading controls did not replace progress".into());
         }

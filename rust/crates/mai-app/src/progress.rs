@@ -1,6 +1,7 @@
-//! Casos de uso de RF-PRG-01. A escrita usa a transação do pool e a validação pura do domínio.
+//! Casos de uso de RF-PRG-01/02. A escrita usa a transação do pool e a validação pura do domínio.
 use crate::{AppError, Library};
 use mai_core::reading::Reading;
+use mai_core::session::ReadingSession;
 
 impl Library {
     fn set_reading_date(&self, edition_id: i64, number: i32, field: mai_db::reading::ReadingDateField, date: Option<&str>) -> Result<(), AppError> {
@@ -44,6 +45,20 @@ impl Library {
             mai_db::reading::set_progress_conn(conn, edition_id, number, page, percentage)
         })?;
         Ok(())
+    }
+
+    pub fn create_reading_session(&self, edition_id: i64, reading_number: i32, date: &str, start_page: i32, end_page: i32, duration_seconds: i64) -> Result<i64, AppError> {
+        Ok(self.pool().write_immediate(|conn| mai_db::session::create_session_conn(
+            conn, edition_id, reading_number, date, start_page, end_page, duration_seconds,
+        ))?)
+    }
+
+    pub fn reading_sessions(&self, edition_id: i64, reading_number: i32) -> Result<Vec<ReadingSession>, AppError> {
+        Ok(self.pool().read(|conn| mai_db::session::sessions_for_reading_conn(conn, edition_id, reading_number))?)
+    }
+
+    pub fn sessions_for_edition(&self, edition_id: i64) -> Result<Vec<ReadingSession>, AppError> {
+        Ok(self.pool().read(|conn| mai_db::session::sessions_for_edition_conn(conn, edition_id))?)
     }
 }
 
@@ -162,5 +177,36 @@ mod tests {
         );
         library.set_reading_progress(id, 1, None, None).unwrap();
         assert_eq!(library.reading(id, 1).unwrap().progress_percentage, None);
+    }
+
+    #[test]
+    fn sessions_upgrade_requires_backup_and_preserves_existing_progress() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap().join("home");
+        std::fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+        let dirs = crate::AppDirs { config: home.join("config"), data: home.join("data"), home };
+        let library = Library::create(&dirs, dirs.default_db()).unwrap();
+        let id = library.register_book(crate::BookDraft { title: "Sessões".into(), pages: Some(100), ..Default::default() }).unwrap();
+        library.set_reading_status(id, ReadingStatus::Reading).unwrap();
+        library.set_reading_progress(id, 1, None, Some(20)).unwrap();
+        library.pool().write_immediate(|conn| {
+            conn.execute_batch("DROP INDEX idx_reading_session_reading_date; DROP TABLE reading_session;")
+                .map_err(|e| PortError::Storage(e.to_string()))
+        }).unwrap();
+        let config = library.config().clone();
+        drop(library);
+        let before = std::fs::read(&config.db_path).unwrap();
+        assert!(matches!(Library::open(&dirs, config.clone()), Err(AppError::Catalog("db_upgrade_requires_authorization"))));
+        assert_eq!(std::fs::read(&config.db_path).unwrap(), before);
+        let plan = Library::upgrade_plan(&config).unwrap().unwrap();
+        let (library, backup) = Library::open_upgrading(&dirs, config.clone(), &plan, &dirs.default_backups()).unwrap();
+        assert!(backup.is_file());
+        assert_eq!(library.reading(id, 1).unwrap().progress_percentage, Some(20));
+        library.create_reading_session(id, 1, "2026-12-11", 20, 35, 900).unwrap();
+        assert_eq!(library.reading(id, 1).unwrap().current_page, Some(35));
+        assert_eq!(library.reading(id, 1).unwrap().progress_percentage, None);
+        drop(library);
+        let reopened = Library::open(&dirs, config).unwrap();
+        assert_eq!(reopened.reading_sessions(id, 1).unwrap().len(), 1);
     }
 }

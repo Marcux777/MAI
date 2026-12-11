@@ -16,6 +16,7 @@ mod organize_preview;
 pub(crate) mod organize_run;
 mod progress;
 mod reading_dates;
+mod reading_sessions;
 mod quick;
 mod review;
 mod safekeeping;

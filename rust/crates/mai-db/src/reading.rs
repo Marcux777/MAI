@@ -105,6 +105,15 @@ pub fn set_date_conn(conn: &Connection, edition_id: i64, number: i32, field: Rea
                 return Err(PortError::InvalidInput("término anterior ao início".into()));
             }
         }
+        let (first_session, last_session): (Option<String>, Option<String>) = conn.query_row(
+            "SELECT MIN(session_date), MAX(session_date) FROM reading_session WHERE reading_id=(SELECT id FROM reading WHERE edition_id=?1 AND number=?2)",
+            params![edition_id, number],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).map_err(storage)?;
+        if first_session.as_ref().zip(reading.started_on.as_ref()).is_some_and(|(first, start)| first < start)
+            || last_session.as_ref().zip(reading.finished_on.as_ref()).is_some_and(|(last, finish)| last > finish) {
+            return Err(PortError::InvalidInput("data da leitura não inclui as sessões registradas".into()));
+        }
         conn.execute(
             "UPDATE reading SET started_on=?1, finished_on=?2, updated_at=CURRENT_TIMESTAMP WHERE edition_id=?3 AND number=?4",
             params![reading.started_on, reading.finished_on, edition_id, number],
@@ -159,7 +168,7 @@ pub fn status_for_edition_conn(
 /// Roda `f` numa transação de escrita. Se a conexão já está numa transação, usa a do chamador
 /// (sem `COMMIT` nem `ROLLBACK` aqui); quem chama deve tê-la aberto com `BEGIN IMMEDIATE`.
 /// Se o `COMMIT` falhar, desfaz a transação para não deixar a conexão presa nela.
-fn in_immediate_tx<T>(
+pub(crate) fn in_immediate_tx<T>(
     conn: &Connection,
     f: impl FnOnce() -> Result<T, PortError>,
 ) -> Result<T, PortError> {

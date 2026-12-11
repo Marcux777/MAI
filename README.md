@@ -100,7 +100,7 @@ A atualização só começa depois da sua confirmação e de uma cópia de segur
 `~/.local/share/MAI/backups`. Arquivos adicionados são copiados para a pasta de importação; os originais não são
 movidos. Com a interface aberta, os programas de linha de comando não abrem o mesmo acervo.
 
-Em **Dados**:
+Em **Configurações**:
 
 - **Fazer cópia de segurança** grava uma cópia conferida do acervo (arquivo novo, só da sua conta) na pasta que
   você escolher, fora da pasta do acervo.
@@ -121,7 +121,9 @@ Em **Adicionar livro**, preencha o título e os dados que souber para cadastrar 
 A busca por título, autor ou ISBN em Open Library e Google Books é opcional. Escolha um resultado e confira
 os dados da edição antes de salvar. **Importar ebook** continua disponível no mesmo diálogo.
 
-Ainda não disponíveis (aparecem assim nas telas): histórico de releituras, progresso e sessões de leitura, fila, metas, desafios, humor,
+O progresso por página ou porcentagem e o registro manual de sessões ficam na aba **Leitura** enquanto o status é **Lendo**. Salvar uma sessão também atualiza a página do progresso. As sessões concluídas permanecem visíveis no histórico quando o livro passa a **Lido**.
+
+Ainda não disponíveis (aparecem assim nas telas): histórico de releituras, fila, metas, desafios, humor,
 resenhas, leitor interno, importar CSV e aplicar a organização pela interface.
 
 ### Linha de comando e API
