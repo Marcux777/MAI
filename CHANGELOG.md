@@ -7,6 +7,28 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-12
+
+### Added
+- Progresso de leitura por página ou porcentagem na aba Leitura, enquanto o livro está em "Lendo", com o total
+  de páginas no mesmo painel. O valor pode ser trocado de formato ou removido.
+- Registro manual de sessões de leitura (data, páginas inicial e final, duração). Salvar uma sessão atualiza a
+  página do progresso, e o histórico continua visível quando o livro passa a "Lido".
+- Cronômetro de sessão em Leitura, com pausar e retomar; o tempo das pausas fica de fora. "Salvar sessão" grava
+  a sessão medida e "Descartar sessão" fecha sem gravar.
+- A ficha do livro se organiza pelo status da leitura ("Quero ler", "Lendo", "Lido"), e a Visão geral mostra
+  sinopse, total de páginas, média pública com o número de avaliadores e a fonte, gêneros e etiquetas, e um
+  link para as resenhas no catálogo. Dados que o catálogo não fornece aparecem como "Não informado".
+
+### Changed
+- A aba "Dados" passou a se chamar "Configurações".
+- O acervo ganha campos de progresso e a tabela de sessões. Ao abrir um acervo existente, a MAI pede
+  "Atualizar este acervo" e grava uma cópia de segurança conferida antes de mudar a estrutura.
+
+### Fixed
+- Quando a atualização do acervo recusa um progresso antigo inválido (fração, fora do limite ou conflitante), a
+  mensagem diz o motivo em vez de um erro interno do banco.
+
 ## [0.6.1] - 2026-12-08
 
 ### Fixed
