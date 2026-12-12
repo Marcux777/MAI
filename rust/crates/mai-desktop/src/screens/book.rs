@@ -617,6 +617,11 @@ fn files(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
     }
     column.append(&list);
     let ids = panel("Identificadores");
+    let next = Rc::clone(app);
+    let edit = button("Editar referência…", &[], move || super::bibliography::open(&next, edition));
+    edit.set_widget_name("edit-reference");
+    edit.set_halign(gtk::Align::Start);
+    ids.append(&edit);
     if detail.identifiers.is_empty() {
         ids.append(&label("Nenhum identificador.", &["muted"]));
     }

@@ -1,0 +1,228 @@
+//! Edição local com revisão otimista. A janela conserva o rascunho em caso de conflito.
+use crate::app::App;
+use crate::widgets::{button, hbox, label, vbox};
+use gtk::{gio, prelude::*};
+use gtk4 as gtk;
+use mai_app::bibliography::Card;
+use mai_core::{
+    bibliography::{is_role, Fields, FIELDS},
+    csl::{type_label, CSL_TYPES},
+};
+use std::{rc::Rc, sync::Arc};
+
+pub(crate) fn open(app: &Rc<App>, id: i64) {
+    let Some(library) = app.library() else { return };
+    let next = Rc::clone(app);
+    app.background(async move {
+        let source = Arc::clone(&library);
+        let read = gio::spawn_blocking(move || source.bibliography(id)).await;
+        if !next
+            .library()
+            .is_some_and(|current| Arc::ptr_eq(&current, &library))
+        {
+            return;
+        }
+        match read {
+            Ok(Ok(card)) => present(&next, library, card),
+            Ok(Err(e)) => next.fail(e.message()),
+            Err(_) => next.fail("Falha ao abrir a referência.".into()),
+        }
+    });
+}
+
+enum Field {
+    Text(gtk::Entry),
+    Names(gtk::TextBuffer),
+    Kind(gtk::DropDown),
+}
+
+impl Field {
+    fn build(key: &str, value: &str) -> (gtk::Widget, Self) {
+        if key == "type" {
+            let names = CSL_TYPES.map(|t| format!("{} ({t})", type_label(t)));
+            let select = gtk::DropDown::from_strings(&names.each_ref().map(String::as_str));
+            select.set_selected(CSL_TYPES.iter().position(|t| *t == value).unwrap_or(0) as u32);
+            return (select.clone().upcast(), Self::Kind(select));
+        }
+        if is_role(key) || key == "abstract" {
+            let view = gtk::TextView::builder()
+                .wrap_mode(gtk::WrapMode::WordChar)
+                .left_margin(8)
+                .right_margin(8)
+                .top_margin(6)
+                .bottom_margin(6)
+                .build();
+            let buffer = view.buffer();
+            buffer.set_text(value);
+            view.set_widget_name(&format!("ref-{key}"));
+            let scroll = gtk::ScrolledWindow::builder()
+                .child(&view)
+                .has_frame(true)
+                .min_content_height(if key == "abstract" { 145 } else { 70 })
+                .build();
+            return (scroll.upcast(), Self::Names(buffer));
+        }
+        let entry = gtk::Entry::builder().text(value).build();
+        let hint = match key {
+            "issued" => "AAAA, AAAA-MM ou AAAA-MM-DD",
+            "accessed" => "AAAA-MM-DD",
+            "URL" => "https://…",
+            "page" => "Ex. 123–145",
+            _ => "",
+        };
+        if !hint.is_empty() {
+            entry.set_placeholder_text(Some(hint));
+        }
+        (entry.clone().upcast(), Self::Text(entry))
+    }
+
+    fn value(&self) -> String {
+        match self {
+            Self::Text(entry) => entry.text().into(),
+            Self::Names(buf) => buf.text(&buf.start_iter(), &buf.end_iter(), true).into(),
+            Self::Kind(select) => CSL_TYPES[select.selected() as usize].into(),
+        }
+    }
+}
+
+fn present(app: &Rc<App>, library: Arc<mai_app::Library>, card: Card) {
+    let window = gtk::Window::builder()
+        .title("Editar referência")
+        .transient_for(app.window())
+        .modal(true)
+        .destroy_with_parent(true)
+        .default_width(690)
+        .default_height(710)
+        .build();
+    window.set_widget_name("reference-window");
+    let frame = vbox(14);
+    frame.set_margin_top(16);
+    frame.set_margin_bottom(16);
+    frame.set_margin_start(20);
+    frame.set_margin_end(20);
+    let stack = gtk::Stack::builder().vexpand(true).build();
+    let switcher = gtk::StackSwitcher::builder()
+        .stack(&stack)
+        .halign(gtk::Align::Start)
+        .build();
+    frame.append(&switcher);
+    frame.append(&stack);
+    let mut controls = Vec::new();
+    for (title, keys) in [
+        (
+            "Obra",
+            &["type", "title", "subtitle", "abstract", "keyword"][..],
+        ),
+        ("Autoria", &["author", "editor", "translator", "supervisor"]),
+        (
+            "Publicação",
+            &[
+                "container-title",
+                "event-title",
+                "publisher",
+                "issued",
+                "volume",
+                "issue",
+                "page",
+            ],
+        ),
+        (
+            "Identificadores",
+            &[
+                "DOI",
+                "ISBN",
+                "ISSN",
+                "PMID",
+                "URL",
+                "accessed",
+                "citation_key",
+            ],
+        ),
+    ] {
+        let page = vbox(8);
+        if title == "Autoria" {
+            page.append(&label("Um nome por linha, na ordem de citação. Use “Sobrenome, Nome” ou o nome de uma instituição.",&["muted"]));
+        }
+        for &key in keys {
+            let caption = FIELDS.iter().find(|(k, _)| *k == key).unwrap().1;
+            let heading = label(caption, &["strong"]);
+            let (widget, control) = Field::build(key, &card.fields[key]);
+            if !matches!(control, Field::Names(_)) {
+                widget.set_widget_name(&format!("ref-{key}"));
+            }
+            heading.set_mnemonic_widget(Some(&widget));
+            page.append(&heading);
+            page.append(&widget);
+            controls.push((key, control));
+        }
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&page)
+            .build();
+        stack.add_titled(&scroll, Some(title), title);
+    }
+    let feedback = label("", &["error"]);
+    feedback.set_widget_name("reference-error");
+    feedback.set_visible(false);
+    frame.append(&feedback);
+    let actions = hbox(8);
+    actions.set_halign(gtk::Align::End);
+    let weak = window.downgrade();
+    actions.append(&button("Cancelar", &[], move || {
+        if let Some(w) = weak.upgrade() {
+            w.close()
+        }
+    }));
+    let weak = window.downgrade();
+    let app = Rc::downgrade(app);
+    let save = button("Salvar referência", &["primary"], move || {
+        let (Some(window), Some(app)) = (weak.upgrade(), app.upgrade()) else {
+            return;
+        };
+        if !app
+            .library()
+            .is_some_and(|current| Arc::ptr_eq(&current, &library))
+        {
+            feedback.set_text("O acervo mudou. Reabra a ficha.");
+            feedback.set_visible(true);
+            return;
+        }
+        let patch: Fields = controls
+            .iter()
+            .filter_map(|(key, widget)| {
+                let text = widget.value();
+                (card.fields[*key] != text).then(|| (key.to_string(), text))
+            })
+            .collect();
+        if patch.is_empty() {
+            window.close();
+            return;
+        }
+        let (id, revision, lib) = (card.edition_id, card.revision.clone(), library.clone());
+        window.set_sensitive(false);
+        window.set_deletable(false);
+        let (next, error) = (Rc::clone(&app), feedback.clone());
+        app.background(async move {
+            let result =
+                gio::spawn_blocking(move || lib.edit_bibliography(id, &revision, &patch)).await;
+            window.set_sensitive(true);
+            window.set_deletable(true);
+            let message = match result {
+                Ok(Ok(_)) => {
+                    window.close();
+                    next.refresh();
+                    return;
+                }
+                Ok(Err(e)) => e.message(),
+                Err(_) => "Falha interna ao salvar a referência.".into(),
+            };
+            error.set_text(&message);
+            error.set_visible(true);
+        });
+    });
+    save.set_widget_name("reference-save");
+    actions.append(&save);
+    frame.append(&actions);
+    window.set_child(Some(&frame));
+    window.present();
+}

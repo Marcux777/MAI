@@ -3,6 +3,7 @@
 mod add_article;
 mod add_book;
 mod book;
+mod bibliography;
 mod chooser;
 mod collections;
 pub(crate) mod cover;

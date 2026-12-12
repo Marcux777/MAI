@@ -44,6 +44,51 @@ fn find(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
     None
 }
 
+/// Exercita o editor com uma biblioteca descartável, inclusive erro, persistência e cancelamento.
+fn reference_shots(app: &std::rc::Rc<App>, id: i64, out: &Path) -> Result<(), String> {
+    let settle = || if app.pump_until_settled(Duration::from_millis(350)) { Ok(()) } else { Err("janela ocupada") };
+    let click = |root: &gtk::Widget, name: &str| -> Result<(), String> {
+        find(root,name).and_then(|w| w.downcast::<gtk::Button>().ok())
+            .ok_or_else(|| format!("botão ausente: {name}"))?.emit_clicked();
+        settle()?;
+        Ok(())
+    };
+    let main = app.window().upcast_ref::<gtk::Widget>();
+    let open = || -> Result<gtk::Window, String> {
+        let tabs = find(main, "book-tabs").and_then(|w| w.downcast::<gtk::Stack>().ok()).ok_or("abas da ficha")?;
+        tabs.set_visible_child_name("arquivo");
+        settle()?;
+        click(main, "edit-reference")?;
+        gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<gtk::Window>().ok())
+            .find(|w| w.is_visible() && w.widget_name() == "reference-window").ok_or_else(|| "editor não abriu".into())
+    };
+    let title = |w: &gtk::Window| find(w.upcast_ref(), "ref-title")
+        .and_then(|w| w.downcast::<gtk::Entry>().ok()).ok_or("campo de título");
+    app.go(Screen::Book(id));
+    settle()?;
+    let editor = open()?;
+    capture(app.window(), &out.join("anexos.png"))?;
+    capture(&editor, &out.join("editor.png"))?;
+    title(&editor)?.set_text("");
+    click(editor.upcast_ref(), "reference-save")?;
+    if !find(editor.upcast_ref(), "reference-error").is_some_and(|w|w.is_visible()) {
+        return Err("título ausente sem mensagem".into());
+    }
+    title(&editor)?.set_text("Título de revisão");
+    click(editor.upcast_ref(), "reference-save")?;
+    if editor.is_visible() { return Err("não salvou a edição".into()); }
+    let reopened = open()?;
+    if title(&reopened)?.text() != "Título de revisão" { return Err("não persistiu".into()); }
+    title(&reopened)?.set_text("Descartar");
+    reopened.close();
+    settle()?;
+    let last = open()?;
+    if title(&last)?.text() != "Título de revisão" { return Err("cancelamento gravou".into()); }
+    last.close();
+    println!("editor: validação, gravação, reabertura e cancelamento PASS");
+    Ok(())
+}
+
 fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
     let dirs = AppDirs {
@@ -95,6 +140,10 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     let library = mai_app::fixtures::synthetic_library(&dirs).map_err(|e| e.message())?;
     let featured = library.snapshot().map_err(|e| e.message())?.books[0].id;
     app.use_library(library);
+    if std::env::args().nth(2).as_deref() == Some("--reference") {
+        resize(1120, 1060);
+        return reference_shots(&app, featured, out);
+    }
     let screens = [
         ("01-inicio", Screen::Home),
         ("02-biblioteca", Screen::Library),
