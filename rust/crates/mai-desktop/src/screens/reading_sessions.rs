@@ -157,6 +157,22 @@ fn reading_panel(
     if !editable {
         return group;
     }
+    let next = Rc::clone(app);
+    let number = reading.number;
+    let timed_reading = reading.clone();
+    let timer = button(
+        text(lang, "Iniciar cronômetro", "Start timer"),
+        &["primary"],
+        move || {
+            open_timer(&next, &timed_reading);
+        },
+    );
+    timer.set_widget_name(&format!("session-timer-{number}"));
+    group.append(&timer);
+    group.append(&label(
+        text(lang, "Registro manual", "Manual entry"),
+        &["strong"],
+    ));
     let (date_row, date) = field(
         lang,
         "Data",
@@ -246,4 +262,169 @@ fn reading_panel(
         &["muted", "small"],
     ));
     group
+}
+
+fn open_timer(app: &Rc<App>, reading: &Reading) {
+    use gtk::glib;
+    use mai_desktop_core::timer::SessionTimer;
+    use std::{cell::RefCell, time::Instant};
+
+    let lang = app.language();
+    let Some(library) = app.library() else { return };
+    let dialog = gtk::Window::builder()
+        .title(text(lang, "Cronômetro de leitura", "Reading timer"))
+        .transient_for(app.window())
+        .modal(true)
+        .destroy_with_parent(true)
+        .default_width(460)
+        .build();
+    dialog.set_widget_name("reading-timer");
+    // A pessoa deve escolher salvar ou descartar antes de fechar.
+    dialog.connect_close_request(|_| glib::Propagation::Stop);
+    dialog.set_deletable(false);
+    let body = panel(text(lang, "Tempo de leitura", "Reading time"));
+    dialog.set_child(Some(&body));
+    let clock = label("00:00:00", &["h2"]);
+    clock.set_widget_name("timer-elapsed");
+    body.append(&clock);
+    let timer = Rc::new(RefCell::new(SessionTimer::default()));
+    timer.borrow_mut().resume(Instant::now());
+    let tick = timer.clone();
+    let weak = clock.downgrade();
+    glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
+        let Some(clock) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        if tick.borrow().running() {
+            clock.set_text(&tick.borrow().display(Instant::now()));
+        }
+        glib::ControlFlow::Continue
+    });
+    let pause = text(lang, "Pausar", "Pause");
+    let resume = text(lang, "Retomar", "Resume");
+    let toggle = gtk::Button::with_label(pause);
+    toggle.set_widget_name("timer-toggle");
+    let control = timer.clone();
+    let display = clock.clone();
+    toggle.connect_clicked(move |button| {
+        let now = Instant::now();
+        let mut state = control.borrow_mut();
+        if state.running() {
+            state.pause(now);
+            button.set_label(resume);
+        } else {
+            state.resume(now);
+            button.set_label(pause);
+        }
+        display.set_text(&state.display(now));
+    });
+    body.append(&toggle);
+    let (row, date) = field(
+        lang,
+        "Data",
+        "Date",
+        "timer-date",
+        10,
+        text(lang, "AAAA-MM-DD", "YYYY-MM-DD"),
+    );
+    if let Ok(today) = glib::DateTime::now_local().and_then(|d| d.format("%Y-%m-%d")) {
+        date.set_text(&today);
+    }
+    body.append(&row);
+    let (row, start) = field(lang, "Página inicial", "Start page", "timer-start", 11, "0");
+    start.set_text(&reading.current_page.unwrap_or(0).to_string());
+    body.append(&row);
+    let (row, end) = field(lang, "Página atual", "Current page", "timer-end", 11, "");
+    body.append(&row);
+    body.append(&label(
+        text(
+            lang,
+            "Salvar atualiza o progresso para a página atual.",
+            "Saving updates progress to the current page.",
+        ),
+        &["muted"],
+    ));
+    let error = label("", &["error"]);
+    error.set_visible(false);
+    error.connect_label_notify(|label| label.set_visible(!label.label().is_empty()));
+    body.append(&error);
+    let actions = hbox(8);
+    let weak = dialog.downgrade();
+    let discard = button(
+        text(lang, "Descartar sessão", "Discard session"),
+        &[],
+        move || {
+            if let Some(window) = weak.upgrade() {
+                window.destroy();
+            }
+        },
+    );
+    actions.append(&discard);
+    let save = gtk::Button::with_label(text(lang, "Salvar sessão", "Save session"));
+    save.add_css_class("primary");
+    save.set_widget_name("timer-save");
+    actions.append(&save);
+    body.append(&actions);
+    let weak = dialog.downgrade();
+    let next = app.clone();
+    let (id, number) = (reading.edition_id, reading.number);
+    let form = body.downgrade();
+    save.connect_clicked(move |_| {
+        let Some(window) = weak.upgrade() else { return };
+        let Some(form) = form.upgrade() else { return };
+        if !form.is_sensitive() {
+            return;
+        }
+        let now = Instant::now();
+        timer.borrow_mut().pause(now);
+        toggle.set_label(resume);
+        clock.set_text(&timer.borrow().display(now));
+        let seconds = timer.borrow().elapsed(now).as_secs() as i64;
+        if seconds == 0 {
+            error.set_text(text(
+                lang,
+                "Retome a leitura até completar um segundo.",
+                "Resume reading for at least one second.",
+            ));
+            return;
+        }
+        let (Ok(first), Ok(last)) = (
+            start.text().trim().parse::<i32>(),
+            end.text().trim().parse::<i32>(),
+        ) else {
+            error.set_text(text(
+                lang,
+                "Informe as duas páginas em números inteiros.",
+                "Enter both pages as whole numbers.",
+            ));
+            return;
+        };
+        let day = date.text().trim().to_owned();
+        error.set_text("");
+        form.set_sensitive(false);
+        let library = library.clone();
+        let app = next.clone();
+        let error = error.clone();
+        next.background(async move {
+            match gio::spawn_blocking(move || {
+                library.create_reading_session(id, number, &day, first, last, seconds)
+            })
+            .await
+            {
+                Ok(Ok(_)) => {
+                    window.destroy();
+                    app.refresh();
+                    return;
+                }
+                Ok(Err(e)) => error.set_text(&e.message()),
+                Err(_) => error.set_text(text(
+                    lang,
+                    "Falha ao salvar a sessão.",
+                    "Failed to save session.",
+                )),
+            }
+            form.set_sensitive(true);
+        });
+    });
+    dialog.present();
 }

@@ -7,6 +7,7 @@ pub mod enrich;
 pub mod organize;
 pub mod review;
 pub mod selection;
+pub mod timer;
 pub mod update;
 
 pub use mai_app::{Book, Collection, ItemKinds, ReadingStatuses, Snapshot};

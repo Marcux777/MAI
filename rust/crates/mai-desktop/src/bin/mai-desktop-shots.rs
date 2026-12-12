@@ -297,6 +297,44 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
             return Err("session did not update progress or appear in history".into());
         }
         capture(&window, &out.join(format!("sessions-{code}.png")))?;
+        let click = |root: &gtk::Window, name: &str| -> Result<(), String> {
+            find(root.upcast_ref(), name)
+                .and_then(|w| w.downcast::<gtk::Button>().ok())
+                .ok_or(format!("{name} missing"))?
+                .emit_clicked();
+            Ok(())
+        };
+        click(&window, "session-timer-1")?;
+        let timer = gtk::Window::list_toplevels().into_iter()
+            .find(|w| w.widget_name() == "reading-timer")
+            .and_then(|w| w.downcast::<gtk::Window>().ok())
+            .ok_or("timer missing")?;
+        let input = |name: &str| find(timer.upcast_ref(), name)
+            .and_then(|w| w.downcast::<gtk::Entry>().ok())
+            .ok_or(format!("{name} missing"));
+        if input("timer-start")?.text() != "30" {
+            return Err("timer did not use current progress".into());
+        }
+        input("timer-date")?.set_text("2026-12-10");
+        input("timer-end")?.set_text("42");
+        click(&timer, "timer-toggle")?;
+        click(&timer, "timer-toggle")?;
+        let start = std::time::Instant::now();
+        while start.elapsed() < Duration::from_millis(1100) {
+            gtk::glib::MainContext::default().iteration(false);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        click(&timer, "timer-toggle")?;
+        capture(&timer, &out.join(format!("timer-{code}.png")))?;
+        click(&timer, "timer-save")?;
+        settle()?;
+        if find(window.upcast_ref(), "reading-session-2").is_none()
+            || find(window.upcast_ref(), "progress-value-1")
+                .and_then(|w| w.downcast::<gtk::Entry>().ok())
+                .is_none_or(|entry| entry.text() != "42")
+        {
+            return Err("timed session or updated page missing".into());
+        }
         find(window.upcast_ref(), "read-status")
             .and_then(|w| w.downcast::<gtk::DropDown>().ok())
             .ok_or("reading status missing")?
