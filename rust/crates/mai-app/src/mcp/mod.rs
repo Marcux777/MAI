@@ -1,4 +1,5 @@
 //! Adaptador MCP por stdio. Nenhuma mensagem de diagnóstico vai para stdout.
+mod attachments;
 mod bridge;
 pub use bridge::DesktopBridge;
 mod pdf;
@@ -24,6 +25,7 @@ struct Server {
     dirs: AppDirs,
     allow_add: bool,
     allow_pdf: bool,
+    attach: Option<Vec<String>>,
     phase: Phase,
     lookup: fn(&crate::WorkId) -> Result<crate::WorkMatch, crate::AppError>,
 }
@@ -83,15 +85,15 @@ impl Server {
             _ if self.phase != Phase::Ready => {
                 return Some(error(id, -32002, "Inicialize a sessão MCP"))
             }
-            "tools/list" => json!({"tools":tools::list(self.allow_add, self.allow_pdf)}),
+            "tools/list" => json!({"tools":tools::list(self.allow_add, self.allow_pdf, self.attach.is_some())}),
             "tools/call" => {
                 let Some(name) = params["name"].as_str() else {
                     return bad_params();
                 };
                 let args = &params["arguments"];
-                if !tools::available(name, self.allow_add, self.allow_pdf)
+                if !tools::available(name, self.allow_add, self.allow_pdf, self.attach.is_some())
                     || !args.is_object()
-                    || (!pdf::is_tool(name) && args.as_object()?.len() != 1)
+                    || (!pdf::is_tool(name) && !attachments::is_tool(name) && args.as_object()?.len() != 1)
                 {
                     return bad_params();
                 }
@@ -137,11 +139,15 @@ impl Server {
     }
 }
 
-pub fn serve_stdio(dirs: AppDirs, allow_add: bool, allow_pdf: bool) -> io::Result<()> {
+pub fn serve_stdio(dirs: AppDirs, allow_add: bool, allow_pdf: bool, attach: bool) -> io::Result<()> {
+    if attach && !(allow_add && allow_pdf) {
+        return Err(io::Error::other("--allow-attach requer --allow-add e --allow-pdf"));
+    }
     Server {
         dirs,
         allow_add,
         allow_pdf,
+        attach: attachments::hosts(attach)?,
         phase: Phase::New,
         lookup: |id| crate::lookup_work(id, &std::sync::Arc::new(true.into())),
     }

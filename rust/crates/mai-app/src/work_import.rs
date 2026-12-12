@@ -216,15 +216,23 @@ fn pdf_name(key: Option<&str>) -> String {
 }
 
 fn local_pdf(path: &Path, sink: &mut dyn Write) -> Result<u64, AppError> {
-    const MAX: u64 = mai_providers::download::MAX_PDF_BYTES;
     let invalid = AppError::BookInput("Escolha um arquivo PDF com extensão .pdf e assinatura %PDF-.");
-    let large = AppError::BookInput("O PDF ultrapassa o limite de 50 MiB.");
     if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")) {
         return Err(invalid);
     }
-    let mut file = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+    let file = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path).map_err(|_| AppError::Io)?;
+    copy_pdf(file, sink, Some(path))
+}
+
+fn copy_pdf(mut file: fs::File, sink: &mut dyn Write, local: Option<&Path>) -> Result<u64, AppError> {
+    const MAX: u64 = mai_providers::download::MAX_PDF_BYTES;
+    let invalid = AppError::BookInput("Assinatura PDF inválida.");
+    let large = AppError::BookInput("O PDF ultrapassa o limite de 50 MiB.");
     let before = file.metadata().map_err(|_| AppError::Io)?;
+    if local.is_none() && before.nlink() != 1 {
+        return Err(AppError::Io);
+    }
     if !before.is_file() {
         return Err(invalid);
     }
@@ -236,11 +244,14 @@ fn local_pdf(path: &Path, sink: &mut dyn Write) -> Result<u64, AppError> {
         return Err(invalid);
     }
     sink.write_all(&magic).map_err(|_| AppError::Io)?;
-    let size = 5 + std::io::copy(&mut file.take(MAX - 4), sink).map_err(|_| AppError::Io)?;
+    let size = 5 + std::io::copy(&mut (&mut file).take(MAX - 4), sink).map_err(|_| AppError::Io)?;
     if size > MAX {
         return Err(large);
     }
-    let after = fs::symlink_metadata(path).map_err(|_| AppError::Io)?;
+    let after = match local {
+        Some(path) => fs::symlink_metadata(path),
+        None => file.metadata(),
+    }.map_err(|_| AppError::Io)?;
     let identity = |m: &fs::Metadata| (m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec());
     if size != before.len() || identity(&before) != identity(&after) {
         return Err(AppError::BookInput("O arquivo mudou durante a cópia. Selecione-o de novo."));
@@ -307,6 +318,10 @@ impl Library {
 
     pub fn attach_local_pdf(&self, edition: i64, source: &Path, replace: Option<&FileRow>) -> Result<AttachOutcome, AppError> {
         self.store_pdf(edition, source.to_str(), replace, |sink| local_pdf(source, sink))
+    }
+
+    pub(crate) fn attach_inbox_pdf(&self, edition: i64, file: fs::File) -> Result<AttachOutcome, AppError> {
+        self.store_pdf(edition, None, None, |sink| copy_pdf(file, sink, None))
     }
 
     pub fn unlink_file(&self, edition: i64, file: &FileRow) -> Result<(), AppError> {

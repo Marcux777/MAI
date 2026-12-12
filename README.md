@@ -153,6 +153,13 @@ Passe `--allow-pdf` para permitir leitura de anexos. Essa opção funciona com o
 
 As páginas são contadas desde a primeira folha do arquivo, inclusive a capa. Com vários anexos, escolha um `file_id` da lista `pdf_file_ids` de `mai_get`. A leitura exige um PDF anexado de até 64 MiB, sem DRM e com o hash da importação. O cadastro por DOI não baixa o PDF. Páginas sem texto extraível aparecem em `pages_without_text`. Não há OCR nessa ferramenta.
 
+#### Anexar pelo MCP
+
+Inicie `mai-mcp --allow-add --allow-pdf --allow-attach`. Se a janela ficar aberta, use `MAI_MCP=read,pdf,add,attach mai-desktop`. Cada processo com essa permissão pode copiar PDFs para o acervo selecionado. O agente não pode substituir ou desvincular arquivos. A cópia do acervo não expira. Desvincular pela ficha mantém o PDF em disco.
+
+- Para `mai_attach_pdf`, crie a pasta `$XDG_DATA_HOME/MAI/entrada-mcp` (por padrão `~/.local/share/MAI/entrada-mcp`) com modo 0700. Coloque nela apenas PDFs que o projeto pode acessar. Informe `edition_id` e `filename`, como `revisao.pdf`. A cópia permanece na entrada até você removê-la.
+- Para `mai_download_pdf`, passe `edition_id` e `identifier` da mesma ficha. A MAI online consulta o arXiv pelo ID. Para autorizar o envio de DOI ao OpenAlex, inclua `api.openalex.org` em `MAI_MCP_PDF_HOSTS`. Inclua também o domínio exato de cada repositório autorizado, separado por vírgula, nas duas pontas. Esses sites recebem seu IP. O servidor informa o domínio quando o pedido exige outra autorização.
+
 ### Linha de comando e API
 
 Banco criado por versão anterior: rode `mai-init-db --check` antes; mudar a estrutura exige autorização e pasta de

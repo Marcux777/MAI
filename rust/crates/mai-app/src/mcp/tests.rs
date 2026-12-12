@@ -17,6 +17,7 @@ fn isolated() -> (tempfile::TempDir, Server) {
             phase: Phase::New,
             allow_add: false,
             allow_pdf: false,
+            attach: None,
             lookup: |_| panic!("consulta externa inesperada"),
         },
     )
@@ -288,4 +289,117 @@ fn pdf_content_is_bound_to_the_catalogued_copy() {
     std::fs::remove_file(&row.path).unwrap();
     std::os::unix::fs::symlink(&source, &row.path).unwrap();
     assert!(server.call("mai_read_pdf", &args).is_err());
+}
+
+#[test]
+fn attachment_capabilities_and_inbox_are_narrow() {
+    use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
+    use std::{fs, sync::Arc};
+    let (_tmp, mut s) = isolated();
+    let lib = Arc::new(Library::create(&s.dirs, s.dirs.default_db()).unwrap());
+    lib.reconcile_on_open().unwrap();
+    DesktopConfig {
+        dark: None,
+        library: Some(lib.config().clone()),
+    }
+    .save(&s.dirs.config_file())
+    .unwrap();
+    let id = lib
+        .register_book(crate::BookDraft {
+            title: "Teste".into(),
+            doi: "10.1000/test".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let args = json!({"edition_id":id,"filename":"entrada.pdf"});
+    let dir = s.dirs.data.join("entrada-mcp");
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let src = dir.join("entrada.pdf");
+    fs::write(&src, b"%PDF-1.7 teste").unwrap();
+    symlink(&src, dir.join("link.pdf")).unwrap();
+    s.allow_add = true;
+    s.allow_pdf = true;
+    let tool = "mai_attach_pdf";
+    let bridge = DesktopBridge::start(&s.dirs, &lib, Arc::default(), "read,pdf,add").unwrap();
+    s.attach = Some(vec![]);
+    assert!(s.call(tool, &args).unwrap_err().contains("não autorizada"));
+    drop(bridge);
+    let bridge =
+        DesktopBridge::start(&s.dirs, &lib, Arc::default(), "read,pdf,add,attach").unwrap();
+    for mask in 0..8 {
+        s.allow_add = mask & 1 != 0;
+        s.allow_pdf = mask & 2 != 0;
+        s.attach = (mask & 4 != 0).then(Vec::new);
+        let listed = tools::list(s.allow_add, s.allow_pdf, s.attach.is_some());
+        assert_eq!(
+            listed
+                .iter()
+                .filter(|v| attachments::is_tool(v["name"].as_str().unwrap()))
+                .count(),
+            if mask == 7 { 2 } else { 0 }
+        );
+        if mask != 7 {
+            assert!(s.call(tool, &args).is_err());
+        }
+    }
+    for bad in [
+        "../entrada.pdf",
+        "/entrada.pdf",
+        "a/b.pdf",
+        ".pdf",
+        "link.pdf",
+        "sub\\a.pdf",
+        "a.txt",
+    ] {
+        let err = s
+            .call(tool, &json!({"edition_id":id,"filename":bad}))
+            .unwrap_err();
+        assert!(!err.contains(bad));
+        assert!(!err.contains(dir.to_str().unwrap()));
+    }
+    fs::hard_link(&src, dir.join("outro.pdf")).unwrap();
+    assert!(s.call(tool, &args).is_err());
+    fs::remove_file(dir.join("outro.pdf")).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(s.call(tool, &args).is_err());
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(s
+        .call(
+            tool,
+            &json!({"edition_id":id,"filename":"entrada.pdf","path":"bad"})
+        )
+        .is_err());
+    assert!(lib.detail(id).unwrap().files.is_empty());
+    assert!(!bridge.take_changed());
+    let attached = s.call(tool, &args).unwrap();
+    assert_eq!(
+        attached,
+        json!({"edition_id":id,"source":"entrada-mcp","status":"attached"})
+    );
+    assert!(bridge.take_changed());
+    assert_eq!(s.call(tool, &args).unwrap()["status"], "duplicate");
+    assert!(!bridge.take_changed());
+    assert_eq!(lib.detail(id).unwrap().files.len(), 1);
+    assert!(src.is_file());
+    let download = "mai_download_pdf";
+    let doi = json!({"edition_id":id,"identifier":"10.1000/test"});
+    assert!(s.call(download, &doi).unwrap_err().contains("desativadas"));
+    drop(bridge);
+    drop(lib);
+    let wrong = json!({"edition_id":id,"identifier":"10.1000/other"});
+    assert!(s
+        .call(download, &wrong)
+        .unwrap_err()
+        .contains("corresponde"));
+    assert!(s
+        .call(download, &doi)
+        .unwrap_err()
+        .contains("api.openalex.org"));
+    Privacy {
+        online_lookups: false,
+    }
+    .save(&s.dirs.privacy_file())
+    .unwrap();
+    assert!(s.call(download, &doi).unwrap_err().contains("desativadas"));
+    assert_eq!(s.call(tool, &args).unwrap()["status"], "duplicate");
 }

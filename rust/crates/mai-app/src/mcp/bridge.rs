@@ -1,5 +1,5 @@
 //! Uma chamada por conexão. Apenas o desktop com a trava do acervo oferece o serviço.
-use super::{tools, Phase, Server, MAX_LINE};
+use super::{attachments, tools, Phase, Server, MAX_LINE};
 use crate::{AppDirs, DesktopConfig, Library, LibraryConfig};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,6 +27,7 @@ struct Request {
     args: Value,
     add: bool,
     pdf: bool,
+    attach: Option<Vec<String>>,
 }
 
 struct Endpoint {
@@ -98,6 +99,7 @@ pub(super) fn forward(
         args: args.clone(),
         add: server.allow_add,
         pdf: server.allow_pdf,
+        attach: server.attach.clone(),
     };
     send(&mut stream, &req, MAX_LINE).map_err(|_| FAILED)?;
     receive(&mut stream, MAX_REPLY, 90).map_err(|_| FAILED)?
@@ -111,6 +113,7 @@ struct Worker {
     changed: Arc<AtomicBool>,
     add: bool,
     pdf: bool,
+    attach: Option<Vec<String>>,
 }
 
 impl Worker {
@@ -120,12 +123,16 @@ impl Worker {
             args,
             add,
             pdf,
+            attach,
         } = request;
+        let attach = attachments::intersection(attach, self.attach.as_deref());
         let add = add && self.add;
         let pdf = pdf && self.pdf;
-        if !tools::available(&name, add, pdf)
+        if !tools::available(&name, add, pdf, attach.is_some())
             || !args.is_object()
-            || (!super::pdf::is_tool(&name) && args.as_object().is_none_or(|o| o.len() != 1))
+            || (!super::pdf::is_tool(&name)
+                && !attachments::is_tool(&name)
+                && args.as_object().is_none_or(|o| o.len() != 1))
         {
             return Err("Operação não autorizada pelo desktop ou argumentos inválidos.".into());
         }
@@ -145,11 +152,12 @@ impl Worker {
             dirs: self.dirs.clone(),
             allow_add: add,
             allow_pdf: pdf,
+            attach,
             phase: Phase::Ready,
             lookup: |_| Err(crate::AppError::Offline),
         };
         let result = server.execute(&library, &name, &args, Some(&self.online))?;
-        if result["status"] == "added" {
+        if result["status"] == "added" || result["status"] == "attached" {
             self.changed.store(true, SeqCst);
         }
         Ok(result)
@@ -191,9 +199,10 @@ impl DesktopBridge {
             "read" => (false, false),
             "read,add" => (true, false),
             "read,pdf" => (false, true),
-            "read,pdf,add" => (true, true),
+            "read,pdf,add" | "read,pdf,add,attach" => (true, true),
             _ => return Err(io::Error::other("MAI_MCP inválido")),
         };
+        let attach = attachments::hosts(mode == "read,pdf,add,attach")?;
         if !library.organizer_ready() {
             return Err(io::Error::other(BUSY));
         }
@@ -226,6 +235,7 @@ impl DesktopBridge {
             changed: bridge.changed.clone(),
             add,
             pdf,
+            attach,
         };
         std::thread::Builder::new()
             .name("mai-mcp".into())
@@ -289,6 +299,7 @@ mod tests {
             changed: Arc::default(),
             add: false,
             pdf: false,
+            attach: None,
         };
         for mask in 0..32 {
             let (add, pdf, active) = (mask & 1 != 0, mask & 2 != 0, mask & 4 != 0);
@@ -300,6 +311,7 @@ mod tests {
                 args: json!({"edition_id":id}),
                 add,
                 pdf,
+                attach: None,
             });
             if active {
                 let data = detail.unwrap();
@@ -322,6 +334,7 @@ mod tests {
                         args: json!({"invalid":1}),
                         add,
                         pdf,
+                        attach: None,
                     })
                     .unwrap_err();
                 assert_eq!(err.contains("não autorizada"), !allow);
@@ -335,7 +348,8 @@ mod tests {
                     name: "mai_search".into(),
                     args: json!({"query":"livro"}),
                     add: false,
-                    pdf: false
+                    pdf: false,
+                    attach: None,
                 })
                 .unwrap_err(),
             BUSY
@@ -349,6 +363,7 @@ mod tests {
             dirs: dirs.clone(),
             allow_add: true,
             allow_pdf: true,
+            attach: None,
             phase: Phase::Ready,
             lookup: |_| panic!(),
         };
