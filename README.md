@@ -123,6 +123,8 @@ os dados da edição antes de salvar. **Importar ebook** continua disponível no
 
 O progresso por página ou porcentagem e o registro manual de sessões ficam na aba **Leitura** enquanto o status é **Lendo**. Salvar uma sessão também atualiza a página do progresso. As sessões concluídas permanecem visíveis no histórico quando o livro passa a **Lido**.
 
+Para medir o tempo, escolha **Iniciar cronômetro** em **Leitura**. Use **Pausar** e **Retomar** quando precisar. Confira a data e a página inicial, informe a página atual e escolha **Salvar sessão**. O tempo das pausas fica de fora. **Descartar sessão** fecha o cronômetro sem gravar.
+
 Ainda não disponíveis (aparecem assim nas telas): histórico de releituras, fila, metas, desafios, humor,
 resenhas, leitor interno, importar CSV e aplicar a organização pela interface.
 
