@@ -130,7 +130,9 @@ resenhas, leitor interno, importar CSV e aplicar a organização pela interface.
 
 ### Agentes de IA via MCP
 
-O servidor local `mai-mcp` usa o acervo escolhido na interface. Selecione um acervo e feche a janela da MAI antes de usar o agente. O servidor abre o banco a cada chamada e libera a trava ao terminar. Se o acervo estiver em uso ou exigir atualização de estrutura, resolva isso no desktop.
+O servidor local `mai-mcp` usa o acervo escolhido na interface. Com a janela fechada, abre o banco a cada chamada e libera a trava ao terminar. Para usar os dois ao mesmo tempo, inicie o desktop com `MAI_MCP=read,pdf,add mai-desktop`. O desktop atende no acervo aberto e mantém a trava. A ponte local confia nos processos da mesma conta Linux. Sem a variável, a ponte fica desligada.
+
+Use `read` para consultar fichas, `read,pdf` para incluir leitura dos anexos ou `read,add` para permitir cadastro sem leitura dos anexos. PDF e cadastro precisam estar permitidos também no cliente. Depois de trocar de acervo, aguarde a abertura terminar.
 
 Compile com `cargo build --locked --offline --manifest-path rust/Cargo.toml -p mai-app --bin mai-mcp`. No projeto MAI do T3, adicione um servidor MCP local chamado `mai`, com transporte stdio e o caminho absoluto de `rust/target/debug/mai-mcp` como comando. Sem argumentos, o agente só consulta. Para permitir cadastro, passe `--allow-add` como argumento. Reinicie a sessão do agente para carregar as ferramentas.
 

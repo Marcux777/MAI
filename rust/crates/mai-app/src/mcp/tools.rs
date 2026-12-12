@@ -1,5 +1,5 @@
 use super::{pdf, Server};
-use mai_app::{AppError, DesktopConfig, Library, Privacy, RegisterOutcome};
+use crate::{AppError, DesktopConfig, Library, Privacy, RegisterOutcome};
 use serde_json::{json, Value};
 
 const SEARCH: &str = "mai_search";
@@ -44,20 +44,34 @@ fn text(value: &Value) -> Result<&str, String> {
 }
 
 impl Server {
-    pub(super) fn library(&self) -> Result<Library, String> {
+    pub(super) fn call(&self, name: &str, args: &Value) -> Result<Value, String> {
+        if !available(name, self.allow_add, self.allow_pdf) {
+            return Err("Ferramenta indisponível.".into());
+        }
         let config = DesktopConfig::load(&self.dirs.config_file())
             .map_err(message)?
             .library
             .ok_or("Escolha primeiro um acervo no desktop MAI.")?;
-        Library::open(&self.dirs, config).map_err(message)
+        match Library::open(&self.dirs, config.clone()) {
+            Ok(library) => self.execute(&library, name, args, None),
+            Err(AppError::Catalog(code)) if code == mai_runtime::catalog::DB_LOCKED.code => {
+                super::bridge::forward(self, &config, name, args)
+            }
+            Err(e) => Err(message(e)),
+        }
     }
 
-    pub(super) fn call(&self, name: &str, args: &Value) -> Result<Value, String> {
+    pub(super) fn execute(
+        &self,
+        library: &Library,
+        name: &str,
+        args: &Value,
+        online: Option<&std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    ) -> Result<Value, String> {
         match name {
             SEARCH => {
                 let query = text(&args["query"])?;
-                let library = self.library()?;
-                if let Ok(work) = mai_app::parse_work(query) {
+                if let Ok(work) = crate::parse_work(query) {
                     let mut items = Vec::new();
                     if let Some(id) = library.find_work(&work).map_err(message)? {
                         let d = library.detail(id).map_err(message)?;
@@ -74,8 +88,8 @@ impl Server {
                     .as_i64()
                     .filter(|n| *n > 0)
                     .ok_or("Informe edition_id positivo.")?;
-                let d = self.library()?.detail(id).map_err(message)?;
-                let pdfs = self.allow_pdf.then(|| mai_app::pdf_ids(&d.files));
+                let d = library.detail(id).map_err(message)?;
+                let pdfs = self.allow_pdf.then(|| crate::pdf_ids(&d.files));
                 let identifiers: Vec<_> = d
                     .identifiers
                     .into_iter()
@@ -94,10 +108,9 @@ impl Server {
                 }
                 Ok(result)
             }
-            _ if self.allow_pdf && pdf::is_tool(name) => pdf::call(self, name, args),
+            _ if self.allow_pdf && pdf::is_tool(name) => pdf::call(library, name, args),
             ADD if self.allow_add => {
-                let id = mai_app::parse_work(text(&args["identifier"])?).map_err(message)?;
-                let library = self.library()?;
+                let id = crate::parse_work(text(&args["identifier"])?).map_err(message)?;
                 if let Some(existing) = library.find_work(&id).map_err(message)? {
                     return Ok(json!({"status":"exists","edition_id":existing}));
                 }
@@ -106,7 +119,11 @@ impl Server {
                         "Consultas online desativadas ou preferência ilegível na MAI.".into(),
                     );
                 }
-                let work = (self.lookup)(&id).map_err(message)?;
+                let work = match online {
+                    Some(flag) => crate::lookup_work(&id, flag),
+                    None => (self.lookup)(&id),
+                }
+                .map_err(message)?;
                 let (status, edition_id) = match library.register_work(&work).map_err(message)? {
                     RegisterOutcome::Added(id) => ("added", id),
                     RegisterOutcome::Exists(id) => ("exists", id),

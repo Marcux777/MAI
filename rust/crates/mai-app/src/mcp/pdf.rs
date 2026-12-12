@@ -1,4 +1,4 @@
-use super::Server;
+use crate::Library;
 use mai_extract::pdf_text::TextQuery;
 use serde_json::{json, Value};
 
@@ -38,7 +38,7 @@ fn number(args: &Value, key: &str, default: u64, min: u64, max: u64) -> Result<u
         .ok_or_else(|| format!("Informe {key} inteiro entre {min} e {max}."))
 }
 
-pub fn call(server: &Server, name: &str, args: &Value) -> Result<Value, String> {
+pub fn call(library: &Library, name: &str, args: &Value) -> Result<Value, String> {
     let search = name == SEARCH;
     let allowed = if search { "query" } else { "offset" };
     if args
@@ -77,7 +77,7 @@ pub fn call(server: &Server, name: &str, args: &Value) -> Result<Value, String> 
     } else {
         None
     };
-    let (file, window) = server.library()?.pdf_pages(edition, file, start, count)?;
+    let (file, window) = library.pdf_pages(edition, file, start, count)?;
     let mut pages = Vec::new();
     let mut empty = Vec::new();
     for (i, text) in window.pages.iter().enumerate() {

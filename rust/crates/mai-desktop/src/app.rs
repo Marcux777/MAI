@@ -72,6 +72,7 @@ pub(crate) struct State {
     pub config_broken: bool,
     /// Escolha da pessoa em Configurações: consultar catálogos online ou não.
     pub online_lookups: bool,
+    bridge: Option<mai_app::mcp::DesktopBridge>,
     pub library: Option<Arc<Library>>,
     pub snapshot: Option<Rc<Snapshot>>,
     pub reading_statuses: Rc<ReadingStatuses>,
@@ -240,6 +241,7 @@ impl App {
                 config,
                 config_broken,
                 online_lookups,
+                bridge: None,
                 library: None,
                 snapshot: None,
                 screen: Screen::Home,
@@ -312,6 +314,15 @@ impl App {
     }
 
     fn connect(self: &Rc<Self>) {
+        if (self.environment.lookup)("MAI_MCP").is_some() {
+            let weak = Rc::downgrade(self);
+            glib::timeout_add_local(Duration::from_millis(350), move || {
+                let Some(app) = weak.upgrade() else { return glib::ControlFlow::Break };
+                let changed = app.state.borrow().bridge.as_ref().is_some_and(|b| b.take_changed());
+                if changed { app.refresh(); }
+                glib::ControlFlow::Continue
+            });
+        }
         for (screen, button) in &self.tabs {
             let (weak, screen) = (Rc::downgrade(self), *screen);
             button.connect_clicked(move |_| {
@@ -469,6 +480,7 @@ impl App {
             if let Some(run) = state.metadata.take() {
                 run.cancel();
             }
+            state.bridge = None;
             state.library = None;
             state.snapshot = None;
             state.detail = None;
@@ -550,6 +562,7 @@ impl App {
         {
             let mut state = self.state.borrow_mut();
             state.config.library = Some(library.config().clone());
+            state.bridge = None;
             state.library = Some(Arc::new(library));
             state.chooser = Chooser::default();
             state.screen = Screen::Home;
@@ -585,6 +598,14 @@ impl App {
                 _ => OrganizerGate::Blocked("E_INTERNAL".to_owned()),
             };
             app.render();
+            if let (Some(mode), Some(lib)) = ((app.environment.lookup)("MAI_MCP"), app.library()) {
+                if lib.organizer_ready() && app.state.borrow().bridge.is_none() {
+                    match mai_app::mcp::DesktopBridge::start(&app.environment.dirs, &lib, app.enrich.online_flag(), &mode) {
+                        Ok(bridge) => app.state.borrow_mut().bridge = Some(bridge),
+                        Err(_) => app.fail("Não foi possível iniciar o acesso MCP. Confira MAI_MCP e a pasta de configuração.".into()),
+                    }
+                }
+            }
             // Só depois do reparo: um arquivo no meio de uma organização não é lido.
             app.start_metadata();
         });
@@ -600,6 +621,7 @@ impl App {
                 if let Some(run) = state.metadata.take() {
                     run.cancel();
                 }
+                state.bridge = None;
                 state.library = None;
                 state.snapshot = None;
                 state.detail = None;

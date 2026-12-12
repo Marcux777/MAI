@@ -1,5 +1,5 @@
 use super::*;
-use mai_app::{DesktopConfig, Library, Privacy, WorkMatch};
+use crate::{DesktopConfig, Library, Privacy, WorkMatch};
 use mai_core::csl::{build, CslInput};
 
 fn isolated() -> (tempfile::TempDir, Server) {
@@ -238,9 +238,9 @@ fn pdf_content_is_bound_to_the_catalogued_copy() {
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../tests/fixtures/pdf_parity/acentos.pdf");
     assert_eq!(
-        lib.import_file(&source, &mai_app::local_extractor(), &[])
+        lib.import_file(&source, &crate::local_extractor(), &[])
             .status,
-        mai_app::ImportStatus::Added
+        crate::ImportStatus::Added
     );
     let id = lib.snapshot().unwrap().books[0].id;
     let row = lib.detail(id).unwrap().files.remove(0);

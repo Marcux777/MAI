@@ -14,6 +14,7 @@ mod error;
 mod files;
 mod import;
 mod library;
+pub mod mcp;
 mod organize;
 mod organize_preview;
 mod progress;
