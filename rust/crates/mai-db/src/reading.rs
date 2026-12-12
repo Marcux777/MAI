@@ -209,7 +209,14 @@ pub fn set_status_conn(
             Some(latest) => {
                 let number = latest.number;
                 conn.execute(
-                    "UPDATE reading SET status = ?1, updated_at = CURRENT_TIMESTAMP
+                    "UPDATE reading SET status = ?1, updated_at = CURRENT_TIMESTAMP,
+                       current_page = CASE WHEN ?1='reading' AND status IN ('paused','abandoned')
+                         AND current_page IS NULL AND progress_percentage IS NULL THEN stopped_at_page ELSE current_page END,
+                       stopped_at_page = CASE WHEN ?1 IN ('paused','abandoned') THEN
+                         CASE WHEN current_page > 0 THEN current_page
+                              WHEN progress_percentage IS NOT NULL THEN NULLIF((SELECT pages FROM edition WHERE id=?2 AND pages>0)*progress_percentage/100,0)
+                              WHEN status IN ('paused','abandoned') AND current_page IS NULL THEN stopped_at_page END
+                         ELSE stopped_at_page END
                        WHERE edition_id = ?2 AND number = ?3",
                     params![status.as_str(), edition_id, number],
                 )
@@ -311,6 +318,44 @@ pub fn start_reread_conn(conn: &Connection, edition_id: i64) -> Result<i32, Port
         )
         .map_err(storage)?;
         Ok(number)
+    })
+}
+
+/// Projeta a última nota informada para consumidores do catálogo antigo.
+pub fn save_latest_rating(conn: &Connection, edition: i64, value: Option<f64>) -> Result<(), PortError> {
+    let id: Option<i64> = conn.query_row("SELECT id FROM reading WHERE edition_id=?1 ORDER BY number DESC LIMIT 1", [edition], |r| r.get(0)).optional().map_err(storage)?;
+    let Some(id) = id else { return Ok(()) };
+    if let Some(value) = value {
+        conn.execute("INSERT INTO reading_rating(reading_id,rating) VALUES(?1,?2)
+            ON CONFLICT(reading_id) DO UPDATE SET rating=excluded.rating", params![id,value]).map_err(storage)?;
+    } else {
+        conn.execute("DELETE FROM reading_rating WHERE reading_id=?1", [id]).map_err(storage)?;
+        conn.execute("UPDATE edition SET rating=(SELECT rr.rating FROM reading r JOIN reading_rating rr ON rr.reading_id=r.id
+              WHERE r.edition_id=?1 ORDER BY r.number DESC LIMIT 1) WHERE id=?1", [edition]).map_err(storage)?;
+    }
+    Ok(())
+}
+
+pub fn ratings_conn(conn: &Connection, edition: Option<i64>) -> Result<Vec<(i64,i32,f64)>,PortError> {
+    let filter = if edition.is_some() { "r.edition_id=?1" } else { "?1 IS NULL" };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT r.edition_id,r.number,rr.rating FROM reading r JOIN reading_rating rr ON rr.reading_id=r.id
+         WHERE {filter} ORDER BY r.edition_id,r.number"
+    )).map_err(storage)?;
+    let rows = stmt.query_map([edition], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(storage)?;
+    rows.collect::<Result<_,_>>().map_err(storage)
+}
+
+pub fn set_stop_conn(conn: &Connection, edition: i64, number: i32, page: i32) -> Result<(),PortError> {
+    in_immediate_tx(conn, || {
+        let current = reading_conn(conn,edition,number)?;
+        if !matches!(current.status, ReadingStatus::Paused | ReadingStatus::Abandoned) || page < 1 {
+            return Err(PortError::InvalidInput("página de parada inválida".into()));
+        }
+        set_progress_conn(conn,edition,number,Some(page),None)?;
+        conn.execute("UPDATE reading SET stopped_at_page=?1 WHERE edition_id=?2 AND number=?3",
+            params![page,edition,number]).map_err(storage)?;
+        Ok(())
     })
 }
 
@@ -572,6 +617,40 @@ mod tests {
         )
         .unwrap();
         conn.last_insert_rowid()
+    }
+
+    #[test]
+    fn stop_estimates_pages_without_replacing_percentage_or_reviving_cleared_progress() {
+        let conn = fresh_conn();
+        let id = insert_edition(&conn, "unread");
+        conn.execute("UPDATE edition SET pages=251 WHERE id=?1", [id]).unwrap();
+        set_status_conn(&conn, id, ReadingStatus::Reading).unwrap();
+        set_progress_conn(&conn, id, 1, None, Some(50)).unwrap();
+        set_status_conn(&conn, id, ReadingStatus::Abandoned).unwrap();
+        assert_eq!(reading_conn(&conn, id, 1).unwrap().stopped_at_page, Some(125));
+        set_status_conn(&conn, id, ReadingStatus::Reading).unwrap();
+        assert_eq!(reading_conn(&conn, id, 1).unwrap().progress_percentage, Some(50));
+        set_progress_conn(&conn, id, 1, None, None).unwrap();
+        set_status_conn(&conn, id, ReadingStatus::Paused).unwrap();
+        assert_eq!(reading_conn(&conn, id, 1).unwrap().stopped_at_page, None);
+    }
+
+    #[test]
+    fn ratings_migrate_once_and_the_shelf_uses_the_latest_rated_reading_per_work() {
+        let conn = fresh_conn();
+        let id = insert_edition(&conn, "read");
+        conn.execute_batch("DROP TABLE reading_rating;
+            UPDATE edition SET rating=3;
+            INSERT INTO edition(work_id,title,read_status,rating) SELECT work_id,'Outra','read',5 FROM edition;
+            INSERT INTO reading(edition_id,status,finished_on) VALUES
+                (1,'read','2026-11-20'), (2,'read','2026-10-05');").unwrap();
+        apply_structure(&conn).unwrap();
+        start_reread_conn(&conn, id).unwrap();
+        apply_structure(&conn).unwrap();
+        assert_eq!(ratings_conn(&conn,None).unwrap(), vec![(1,1,3.0),(2,1,5.0)]);
+        let shelf = crate::shelf::shelf_extras_conn(&conn).unwrap();
+        assert_eq!(shelf.len(), 2);
+        assert!(shelf.iter().all(|row| row.1 == Some(3.0)));
     }
 
     #[test]

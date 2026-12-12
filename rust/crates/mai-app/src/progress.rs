@@ -21,6 +21,29 @@ impl Library {
         self.set_reading_date(edition_id, number, mai_db::reading::ReadingDateField::Finished, date)
     }
 
+    pub fn start_reread(&self, id: i64) -> Result<(), AppError> {
+        self.pool().write_immediate(|conn| {
+            use mai_core::{ports::PortError, reading::ReadingStatus};
+            if mai_db::reading::status_for_edition_conn(conn,id)? != Some(ReadingStatus::Read) {
+                return Err(PortError::Conflict("leitura não concluída".into()));
+            }
+            mai_db::reading::start_reread_conn(conn,id)?;
+            mai_db::reading::set_catalog_status_tx(conn,id,ReadingStatus::Reading)
+        })?;
+        Ok(())
+    }
+
+    pub fn set_stop_page(&self, id:i64, number:i32, page:i32) -> Result<(),AppError> {
+        if page < 1 { return Err(AppError::BookInput("A página de parada deve ser positiva.")); }
+        self.pool().write_immediate(|conn| mai_db::reading::set_stop_conn(conn,id,number,page))?;
+        Ok(())
+    }
+
+    pub fn reading_ratings(&self, id:i64) -> Result<std::collections::BTreeMap<i32,f64>,AppError> {
+        Ok(self.pool().read(|conn| mai_db::reading::ratings_conn(conn,Some(id)))?
+            .into_iter().map(|(_,number,rating)| (number,rating)).collect())
+    }
+
     pub fn readings(&self, edition_id: i64) -> Result<Vec<Reading>, AppError> {
         Ok(self
             .pool()

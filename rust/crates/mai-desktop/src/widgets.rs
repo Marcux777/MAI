@@ -234,7 +234,7 @@ pub fn shelf(app: &Rc<App>, snapshot: &Snapshot, shelf: &Shelf) -> gtk::Box {
         let Some(book) = core::find(snapshot, *id) else { continue };
         let card = card(app, book);
         books.append(&card);
-        let text = core::caption_with_fallback(book, app.status_label(book));
+        let text = app.book_caption(book);
         let caption = label(&text, &["muted", "small", "strong"]);
         caption.set_size_request(SHELF_WIDTH, -1);
         // A capa tem a borda da lombada além da largura; a legenda segue a largura real do cartão.

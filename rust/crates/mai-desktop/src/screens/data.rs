@@ -19,25 +19,43 @@ fn action(app: &Rc<App>, name: &str, text: &str, run: impl Fn(&Rc<App>) + 'stati
 }
 
 pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
+    let english = app.language() == mai_core::reading::UiLanguage::En;
     let column = vbox(22);
     column.append(&page_title(
-        "Configurações",
-        "Sua biblioteca fica no seu computador. Sem conta e sem servidor.",
+        if english { "Settings" } else { "Configurações" },
+        if english { "Your library stays on your computer. No account or server required." } else { "Sua biblioteca fica no seu computador. Sem conta e sem servidor." },
     ));
 
     // Aparência: título à esquerda, escolha Claro | Escuro à direita.
     let look = classed(hbox(16), &["panel"]);
     let words = vbox(4);
     words.set_hexpand(true);
-    words.append(&label("Aparência", &["h2"]));
-    words.append(&label("Cores de biblioteca antiga nos dois modos.", &["muted", "small"]));
+    words.append(&label(if english { "Appearance" } else { "Aparência" }, &["h2"]));
+    words.append(&label(if english { "Green, yellow and blue in both modes." } else { "Verde, amarelo e azul nos dois modos." }, &["muted", "small"]));
     look.append(&words);
     let handle = Rc::clone(app);
     look.append(&widgets::segmented(
-        &[("Claro", !app.dark()), ("Escuro", app.dark())],
+        &[(if english { "Light" } else { "Claro" }, !app.dark()), (if english { "Dark" } else { "Escuro" }, app.dark())],
         move |i| handle.set_dark(i == 1),
     ));
     column.append(&look);
+
+    let saving = app.state.borrow().saving_preferences;
+    let languages = classed(hbox(16), &["panel"]);
+    let title = label(if english { "Language" } else { "Idioma" }, &["h2"]);
+    title.set_hexpand(true);
+    languages.append(&title);
+    let handle = Rc::clone(app);
+    let selection = widgets::segmented(
+        &[("Português", !english), ("English", english)],
+        move |i| handle.change_preferences(|prefs| {
+            prefs.language = Some(if i == 0 { "pt" } else { "en" }.into());
+        }),
+    );
+    selection.set_widget_name("language-choice");
+    selection.set_sensitive(!saving);
+    languages.append(&selection);
+    column.append(&languages);
 
     // Internet: o que sai do computador e a chave para desligar.
     let online = app.online_lookups();
@@ -48,7 +66,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     words.append(&label("Internet", &["h2"]));
     let lookup = core::enrich::texts(app.language());
     words.append(&label(if online { lookup.internet_on } else { lookup.internet_off }, &["muted", "small"]));
-    if online {
+    if online && !app.state.borrow().preferences.disabled.contains(&mai_app::LookupKind::Automatic) {
         let automatic = label(lookup.automatic, &["muted", "small"]);
         automatic.set_widget_name("automatic-lookup");
         words.append(&automatic);
@@ -61,18 +79,45 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     net.append(&words);
     let handle = Rc::clone(app);
     let choice = widgets::segmented(
-        &[("Ligadas", online), ("Desligadas", !online)],
+        &[(if english { "On" } else { "Ligadas" }, online), (if english { "Off" } else { "Desligadas" }, !online)],
         move |i| handle.set_online_lookups(i == 0),
     );
     choice.set_widget_name("online-lookups");
     net.append(&choice);
     column.append(&net);
 
+    use mai_app::LookupKind::*;
+    let checks = panel(if english { "Online searches" } else { "Consultas online" });
+    for (kind, id, pt, en) in [
+        (Books, "books", "Adicionar livro", "Add book"),
+        (Articles, "articles", "Adicionar artigo", "Add article"),
+        (Covers, "covers", "Buscar capas", "Search covers"),
+        (Import, "import", "Metadados na importação", "Metadata during import"),
+        (Automatic, "automatic", "Pesquisa automática do acervo", "Automatic library searches"),
+        (Manual, "manual", "Pesquisar novamente", "Search again"),
+    ] {
+        let check = gtk::CheckButton::with_label(if english { en } else { pt });
+        check.set_widget_name(&format!("lookup-{id}"));
+        check.set_active(!app.state.borrow().preferences.disabled.contains(&kind));
+        check.set_sensitive(!saving && online);
+        let handle = Rc::clone(app);
+        check.connect_toggled(move |button| {
+            handle.change_preferences(|prefs| {
+                prefs.disabled.retain(|v| *v != kind);
+                if !button.is_active() {
+                    prefs.disabled.push(kind);
+                }
+            });
+        });
+        checks.append(&check);
+    }
+    column.append(&checks);
+
     // Atualizações: buscar ao abrir (SPEC-UPD R12).
     column.append(&update_option(app));
 
     // Acervo: faixa amarela, caminho em destaque, pastas e ações.
-    let library = classed(panel("Seu acervo"), &["yellow-left"]);
+    let library = classed(panel(app.tr("Seu acervo", "Your library")), &["yellow-left"]);
     let where_ = classed(hbox(12), &["pathbox"]);
     let path = label(&snapshot.db_path.display().to_string(), &["mono"]);
     path.set_selectable(true);
@@ -85,9 +130,9 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     library.append(&where_);
     if let Some(open) = app.library() {
         let config = open.config();
-        let mut folders = vec![format!("Importação: {}", config.uploads_dir.display())];
-        folders.extend(config.source_dirs.iter().map(|d| format!("Livros: {}", d.display())));
-        folders.extend(config.library_dirs.iter().map(|d| format!("Organizada: {}", d.display())));
+        let mut folders = vec![format!("{}: {}", app.tr("Importação", "Import"), config.uploads_dir.display())];
+        folders.extend(config.source_dirs.iter().map(|d| format!("{}: {}", app.tr("Livros", "Books"), d.display())));
+        folders.extend(config.library_dirs.iter().map(|d| format!("{}: {}", app.tr("Organizada", "Organized"), d.display())));
         let list = label(&folders.join("\n"), &["small", "muted"]);
         list.set_selectable(true);
         library.append(&list);
@@ -95,63 +140,61 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     let actions = hbox(10);
     let change = {
         let app = Rc::clone(app);
-        button("Trocar de acervo ou ajustar pastas", &[], move || app.choose_again())
+        button(app.tr("Trocar de acervo ou ajustar pastas", "Switch library or change folders"), &[], move || app.choose_again())
     };
     actions.append(&change);
     if let Some(folder) = snapshot.db_path.parent().map(std::path::Path::to_path_buf) {
         let app = Rc::clone(app);
-        actions.append(&button("Abrir a pasta", &[], move || app.launch(&folder)));
+        actions.append(&button(app.tr("Abrir a pasta", "Open folder"), &[], move || app.launch(&folder)));
     }
     library.append(&actions);
     let keep = widgets::flow(8);
     keep.set_widget_name("safekeeping");
-    keep.append(&action(app, "backup-now", "Fazer cópia de segurança…", super::safekeeping::backup));
-    keep.append(&action(app, "restore-backup", "Restaurar de uma cópia…", super::safekeeping::restore));
-    keep.append(&action(app, "export-json", "Exportar tudo (JSON)…", |app| {
+    keep.append(&action(app, "backup-now", app.tr("Fazer cópia de segurança…", "Back up…"), super::safekeeping::backup));
+    keep.append(&action(app, "restore-backup", app.tr("Restaurar de uma cópia…", "Restore from backup…"), super::safekeeping::restore));
+    keep.append(&action(app, "export-json", app.tr("Exportar tudo (JSON)…", "Export everything (JSON)…"), |app| {
         super::safekeeping::export(app, mai_app::ExportFormat::Json)
     }));
-    keep.append(&action(app, "export-csv", "Exportar CSV (Goodreads)…", |app| {
+    keep.append(&action(app, "export-csv", app.tr("Exportar CSV (Goodreads)…", "Export CSV (Goodreads)…"), |app| {
         super::safekeeping::export(app, mai_app::ExportFormat::GoodreadsCsv)
     }));
     library.append(&keep);
     library.append(&label(
-        "A cópia de segurança é conferida depois de gravada. Restaurar cria um acervo novo a partir da cópia; \
-         o atual não é alterado. Os arquivos exportados só podem ser lidos pela sua conta.",
+        app.tr("A cópia é conferida após a gravação. Restaurar cria outro acervo e mantém o atual. Só sua conta pode ler os arquivos exportados.",
+               "Backups are verified after saving. Restoring creates a separate library and keeps the current one. Only your account can read exported files."),
         &["muted", "small"],
     ));
     column.append(&library);
 
     // Duas colunas: o que já funciona hoje.
-    let import = panel("Importar arquivos");
-    let identified = format!(
-        "EPUB, PDF e MOBI são copiados para a pasta de importação e identificados nas fontes abertas ({}). \
-         Os originais não são movidos.",
-        core::enrich::texts(app.language()).sources
-    );
-    import.append(&label(
-        if online {
-            identified.as_str()
+    let import = panel(app.tr("Importar arquivos", "Import files"));
+    let message = if online && !app.state.borrow().preferences.disabled.contains(&Import) {
+        let sources = core::enrich::texts(app.language()).sources;
+        if english {
+            format!("EPUB, PDF and MOBI files are copied and identified using {sources}. Originals stay in place.")
         } else {
-            "EPUB, PDF e MOBI são copiados para a pasta de importação e catalogados com os dados do próprio \
-             arquivo (consultas online desligadas). Os originais não são movidos."
-        },
-        &["muted"],
-    ));
+            format!("EPUB, PDF e MOBI são copiados e identificados nas fontes abertas ({sources}). Os originais não são movidos.")
+        }
+    } else {
+        app.tr("A importação usa os dados do próprio arquivo e mantém o original. A pesquisa automática do acervo é independente.",
+               "Import uses local file metadata and keeps the original. Automatic library searches are configured separately.").into()
+    };
+    import.append(&label(&message, &["muted"]));
     let pick = {
         let app = Rc::clone(app);
-        button("Escolher arquivos", &["primary"], move || app.pick_files())
+        button(app.tr("Escolher arquivos", "Choose files"), &["primary"], move || app.pick_files())
     };
     pick.set_halign(gtk::Align::Start);
     import.append(&pick);
-    import.append(&label("Também dá para arrastar os arquivos para a janela.", &["muted", "small"]));
+    import.append(&label(app.tr("Também dá para arrastar os arquivos para a janela.", "You can also drag files into this window."), &["muted", "small"]));
 
     // A fila de tarefas é a do servidor e do vigia de pastas; a importação por esta janela não passa por ela
     // (QA F6: "Nenhuma tarefa registrada" logo depois de importar parecia erro).
-    let tasks = panel("Tarefas do servidor");
+    let tasks = panel(app.tr("Tarefas do servidor", "Server tasks"));
     if snapshot.tasks.is_empty() {
         tasks.append(&label(
-            "Nenhuma tarefa do servidor ou do vigia de pastas. As importações feitas nesta janela aparecem na barra \
-             de baixo.",
+            app.tr("Nenhuma tarefa do servidor ou do vigia de pastas. As importações feitas nesta janela aparecem na barra de baixo.",
+                   "No server or folder watcher tasks. Imports started here appear in the bottom bar."),
             &["muted"],
         ));
     }
@@ -164,10 +207,10 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     }
     column.append(&widgets::columns(20, &[import.upcast_ref(), tasks.upcast_ref()]));
 
-    let organize = panel("Organizador de arquivos");
-    organize.append(&label("Veja os nomes e destinos sugeridos para os ebooks do acervo, sem mover nada.", &["muted"]));
+    let organize = panel(app.tr("Organizador de arquivos", "File organizer"));
+    organize.append(&label(app.tr("Veja os nomes e destinos sugeridos para os ebooks do acervo, sem mover nada.", "Preview suggested ebook names and destinations without moving files."), &["muted"]));
     let handle = Rc::clone(app);
-    let preview = button("Ver prévia", &["primary"], move || super::organize_preview::open(&handle));
+    let preview = button(app.tr("Ver prévia", "Preview"), &["primary"], move || super::organize_preview::open(&handle));
     preview.set_widget_name("open-organize-preview");
     preview.set_halign(gtk::Align::Start);
     organize.append(&preview);
@@ -175,12 +218,12 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     column.append(&organize);
     column.append(&review_panel(app));
 
-    column.append(&label("Próximas etapas", &["h2"]));
+    column.append(&label(app.tr("Próximas etapas", "Coming soon"), &["h2"]));
     column.append(&widgets::soon_grid(
         &[
-            ("Trazer seu histórico", "CSV do Goodreads ou do Skoob."),
-            ("Quando estiver online", "Lançamentos, recomendações e capas do Open Library."),
-            ("Lembretes", "Aviso quando um livro em leitura ficar parado."),
+            (app.tr("Trazer seu histórico", "Import your history"), app.tr("CSV do Goodreads ou do Skoob.", "Goodreads or Skoob CSV.")),
+            (app.tr("Quando estiver online", "Online discovery"), app.tr("Lançamentos, recomendações e capas do Open Library.", "New releases and recommendations.")),
+            (app.tr("Lembretes", "Reminders"), app.tr("Aviso quando um livro em leitura ficar parado.", "A reminder when you stop reading a book.")),
         ],
         3,
     ));

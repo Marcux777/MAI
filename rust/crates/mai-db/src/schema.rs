@@ -316,10 +316,20 @@ pub fn apply_structure(conn: &Connection) -> Result<(), PortError> {
     if has_legacy_fts(conn)? {
         migrate_legacy_fts(conn)?;
     }
+    let seed_ratings: bool = conn.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='reading_rating')",
+        [], |r| r.get(0)).map_err(|e| PortError::Storage(e.to_string()))?;
     apply_schema_sql(conn)?;
     ensure_additive_columns(conn)?;
     migrate_reading_progress(conn)?;
-    migrate_read_status_to_reading(conn)
+    migrate_read_status_to_reading(conn)?;
+    if seed_ratings {
+        conn.execute_batch("INSERT INTO reading_rating(reading_id,rating)
+            SELECT r.id,e.rating FROM edition e JOIN reading r ON r.edition_id=e.id
+            WHERE e.rating IS NOT NULL AND r.number=(SELECT MAX(number) FROM reading WHERE edition_id=e.id)")
+            .map_err(|e| PortError::Storage(e.to_string()))?;
+    }
+    Ok(())
 }
 
 /// Normaliza apenas a tabela preliminar de RF-PRG-01. Chamado pelo fluxo de inspeção,

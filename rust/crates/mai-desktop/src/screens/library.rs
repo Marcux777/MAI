@@ -61,7 +61,7 @@ fn grid(app: &Rc<App>, books: Vec<&Book>, count: Option<gtk::Label>) -> gtk::Wid
             None => widgets::card(&app, book),
         };
         cell.append(&card);
-        let text = core::caption_with_fallback(book, app.status_label(book));
+        let text = app.book_caption(book);
         let caption = label(&text, &["muted", "small", "strong"]);
         caption.set_max_width_chars(1);
         cell.append(&caption);
@@ -116,13 +116,13 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     let top = hbox(10);
     let with_file = snapshot.books.iter().filter(|b| b.has_file).count();
     top.append(&page_title(
-        "Sua biblioteca",
+        app.tr("Sua biblioteca", "Your library"),
         &format!(
-            "{} · {with_file} com arquivo",
-            core::plural(snapshot.books.len(), "item", "itens")
+            "{} · {with_file} {}",
+            core::plural(snapshot.books.len(), "item", app.tr("itens", "items")), app.tr("com arquivo", "with files")
         ),
     ));
-    for (text, wanted) in [("Prateleiras", false), ("Estante completa", true)] {
+    for (text, wanted) in [(app.tr("Prateleiras", "Shelves"), false), (app.tr("Estante completa", "All books"), true)] {
         let app = Rc::clone(app);
         let toggle = button(text, &["chip"], move || {
             app.state.borrow_mut().full_shelf = wanted;
@@ -136,21 +136,21 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     }
     let add = {
         let app = Rc::clone(app);
-        button("+ Adicionar livro", &["yellow"], move || super::add_book::open(&app))
+        button(app.tr("+ Adicionar livro", "+ Add book"), &["yellow"], move || super::add_book::open(&app))
     };
     add.set_widget_name("add-book");
     top.append(&add);
     let add_article = {
         let app = Rc::clone(app);
-        button("+ Artigo por DOI", &["chip"], move || super::add_article::open(&app))
+        button(app.tr("+ Artigo por DOI", "+ Article by DOI"), &["chip"], move || super::add_article::open(&app))
     };
     add_article.set_widget_name("add-article");
-    add_article.set_tooltip_text(Some("Adicionar um artigo pelo DOI ou pelo identificador do arXiv"));
+    add_article.set_tooltip_text(Some(app.tr("Adicionar um artigo pelo DOI ou pelo identificador do arXiv", "Add an article by DOI or arXiv ID")));
     top.append(&add_article);
     let selecting = app.state.borrow().selection.is_active();
     let select = {
         let app = Rc::clone(app);
-        button(if selecting { "Concluir seleção" } else { "Selecionar" }, &["chip"], move || {
+        button(if selecting { app.tr("Concluir seleção", "Done") } else { app.tr("Selecionar", "Select") }, &["chip"], move || {
             {
                 let mut state = app.state.borrow_mut();
                 if state.selection.is_active() {
@@ -163,7 +163,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         })
     };
     select.set_widget_name("select-mode");
-    select.set_tooltip_text(Some("Marcar itens para exportar referências em .bib"));
+    select.set_tooltip_text(Some(app.tr("Marcar itens para exportar referências em .bib", "Select items to export as .bib references")));
     if selecting {
         select.add_css_class("active");
     }
@@ -172,7 +172,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
 
     let order_controls = hbox(10);
     let order = app.state.borrow().book_order;
-    let order_label = label("Ordenar por", &["muted"]);
+    let order_label = label(app.tr("Ordenar por", "Sort by"), &["muted"]);
     order_label.set_wrap(false);
     order_controls.append(&order_label);
     let order_menu = gtk::DropDown::from_strings(&BookOrder::ALL.map(BookOrder::label));
@@ -212,13 +212,13 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     header.append(&chips);
     let manage = {
         let app = Rc::clone(app);
-        button("Gerenciar estantes", &["chip"], move || super::collections::open(&app))
+        button(app.tr("Gerenciar estantes", "Manage shelves"), &["chip"], move || super::collections::open(&app))
     };
     manage.set_widget_name("manage-shelves");
     manage.set_halign(gtk::Align::Start);
     header.append(&manage);
     header.append(&label(
-        "Ainda não disponível: histórico de releituras e fila de leitura.",
+        app.tr("Ainda não disponível: fila de leitura.", "Reading queue coming soon."),
         &["muted", "small"],
     ));
     header.set_margin_top(24);
@@ -236,7 +236,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         page.append(&super::scrolled(&column));
     } else if books.is_empty() {
         let column = vbox(0);
-        let nothing = classed(label("Nenhum item com esse filtro ou busca.", &["muted"]), &["panel"]);
+        let nothing = classed(label(app.tr("Nenhum item com esse filtro ou busca.", "No matching items."), &["muted"]), &["panel"]);
         nothing.set_widget_name("no-results");
         column.append(&nothing);
         page.append(&super::scrolled(&column));
@@ -271,7 +271,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     page.upcast()
 }
 
-/// A barra do modo "Selecionar": contador, "Marcar todos os visíveis", "Limpar" e "Exportar .bib…".
+/// Contagem e ações para os livros selecionados.
 fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> gtk::Label {
     let bar = hbox(10);
     bar.set_widget_name("selection-bar");
@@ -281,7 +281,7 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> gtk::La
     bar.append(&count);
     let all = {
         let app = Rc::clone(app);
-        button("Marcar todos os visíveis", &["chip"], move || {
+        button(app.tr("Marcar todos os visíveis", "Select all visible"), &["chip"], move || {
             app.state.borrow_mut().selection.mark_all(visible.iter().copied());
             app.render();
         })
@@ -290,7 +290,7 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> gtk::La
     bar.append(&all);
     let clear = {
         let app = Rc::clone(app);
-        button("Limpar", &["chip"], move || {
+        button(app.tr("Limpar", "Clear"), &["chip"], move || {
             app.state.borrow_mut().selection.clear();
             app.render();
         })
@@ -299,7 +299,7 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> gtk::La
     bar.append(&clear);
     let export = {
         let app = Rc::clone(app);
-        button("Exportar .bib…", &["yellow"], move || export_bib(&app))
+        button(app.tr("Exportar .bib…", "Export .bib…"), &["yellow"], move || export_bib(&app))
     };
     export.set_widget_name("export-bib");
     bar.append(&export);
@@ -317,7 +317,7 @@ fn export_bib(app: &Rc<App>) {
     let Some(library) = app.library() else { return };
     let dialog = gtk::FileDialog::builder()
         .title("Exportar referências (.bib)")
-        .accept_label("Exportar")
+        .accept_label(app.tr("Exportar", "Export"))
         .initial_name("referencias-mai.bib")
         .build();
     let weak = Rc::downgrade(app);

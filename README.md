@@ -106,16 +106,17 @@ Em **Configurações**:
   você escolher, fora da pasta do acervo.
 - **Restaurar de uma cópia** cria um acervo **novo** a partir da cópia e passa a usá-lo. O acervo atual e a cópia
   não são alterados; para voltar, use **Trocar de acervo**. A mesma opção existe na tela "Seu acervo".
-- **Exportar** grava um JSON com tudo o que o acervo guarda (formato `mai-export/1`) ou um CSV nas colunas do
+- **Exportar** grava um JSON com os dados do acervo, incluindo as sessões e notas por leitura (formato `mai-export/1`) ou um CSV nas colunas do
   Goodreads. No CSV, os cinco status viram as três estantes do Goodreads (Pausado e Abandonado ficam também como
   estante comum).
+- **Idioma** permite escolher português ou inglês para a navegação e os controles localizados. O padrão é inglês nos ambientes com locale e português quando não há locale. Algumas telas ainda têm textos apenas em português.
+- **Aparência** usa o tema inicial do GTK até a escolha explícita entre claro e escuro.
 - **Internet** liga ou desliga as consultas online. Ligadas (padrão), a importação envia o ISBN ou o título e o
   primeiro autor ao Open Library, ao Google Books e ao BookBrainz, e a busca de **Adicionar livro** envia o termo
-  digitado ao Open Library e ao Google Books. Desligadas, nada sai do computador. A escolha fica em
-  `~/.config/MAI/privacy.toml`.
+  digitado ao Open Library e ao Google Books. A chave geral (`privacy.toml`) prevalece sobre os controles de livros, artigos, capas, importação, pesquisa automática e pesquisa manual. A busca de atualizações tem configuração própria. O idioma e as escolhas por finalidade ficam em `preferences.toml` na pasta de configuração do MAI.
 
 A ficha permite editar o status atual da edição, e a biblioteca oferece filtros e estantes para os cinco estados.
-O status segue o registro de leitura mais recente. Os nomes dos estados seguem o idioma do sistema: inglês com `LANG=en_…`, português nos demais casos.
+O status segue o registro de leitura mais recente. Os nomes dos estados seguem o idioma escolhido.
 
 Em **Adicionar livro**, preencha o título e os dados que souber para cadastrar um livro físico ou emprestado.
 A busca por título, autor ou ISBN em Open Library e Google Books é opcional. Escolha um resultado e confira
@@ -125,8 +126,11 @@ O progresso por página ou porcentagem e o registro manual de sessões ficam na 
 
 Para medir o tempo, escolha **Iniciar cronômetro** em **Leitura**. Use **Pausar** e **Retomar** quando precisar. Confira a data e a página inicial, informe a página atual e escolha **Salvar sessão**. O tempo das pausas fica de fora. **Descartar sessão** fecha o cronômetro sem gravar.
 
-Ainda não disponíveis (aparecem assim nas telas): histórico de releituras, fila, metas, desafios, humor,
-resenhas, leitor interno, importar CSV e aplicar a organização pela interface.
+Ao pausar ou abandonar, confira a página de parada na aba Geral. Se o progresso era percentual e o total de páginas é conhecido, o MAI estima a página arredondando para baixo. Ao retomar, a porcentagem original é preservada até você editar a página.
+
+Em **Lido**, escolha **Iniciar releitura** para abrir um novo registro com progresso independente. As datas, notas e sessões anteriores permanecem no histórico. A estante exibe a última nota da obra, considerando a data de término, de início ou de criação da leitura, nessa ordem. Na migração a nota antiga é associada ao registro mais recente da edição, pois o banco antigo não informa a qual leitura ela pertencia.
+
+Ainda faltam fila, metas, desafios, humor, resenhas pessoais, leitor interno e importação de CSV no desktop.
 
 ### Linha de comando e API
 
@@ -172,4 +176,4 @@ Os testes precisam de `pdftotext` (pacote `poppler-utils`); o teste de tela prec
 Para detalhes de implementação veja `db/schema.sql` (DDL completo) e o workspace `rust/`.
 
 - Pré-visualize a organização com `mai-organize preview --root <destino>` ou `POST /organize/preview`, aplique com `mai-organize apply <manifesto>` / `POST /organize/apply/{id}` e reverta com `mai-organize rollback <manifesto>` / `POST /organize/rollback/{id}`.
-- Na tela Dados do desktop, **Organizador de arquivos → Ver prévia** compara os caminhos atuais com os sugeridos numa pasta de organização já configurada. A prévia do desktop só consulta o acervo. Aplicar e desfazer continuam disponíveis pela CLI e pela API.
+- Em **Configurações** no desktop, **Organizador de arquivos → Ver prévia** compara os caminhos atuais com os sugeridos numa pasta de organização já configurada. A prévia só consulta o acervo. Confira as mudanças antes de aplicar. Também é possível desfazer a organização pela interface.

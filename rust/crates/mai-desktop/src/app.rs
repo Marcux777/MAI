@@ -72,6 +72,8 @@ pub(crate) struct State {
     pub config_broken: bool,
     /// Escolha da pessoa em Configurações: consultar catálogos online ou não.
     pub online_lookups: bool,
+    pub preferences: mai_app::Preferences,
+    pub saving_preferences: bool,
     pub library: Option<Arc<Library>>,
     pub snapshot: Option<Rc<Snapshot>>,
     pub reading_statuses: Rc<ReadingStatuses>,
@@ -176,10 +178,25 @@ impl App {
             Ok(updates) => (updates, false),
             Err(_) => (UpdatesConfig::default(), true),
         };
-        let language = core::language_from_locale(|key| (environment.lookup)(key));
+        let (preferences, error) = match mai_app::Preferences::load(&environment.dirs) {
+            Ok(prefs) => (prefs, error),
+            Err(e) => {
+                use mai_app::LookupKind::*;
+                (mai_app::Preferences { language:None, disabled:vec![Books,Articles,Covers,Import,Automatic,Manual] }, Some(e.message()))
+            }
+        };
+        let language = preferences.language.as_deref().and_then(UiLanguage::parse)
+            .unwrap_or_else(|| {
+                // Ambientes sem locale conservam o idioma legado do desktop.
+                if ["LC_ALL", "LC_MESSAGES", "LANG"].iter().any(|key| (environment.lookup)(key).is_some_and(|v| !v.is_empty())) {
+                    UiLanguage::En
+                } else {
+                    UiLanguage::Pt
+                }
+            });
         let enrich = Arc::new(EnrichSession::new(environment.online && online_lookups));
         let css = theme::install();
-        theme::apply(&css, config.dark.unwrap_or(true));
+        theme::apply(&css, config.dark.unwrap_or_else(theme::system_dark));
 
         let topbar = classed(hbox(6), &["topbar"]);
         let brand = hbox(10);
@@ -240,6 +257,8 @@ impl App {
                 config,
                 config_broken,
                 online_lookups,
+                preferences,
+                saving_preferences: false,
                 library: None,
                 snapshot: None,
                 screen: Screen::Home,
@@ -365,7 +384,7 @@ impl App {
     }
 
     pub(crate) fn dark(&self) -> bool {
-        self.state.borrow().config.dark.unwrap_or(true)
+        self.state.borrow().config.dark.unwrap_or_else(theme::system_dark)
     }
 
     pub fn set_dark(self: &Rc<Self>, dark: bool) {
@@ -378,6 +397,41 @@ impl App {
     /// Consultas a catálogos online: só com o ambiente ligado e com a escolha feita em Configurações.
     pub(crate) fn online(&self) -> bool {
         self.environment.online && self.state.borrow().online_lookups
+    }
+
+    pub(crate) fn allows(&self, kind: mai_app::LookupKind) -> bool {
+        self.online() && !self.state.borrow().preferences.disabled.contains(&kind)
+    }
+
+    pub(crate) fn change_preferences(self: &Rc<Self>, change: impl FnOnce(&mut mai_app::Preferences)) {
+        let automatic_before = self.allows(mai_app::LookupKind::Automatic);
+        let prefs = {
+            let mut state = self.state.borrow_mut();
+            if state.saving_preferences { return; }
+            state.saving_preferences = true;
+            change(&mut state.preferences);
+            if let Some(lang) = state.preferences.language.as_deref().and_then(UiLanguage::parse) {
+                state.language = lang;
+            }
+            state.preferences.clone()
+        };
+        if !self.allows(mai_app::LookupKind::Automatic) {
+            self.drop_metadata();
+        } else if !automatic_before && self.state.borrow().organizer != OrganizerGate::Checking {
+            self.start_metadata();
+        }
+        let dirs = self.environment.dirs.clone();
+        let app = self.clone();
+        self.render();
+        self.background(async move {
+            let saved = gio::spawn_blocking(move || prefs.save(&dirs)).await;
+            app.state.borrow_mut().saving_preferences = false;
+            if matches!(saved,Ok(Ok(()))) {
+                app.render();
+            } else {
+                app.fail("Não foi possível salvar as preferências. A mudança vale apenas nesta sessão.".into());
+            }
+        });
     }
 
     pub(crate) fn online_lookups(&self) -> bool {
@@ -434,12 +488,25 @@ impl App {
         core::current_status(book, &self.state.borrow().reading_statuses)
     }
 
-    /// Idioma dos nomes de status (português, ou inglês com locale `en…`).
+    /// Seleciona um texto de interface sem alterar os dados do acervo.
+    pub(crate) fn tr(&self, pt: &'static str, en: &'static str) -> &'static str {
+        match self.language() {
+            UiLanguage::Pt => pt,
+            UiLanguage::En => en,
+        }
+    }
+
     pub(crate) fn language(&self) -> UiLanguage {
         self.state.borrow().language
     }
 
-    /// Nome do status atual do livro no idioma escolhido.
+    /// Legenda da estante com os dados carregados em lote.
+    pub(crate) fn book_caption(&self, book: &Book) -> String {
+        let state = self.state.borrow();
+        let status = core::current_status(book, &state.reading_statuses);
+        core::reading_caption(book, status, state.reading_progresses.get(&book.id).copied(), state.language)
+    }
+
     pub(crate) fn status_label(&self, book: &Book) -> &'static str {
         self.reading_status(book).label(self.language())
     }
@@ -843,7 +910,7 @@ impl App {
         let Some((path, library)) = next else { return };
         self.pause_metadata();
         let app = Rc::clone(self);
-        let online = self.online();
+        let online = self.allows(mai_app::LookupKind::Import);
         let online_flag = self.enrich.online_flag();
         let key = self.environment.google_key.clone();
         self.background(async move {
@@ -959,7 +1026,14 @@ impl App {
             let state = self.state.borrow();
             (state.library.is_some(), state.screen.tab())
         };
+        let english = self.language() == UiLanguage::En;
+        self.search.set_placeholder_text(Some(if english { "Title, author or ISBN" } else { "Título, autor ou ISBN" }));
         for (screen, button) in &self.tabs {
+            button.set_label(if english { match screen {
+                Screen::Home => "Home", Screen::Library | Screen::Book(_) => "Library",
+                Screen::Discover => "Discover", Screen::Challenges => "Challenges",
+                Screen::Statistics => "Statistics", Screen::Data => "Settings",
+            }} else { screen.label() });
             button.set_sensitive(open);
             if open && *screen == current {
                 button.add_css_class("active");

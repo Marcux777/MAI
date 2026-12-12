@@ -10,7 +10,7 @@ pub mod selection;
 pub mod timer;
 pub mod update;
 
-pub use mai_app::{Book, Collection, ItemKinds, ReadingStatuses, Snapshot};
+pub use mai_app::{Book, Collection, ItemKinds, ReadingProgress, ReadingStatuses, Snapshot};
 pub use mai_core::csl::Kind;
 pub use selection::Selection;
 use mai_core::reading::{ReadingStatus, UiLanguage};
@@ -452,6 +452,38 @@ pub fn caption_with_fallback(book: &Book, fallback: &str) -> String {
     }
 }
 
+/// Legenda curta de RI-03. A leitura mais recente determina o estado (RN-02).
+pub fn reading_caption(book: &Book, status: ReadingStatus, progress: Option<ReadingProgress>, lang: UiLanguage) -> String {
+    if status.is_in_progress() {
+        let percent = progress.and_then(|p| p.percentage.or_else(|| {
+            let (Some(page), Some(total)) = (p.current_page, book.pages.filter(|n| *n > 0)) else {
+                return None;
+            };
+            Some(((i64::from(page) * 100 / i64::from(total)).clamp(0, 100)) as i32)
+        }));
+        if let Some(percent) = percent {
+            return match (status, lang) {
+                (ReadingStatus::Paused, UiLanguage::Pt) => format!("Pausado · {percent}%"),
+                (ReadingStatus::Paused, UiLanguage::En) => format!("Paused · {percent}%"),
+                (_, UiLanguage::Pt) => format!("{percent}% lido"),
+                (_, UiLanguage::En) => format!("{percent}% read"),
+            };
+        }
+        if let Some(page) = progress.and_then(|p| p.current_page) {
+            return match lang {
+                UiLanguage::Pt => format!("Página {page}"),
+                UiLanguage::En => format!("Page {page}"),
+            };
+        }
+    }
+    if status == ReadingStatus::Read {
+        if let Some(rating) = book.rating {
+            return format!("★ {}", decimal(rating));
+        }
+    }
+    status.label(lang).into()
+}
+
 /// Cor da capa de reserva (0–11), estável por título.
 pub fn cover_color(title: &str) -> usize {
     let hash = title
@@ -551,6 +583,21 @@ mod presentation_tests {
             db_path: Default::default(),
             db_bytes: 0,
         }
+    }
+
+    #[test]
+    fn reading_captions_follow_current_state_and_available_progress() {
+        let mut b = book(Some(200));
+        b.rating = Some(4.5);
+        let page = ReadingProgress { current_page: Some(50), percentage: None };
+        let percent = ReadingProgress { current_page: None, percentage: Some(73) };
+        assert_eq!(reading_caption(&b, ReadingStatus::Reading, Some(page), UiLanguage::Pt), "25% lido");
+        assert_eq!(reading_caption(&b, ReadingStatus::Paused, Some(percent), UiLanguage::En), "Paused · 73%");
+        assert_eq!(reading_caption(&b, ReadingStatus::Read, Some(percent), UiLanguage::Pt), "★ 4,5");
+        assert_eq!(reading_caption(&b, ReadingStatus::WantToRead, None, UiLanguage::Pt), "Quero ler");
+        assert_eq!(reading_caption(&b, ReadingStatus::Abandoned, Some(page), UiLanguage::En), "Abandoned");
+        b.pages = None;
+        assert_eq!(reading_caption(&b, ReadingStatus::Reading, Some(page), UiLanguage::Pt), "Página 50");
     }
 
     #[test]

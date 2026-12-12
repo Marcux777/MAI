@@ -109,7 +109,7 @@ pub(crate) fn pick_file(app: &Rc<App>, accept: impl FnOnce(CoverImage) + 'static
 pub(crate) fn download(
     app: &Rc<App>, url: String, failed: impl FnOnce(String) + 'static, accept: impl FnOnce(CoverImage) + 'static,
 ) {
-    let online = app.online();
+    let online = app.allows(mai_app::LookupKind::Covers);
     let app = Rc::clone(app);
     let next = Rc::clone(&app);
     app.background(async move {
@@ -262,7 +262,7 @@ pub(crate) fn menu(app: &Rc<App>, detail: &EditionDetail, has_cover: bool) -> gt
     column.append(&from_file);
 
     let from_search = item(texts.from_search);
-    let online = app.online();
+    let online = app.allows(mai_app::LookupKind::Covers);
     from_search.set_sensitive(online);
     let (weak_app, weak_pop, detail_copy) = (Rc::downgrade(app), popover.downgrade(), detail.clone());
     from_search.connect_clicked(move |_| {

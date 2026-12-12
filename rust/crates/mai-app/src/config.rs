@@ -171,6 +171,35 @@ impl Privacy {
     }
 }
 
+/// Preferências por finalidade, independentes da chave global de privacidade.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LookupKind { Books, Articles, Covers, Import, Automatic, Manual }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Preferences {
+    pub language: Option<String>,
+    pub disabled: Vec<LookupKind>,
+}
+
+impl Preferences {
+    pub fn load(dirs: &AppDirs) -> Result<Self, AppError> {
+        let path = dirs.config.join("preferences.toml");
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Ok(meta) if meta.is_file() && meta.len() <= 4096 => {}
+            _ => return Err(AppError::ConfigUnreadable(path)),
+        }
+        fs::read_to_string(&path).ok().and_then(|t| toml::from_str(&t).ok())
+            .ok_or(AppError::ConfigUnreadable(path))
+    }
+
+    pub fn save(&self, dirs: &AppDirs) -> Result<(), AppError> {
+        write_private(&dirs.config.join("preferences.toml"), &toml::to_string_pretty(self).map_err(|_| AppError::Io)?)
+    }
+}
+
 /// Preferências da busca de atualizações (SPEC-UPD R12). Fica em `updates.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -268,6 +297,21 @@ mod privacy_tests {
         let dir = tmp.path().canonicalize().unwrap().join("config");
         fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
         (tmp, dir)
+    }
+
+    #[test]
+    fn preferences_keep_independent_choices_and_reject_invalid_files() {
+        let (_dir, home) = private_dir();
+        let dirs = AppDirs { config: home.clone(), data: home.join("data"), home };
+        assert_eq!(Preferences::load(&dirs).unwrap(), Preferences::default());
+        let choices = Preferences {
+            language: Some("pt".into()),
+            disabled: vec![LookupKind::Books, LookupKind::Automatic],
+        };
+        choices.save(&dirs).unwrap();
+        assert_eq!(Preferences::load(&dirs).unwrap(), choices);
+        fs::write(dirs.config.join("preferences.toml"), "disabled = ['invalid']").unwrap();
+        assert!(Preferences::load(&dirs).is_err());
     }
 
     #[test]

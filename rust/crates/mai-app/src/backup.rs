@@ -109,7 +109,7 @@ impl Library {
         }
         // Ordem estável no arquivo: a do cadastro.
         added.sort_unstable_by_key(|(id, _)| *id);
-        let (details, readings, shelves, pairs) = self.pool().read(|conn| {
+        let (details, readings, sessions, ratings, shelves, pairs) = self.pool().read(|conn| {
             let mut details: Vec<EditionDetail> = Vec::with_capacity(added.len());
             for (id, _) in &added {
                 // Um livro apagado entre a listagem e a leitura simplesmente não entra.
@@ -120,6 +120,8 @@ impl Library {
             Ok((
                 details,
                 mai_db::reading::all_readings_conn(conn)?,
+                mai_db::session::all_sessions_conn(conn)?,
+                mai_db::reading::ratings_conn(conn, None)?,
                 mai_db::collections::list_collections_conn(conn)?.items,
                 mai_db::shelf::collection_pairs_conn(conn)?,
             ))
@@ -128,6 +130,14 @@ impl Library {
         let mut by_edition: BTreeMap<i64, Vec<Reading>> = BTreeMap::new();
         for reading in readings {
             by_edition.entry(reading.edition_id).or_default().push(reading);
+        }
+        let mut sessions_by_book = BTreeMap::<_,Vec<_>>::new();
+        for session in sessions {
+            sessions_by_book.entry(session.edition_id).or_default().push(session);
+        }
+        let mut ratings_by_book = BTreeMap::<_,BTreeMap<_,_>>::new();
+        for (edition, number, rating) in ratings {
+            ratings_by_book.entry(edition).or_default().insert(number,rating);
         }
         let mut shelves_of: HashMap<i64, Vec<i64>> = HashMap::new();
         for (shelf, edition) in pairs {
@@ -166,6 +176,8 @@ impl Library {
                     rating: d.rating,
                     status: status.as_str(),
                     readings,
+                    sessions: sessions_by_book.remove(&d.edition_id).unwrap_or_default(),
+                    reading_ratings: ratings_by_book.remove(&d.edition_id).unwrap_or_default(),
                     shelves,
                     files: d
                         .files
@@ -292,6 +304,8 @@ struct ExportBook {
     /// Um dos cinco códigos de `ReadingStatus`.
     status: &'static str,
     readings: Vec<Reading>,
+    sessions: Vec<mai_core::session::ReadingSession>,
+    reading_ratings: BTreeMap<i32,f64>,
     /// Ids de `shelves`.
     shelves: Vec<i64>,
     files: Vec<ExportFile>,
@@ -505,6 +519,38 @@ mod tests {
         // O próprio acervo em uso (com -wal) não é uma cópia de segurança.
         assert!(matches!(restore_as_new(&h.dirs, &db), Err(AppError::Restore(_))));
         assert_eq!(fs::read_dir(&data_dir).unwrap().count(), files_before);
+    }
+
+    #[test]
+    fn rereading_preserves_sessions_ratings_and_stop_pages() {
+        let h = home();
+        let library = library_with_books(&h);
+        let id = library.snapshot().unwrap().books.into_iter().find(|b| b.title=="Dom Casmurro").unwrap().id;
+        use ReadingStatus::*;
+        library.set_reading_status(id, Reading).unwrap();
+        library.create_reading_session(id,1,"2026-12-10",0,30,91).unwrap();
+        library.set_reading_status(id, Paused).unwrap();
+        assert_eq!(library.reading(id,1).unwrap().stopped_at_page,Some(30));
+        assert!(library.set_stop_page(id,1,257).is_err());
+        library.set_stop_page(id,1,42).unwrap();
+        library.set_reading_status(id, Reading).unwrap();
+        assert_eq!(library.reading(id,1).unwrap().current_page,Some(42));
+        library.set_reading_status(id, Read).unwrap();
+        library.start_reread(id).unwrap();
+        assert!(library.start_reread(id).is_err());
+        assert_eq!(library.reading(id,2).unwrap().current_page,None);
+        library.set_reading_status(id,Read).unwrap();
+        library.set_rating(id,Some(3.0)).unwrap();
+        let out = h.root.join("export");
+        fs::create_dir(&out).unwrap();
+        let path = library.export(&out,ExportFormat::Json).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let book = &json["books"][0];
+        assert_eq!(book["sessions"][0]["duration_seconds"],91);
+        assert_eq!(book["sessions"][0]["reading_number"],1);
+        assert_eq!(book["reading_ratings"],serde_json::json!({"1":4.5,"2":3.0}));
+        library.set_rating(id,None).unwrap();
+        assert_eq!(library.snapshot().unwrap().books.iter().find(|b| b.id==id).unwrap().rating,Some(4.5));
     }
 
     #[test]

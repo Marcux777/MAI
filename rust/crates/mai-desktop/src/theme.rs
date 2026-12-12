@@ -1,59 +1,56 @@
-//! Tema "biblioteca antiga" em claro e escuro: nogueira, couro vinho, latão e pergaminho.
-//! Contraste de texto AA nos dois modos (pares conferidos ao escolher a paleta).
+//! Paleta brasileira em dois modos, com azul de fundo, verde nas ações e amarelo nos destaques.
 
 use gtk4 as gtk;
 use gtk::gdk;
 
-/// Escuro: sala de leitura à noite (madeira escura, texto cor de pergaminho, detalhes em latão).
 const DARK: &str = "
-@define-color bg #17110c;
-@define-color panel #211810;
-@define-color raised #2b2016;
-@define-color line #3e2f20;
-@define-color strong_line #6a5436;
-@define-color ink #f1e6cc;
-@define-color soft #c2b08e;
-@define-color accent #8c2f25;
-@define-color accent_ink #f8ecd2;
-@define-color bright #d8b46a;
-@define-color gilt #c9a153;
-@define-color gilt_ink #22170c;
-@define-color star #e2b552;
-@define-color star_empty #8a7454;
-@define-color leather #4a1c17;
-@define-color walnut #3a2a1a;
-@define-color on_leather #f4e7c9;
-@define-color plank_top #7a5432;
-@define-color plank_front #4a3019;
-@define-color glow #241a12;
-@define-color scrim rgba(10,6,3,.75);
-@define-color focus #f0c96a;
+@define-color bg #0b192d;
+@define-color panel #112640;
+@define-color raised #1b3552;
+@define-color line #31506b;
+@define-color strong_line #537995;
+@define-color ink #f4f8ff;
+@define-color soft #b7cce0;
+@define-color accent #006847;
+@define-color accent_ink #ffffff;
+@define-color bright #ffe172;
+@define-color gilt #f6cc45;
+@define-color gilt_ink #112139;
+@define-color star #ffd95a;
+@define-color star_empty #8297aa;
+@define-color leather #00543d;
+@define-color walnut #123559;
+@define-color on_leather #ffffff;
+@define-color plank_top #34608b;
+@define-color plank_front #173552;
+@define-color glow #102e43;
+@define-color scrim rgba(3,12,25,.75);
+@define-color focus #ffdf64;
 ";
 
-/// Claro: papel envelhecido, tinta sépia, vinho e latão.
 const LIGHT: &str = "
-@define-color bg #f2e9d6;
-@define-color panel #faf5e9;
-@define-color raised #eadfc6;
-@define-color line #d6c6a3;
-@define-color strong_line #9e845a;
-@define-color ink #2a1c11;
-@define-color soft #5c4934;
-@define-color accent #7a2620;
-@define-color accent_ink #fbf3e2;
-@define-color bright #8a3b1c;
-@define-color gilt #c49a45;
-@define-color gilt_ink #24180c;
-@define-color star #8a5a10;
-@define-color star_empty #8f7a5c;
-@define-color leather #5a1d17;
-@define-color walnut #4a3320;
-@define-color on_leather #f6ead0;
-@define-color plank_top #9a7048;
-@define-color plank_front #5e3f24;
-@define-color glow #f8f1e1;
-@define-color scrim rgba(40,25,10,.55);
-@define-color focus #23466e;
+@define-color bg #edf5fa;
+@define-color panel #ffffff;
+@define-color raised #e1edf5;
+@define-color line #b4cddf;
+@define-color strong_line #6d92ab;
+@define-color ink #072344;
+@define-color soft #3a536b;
+@define-color accent #006644;
+@define-color accent_ink #ffffff;
+@define-color bright #005739;
+@define-color gilt #ffdf61;
+@define-color gilt_ink #112139;
+@define-color star #805400;
+@define-color star_empty #6b8094;
+@define-color leather #00533e;
+@define-color walnut #134974;
+@define-color on_leather #ffffff;
+@define-color plank_top #377592;
+@define-color plank_front #1c4968;
+@define-color glow #f8fcff;
+@define-color scrim rgba(8,25,48,.55);
+@define-color focus #004595;
 ";
 
 /// Títulos em serifa (a primeira instalada da lista; Noto Serif existe na máquina); texto corrido em sans.
@@ -192,6 +189,14 @@ pub fn install() -> gtk::CssProvider {
         );
     }
     provider
+}
+
+pub fn system_dark() -> bool {
+    use gtk::prelude::*;
+    gtk::Settings::default().is_some_and(|s| {
+        s.property::<bool>("gtk-application-prefer-dark-theme")
+            || s.property::<Option<String>>("gtk-theme-name").is_some_and(|n| n.to_lowercase().contains("dark"))
+    })
 }
 
 pub fn apply(provider: &gtk::CssProvider, dark: bool) {

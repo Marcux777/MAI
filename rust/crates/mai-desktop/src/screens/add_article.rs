@@ -138,7 +138,7 @@ pub(crate) fn open(app: &Rc<App>) {
             }
         }
     };
-    if !app.online() {
+    if !app.allows(mai_app::LookupKind::Articles) {
         say("A MAI está offline ou a busca online está desligada em Configurações › Internet. Nada é enviado.");
         search.set_sensitive(false);
         term.set_sensitive(false);
