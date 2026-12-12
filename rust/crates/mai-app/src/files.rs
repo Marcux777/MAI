@@ -118,3 +118,32 @@ impl Library {
         (fits(width) && fits(height)).then_some(bytes)
     }
 }
+
+/// Anexos PDF identificados pelo catálogo. A descoberta de um ID não autoriza abrir o arquivo.
+pub fn pdf_ids(files: &[mai_core::domain::FileRow]) -> Vec<i64> {
+    files.iter().filter(|f| Path::new(&f.path).extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))).map(|f| f.id).collect()
+}
+
+impl Library {
+    pub fn pdf_pages(
+        &self, edition_id: i64, file_id: Option<i64>, start: u32, count: u32,
+    ) -> Result<(i64, mai_extract::pdf_text::PageWindow), &'static str> {
+        let edition = self.detail(edition_id).map_err(|_| "Não foi possível consultar essa edição.")?;
+        let ids = pdf_ids(&edition.files);
+        let selected = match (ids.as_slice(), file_id) {
+            ([], _) => return Err("Edição sem PDF anexado."),
+            ([only], None) => *only,
+            (_, Some(id)) if ids.contains(&id) => id,
+            (_, Some(_)) => return Err("PDF não pertence a esta edição."),
+            (_, None) => return Err("Há vários PDFs. Escolha um file_id de mai_get."),
+        };
+        let row = edition.files.iter().find(|f| f.id == selected).ok_or("Anexo ausente.")?;
+        if row.drm {
+            return Err("PDF com DRM. Leitura indisponível.");
+        }
+        let sha = row.sha256.as_deref().filter(|s| s.len()==64).ok_or("PDF sem hash de importação.")?;
+        let file = self.open_in_folders(Path::new(&row.path)).map_err(FileRefusal::message)?;
+        Ok((selected, mai_extract::pdf_text::extract_pages(file, sha, start, count)?))
+    }
+}

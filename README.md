@@ -142,6 +142,15 @@ Compile com `cargo build --locked --offline --manifest-path rust/Cargo.toml -p m
 
 A pesquisa local devolve até 20 resultados. O cadastro guarda a referência sem PDF. Se já existir, devolve o ID sem consultar a rede. Para novas referências, a MAI envia o DOI a Crossref ou DataCite conforme a preferência de consultas online. O cliente pode compartilhar os metadados retornados com o modelo. Habilite o cadastro apenas em projetos confiáveis, pois ele vale para todas as chamadas da sessão. Veja o [contrato MCP](docs/specs/mcp.md).
 
+#### Leitura e comparação de PDFs
+
+Passe `--allow-pdf` para permitir leitura de anexos. Essa opção funciona com ou sem `--allow-add`. Para revogar o acesso, retire a opção e encerre as sessões antigas. A extração roda localmente com `pdftotext` (Poppler). O T3 pode enviar o texto retornado ao modelo e mantê-lo no histórico. Habilite a opção apenas para acervos que você pode compartilhar.
+
+- “Leia as páginas 2 a 4 do PDF da edição 42.” Use `mai_read_pdf` com `edition_id=42`, `start_page=2` e `page_count=3`. O padrão é uma página, o máximo é cinco. Para continuar uma página longa, repita a página com `offset` igual a `next_offset`.
+- “Compare como os artigos 42 e 57 definem aprendizagem ativa e cite as páginas.” Use `mai_search_pdf` em cada edição com `query`. A busca literal ignora diferenças de caixa e espaços, mantém os acentos e retorna o primeiro trecho por página. Use `page_count` para limitar a busca (padrão e máximo de 50). Continue em `next_page` quando houver. Leia o contexto com `mai_read_pdf` antes de comparar.
+
+As páginas são contadas desde a primeira folha do arquivo, inclusive a capa. Com vários anexos, escolha um `file_id` da lista `pdf_file_ids` de `mai_get`. A leitura exige um PDF anexado de até 64 MiB, sem DRM e com o hash da importação. O cadastro por DOI não baixa o PDF. Páginas sem texto extraível aparecem em `pages_without_text`. Não há OCR nessa ferramenta.
+
 ### Linha de comando e API
 
 Banco criado por versão anterior: rode `mai-init-db --check` antes; mudar a estrutura exige autorização e pasta de

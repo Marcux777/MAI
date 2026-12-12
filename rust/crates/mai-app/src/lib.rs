@@ -34,7 +34,7 @@ pub use covers::{
 };
 pub use enrich::EnrichSession;
 pub use error::AppError;
-pub use files::{image_dimensions, FileRefusal, MAX_COVER_BYTES, MAX_COVER_SIDE};
+pub use files::{image_dimensions, pdf_ids, FileRefusal, MAX_COVER_BYTES, MAX_COVER_SIDE};
 pub use import::{local_extractor, online_providers, ImportResult, ImportStatus};
 pub use library::{candidates, suggest_folders, Candidate, Library, UpgradePlan};
 pub use mai_core::ids::WorkId;

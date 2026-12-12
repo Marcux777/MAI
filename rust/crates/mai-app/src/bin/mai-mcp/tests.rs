@@ -16,6 +16,7 @@ fn isolated() -> (tempfile::TempDir, Server) {
             dirs,
             phase: Phase::New,
             allow_add: false,
+            allow_pdf: false,
             lookup: |_| panic!("consulta externa inesperada"),
         },
     )
@@ -183,4 +184,108 @@ fn local_library_and_online_import_are_separate() {
             | "identifiers"
     )));
     assert!(s.call("mai_get", &json!({"edition_id":9999})).is_err());
+}
+
+#[test]
+fn pdf_permission_is_independent_of_registration() {
+    let (_tmp, mut server) = isolated();
+    for phase in [Phase::New, Phase::Initializing, Phase::Ready] {
+        for add in [false, true] {
+            for pdf in [false, true] {
+                server.phase = phase;
+                server.allow_add = add;
+                server.allow_pdf = pdf;
+                let listing = server
+                    .handle(json!({"id":1,"jsonrpc":"2.0","method":"tools/list"}))
+                    .unwrap();
+                for (name, allowed) in [
+                    ("mai_read_pdf", pdf),
+                    ("mai_search_pdf", pdf),
+                    ("mai_add_article", add),
+                    ("mai_get", true),
+                    ("mai_search", true),
+                ] {
+                    let expected = allowed && phase == Phase::Ready;
+                    assert_eq!(
+                        listing["result"]["tools"]
+                            .as_array()
+                            .is_some_and(|list| list.iter().any(|t| t["name"] == name)),
+                        expected
+                    );
+                    let response=server.handle(json!({"id":2,"jsonrpc":"2.0","method":"tools/call","params":{"name":name,"arguments":{"edition_id":1}}})).unwrap();
+                    assert_eq!(
+                        response.get("result").is_some(),
+                        expected,
+                        "{phase:?} {name} {pdf} {add}"
+                    );
+                    assert_eq!(server.phase, phase);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn pdf_content_is_bound_to_the_catalogued_copy() {
+    let (_tmp, mut server) = isolated();
+    let lib = Library::create(&server.dirs, server.dirs.default_db()).unwrap();
+    DesktopConfig {
+        dark: None,
+        library: Some(lib.config().clone()),
+    }
+    .save(&server.dirs.config_file())
+    .unwrap();
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../tests/fixtures/pdf_parity/acentos.pdf");
+    assert_eq!(
+        lib.import_file(&source, &mai_app::local_extractor(), &[])
+            .status,
+        mai_app::ImportStatus::Added
+    );
+    let id = lib.snapshot().unwrap().books[0].id;
+    let row = lib.detail(id).unwrap().files.remove(0);
+    drop(lib);
+    let args = json!({"edition_id":id});
+    assert!(server.call("mai_read_pdf", &args).is_err());
+    assert!(server
+        .call("mai_get", &args)
+        .unwrap()
+        .get("pdf_file_ids")
+        .is_none());
+    server.allow_pdf = true;
+    assert_eq!(
+        server.call("mai_get", &args).unwrap()["pdf_file_ids"],
+        json!([row.id])
+    );
+    let result = server.call("mai_read_pdf", &args).unwrap();
+    assert_eq!(result["pages"][0]["page"], 1);
+    assert!(result["pages"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Introdução"));
+    assert!(result["next_page"].is_null());
+    let found = server
+        .call(
+            "mai_search_pdf",
+            &json!({"edition_id":id,"query":"INTRODUÇÃO   À programação"}),
+        )
+        .unwrap();
+    assert_eq!(found["pages"][0]["page"], 1);
+    assert!(!found.to_string().contains(&row.path));
+    for args in [
+        json!({"edition_id":id,"file_id":row.id+1}),
+        json!({"edition_id":id,"path":row.path}),
+        json!({"edition_id":id,"start_page":0}),
+        json!({"edition_id":id,"page_count":6}),
+    ] {
+        assert!(server.call("mai_read_pdf", &args).is_err());
+    }
+    std::fs::write(&row.path, b"%PDF-1.4 changed").unwrap();
+    assert!(server
+        .call("mai_read_pdf", &args)
+        .unwrap_err()
+        .contains("mudou"));
+    std::fs::remove_file(&row.path).unwrap();
+    std::os::unix::fs::symlink(&source, &row.path).unwrap();
+    assert!(server.call("mai_read_pdf", &args).is_err());
 }

@@ -6,6 +6,7 @@ pub mod mobi;
 #[cfg(target_os = "linux")]
 pub mod ocr;
 pub mod pdf;
+pub mod pdf_text;
 
 use std::os::fd::BorrowedFd;
 use std::path::Path;

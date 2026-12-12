@@ -1,4 +1,4 @@
-use super::Server;
+use super::{pdf, Server};
 use mai_app::{AppError, DesktopConfig, Library, Privacy, RegisterOutcome};
 use serde_json::{json, Value};
 
@@ -6,21 +6,25 @@ const SEARCH: &str = "mai_search";
 const GET: &str = "mai_get";
 const ADD: &str = "mai_add_article";
 
-pub fn available(name: &str, allow_add: bool) -> bool {
-    matches!(name, SEARCH | GET) || (allow_add && name == ADD)
+pub fn available(name: &str, allow_add: bool, allow_pdf: bool) -> bool {
+    matches!(name, SEARCH | GET) || (allow_add && name == ADD) || (allow_pdf && pdf::is_tool(name))
 }
 
-pub fn list(allow_add: bool) -> Vec<Value> {
+pub fn list(allow_add: bool, allow_pdf: bool) -> Vec<Value> {
     let string = json!({"type":"string","minLength":1,"maxLength":400});
-    [
+    let mut tools: Vec<Value> = [
         (SEARCH,"Busca local por título, autor, editora, DOI ou arXiv. Até 20 resultados.","query",string.clone()),
         (GET,"Consulta os metadados bibliográficos de uma edição local.","edition_id",json!({"type":"integer","minimum":1})),
         (ADD,"A pedido do usuário, cadastra uma referência por DOI ou arXiv. Consulta Crossref/DataCite se nova. Não baixa PDF.","identifier",string),
-    ].into_iter().filter(|(name,..)|available(name,allow_add)).map(|(name,description,key,schema)|json!({
+    ].into_iter().filter(|(name,..)|available(name,allow_add,allow_pdf)).map(|(name,description,key,schema)|json!({
         "name":name,"description":description,
         "annotations":{"readOnlyHint":name!=ADD,"destructiveHint":false,"idempotentHint":true,"openWorldHint":name==ADD},
         "inputSchema":{"type":"object","properties":{(key):schema},"required":[key],"additionalProperties":false}
-    })).collect()
+    })).collect();
+    if allow_pdf {
+        tools.extend(pdf::definitions());
+    }
+    tools
 }
 
 fn message(e: AppError) -> String {
@@ -40,7 +44,7 @@ fn text(value: &Value) -> Result<&str, String> {
 }
 
 impl Server {
-    fn library(&self) -> Result<Library, String> {
+    pub(super) fn library(&self) -> Result<Library, String> {
         let config = DesktopConfig::load(&self.dirs.config_file())
             .map_err(message)?
             .library
@@ -71,6 +75,7 @@ impl Server {
                     .filter(|n| *n > 0)
                     .ok_or("Informe edition_id positivo.")?;
                 let d = self.library()?.detail(id).map_err(message)?;
+                let pdfs = self.allow_pdf.then(|| mai_app::pdf_ids(&d.files));
                 let identifiers: Vec<_> = d
                     .identifiers
                     .into_iter()
@@ -81,12 +86,15 @@ impl Server {
                         )
                     })
                     .collect();
-                Ok(
-                    json!({"edition_id":id,"title":d.title,"authors":d.authors,"year":d.year,
+                let mut result = json!({"edition_id":id,"title":d.title,"authors":d.authors,"year":d.year,
                     "publisher":d.publisher,"type":d.csl.item_type,"container":d.csl.container_title,
-                    "volume":d.csl.volume,"issue":d.csl.issue,"pages":d.csl.page,"identifiers":identifiers}),
-                )
+                    "volume":d.csl.volume,"issue":d.csl.issue,"pages":d.csl.page,"identifiers":identifiers});
+                if let Some(ids) = pdfs {
+                    result["pdf_file_ids"] = json!(ids);
+                }
+                Ok(result)
             }
+            _ if self.allow_pdf && pdf::is_tool(name) => pdf::call(self, name, args),
             ADD if self.allow_add => {
                 let id = mai_app::parse_work(text(&args["identifier"])?).map_err(message)?;
                 let library = self.library()?;
