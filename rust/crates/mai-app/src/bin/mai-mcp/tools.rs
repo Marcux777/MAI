@@ -1,0 +1,111 @@
+use super::Server;
+use mai_app::{AppError, DesktopConfig, Library, Privacy, RegisterOutcome};
+use serde_json::{json, Value};
+
+const SEARCH: &str = "mai_search";
+const GET: &str = "mai_get";
+const ADD: &str = "mai_add_article";
+
+pub fn available(name: &str, allow_add: bool) -> bool {
+    matches!(name, SEARCH | GET) || (allow_add && name == ADD)
+}
+
+pub fn list(allow_add: bool) -> Vec<Value> {
+    let string = json!({"type":"string","minLength":1,"maxLength":400});
+    [
+        (SEARCH,"Busca local por título, autor, editora, DOI ou arXiv. Até 20 resultados.","query",string.clone()),
+        (GET,"Consulta os metadados bibliográficos de uma edição local.","edition_id",json!({"type":"integer","minimum":1})),
+        (ADD,"A pedido do usuário, cadastra uma referência por DOI ou arXiv. Consulta Crossref/DataCite se nova. Não baixa PDF.","identifier",string),
+    ].into_iter().filter(|(name,..)|available(name,allow_add)).map(|(name,description,key,schema)|json!({
+        "name":name,"description":description,
+        "annotations":{"readOnlyHint":name!=ADD,"destructiveHint":false,"idempotentHint":true,"openWorldHint":name==ADD},
+        "inputSchema":{"type":"object","properties":{(key):schema},"required":[key],"additionalProperties":false}
+    })).collect()
+}
+
+fn message(e: AppError) -> String {
+    match e {
+        AppError::ConfigUnreadable(_) | AppError::Folder(..) | AppError::AlreadyExists(_) => {
+            "Confira a configuração e as pastas no desktop MAI.".into()
+        }
+        _ => e.message(),
+    }
+}
+
+fn text(value: &Value) -> Result<&str, String> {
+    value
+        .as_str()
+        .filter(|v| !v.trim().is_empty() && v.len() <= 400 && !v.chars().any(char::is_control))
+        .ok_or_else(|| "Informe texto de até 400 bytes sem caracteres de controle.".into())
+}
+
+impl Server {
+    fn library(&self) -> Result<Library, String> {
+        let config = DesktopConfig::load(&self.dirs.config_file())
+            .map_err(message)?
+            .library
+            .ok_or("Escolha primeiro um acervo no desktop MAI.")?;
+        Library::open(&self.dirs, config).map_err(message)
+    }
+
+    pub(super) fn call(&self, name: &str, args: &Value) -> Result<Value, String> {
+        match name {
+            SEARCH => {
+                let query = text(&args["query"])?;
+                let library = self.library()?;
+                if let Ok(work) = mai_app::parse_work(query) {
+                    let mut items = Vec::new();
+                    if let Some(id) = library.find_work(&work).map_err(message)? {
+                        let d = library.detail(id).map_err(message)?;
+                        items.push(json!({"edition_id":id,"title":d.title,"authors":d.authors.join(", "),"year":d.year}));
+                    }
+                    return Ok(json!({"total":items.len(),"items":items}));
+                }
+                let (total, rows) = library.bibliographic_search(query).map_err(message)?;
+                let items:Vec<_> = rows.into_iter().map(|r|json!({"edition_id":r.edition_id,"title":r.title,"authors":r.authors,"year":r.year})).collect();
+                Ok(json!({"total":total,"items":items}))
+            }
+            GET => {
+                let id = args["edition_id"]
+                    .as_i64()
+                    .filter(|n| *n > 0)
+                    .ok_or("Informe edition_id positivo.")?;
+                let d = self.library()?.detail(id).map_err(message)?;
+                let identifiers: Vec<_> = d
+                    .identifiers
+                    .into_iter()
+                    .filter(|i| {
+                        matches!(
+                            i.scheme.to_ascii_uppercase().as_str(),
+                            "DOI" | "ARXIV" | "ISBN" | "ISBN10" | "ISBN13"
+                        )
+                    })
+                    .collect();
+                Ok(
+                    json!({"edition_id":id,"title":d.title,"authors":d.authors,"year":d.year,
+                    "publisher":d.publisher,"type":d.csl.item_type,"container":d.csl.container_title,
+                    "volume":d.csl.volume,"issue":d.csl.issue,"pages":d.csl.page,"identifiers":identifiers}),
+                )
+            }
+            ADD if self.allow_add => {
+                let id = mai_app::parse_work(text(&args["identifier"])?).map_err(message)?;
+                let library = self.library()?;
+                if let Some(existing) = library.find_work(&id).map_err(message)? {
+                    return Ok(json!({"status":"exists","edition_id":existing}));
+                }
+                if !Privacy::load(&self.dirs.privacy_file()).is_ok_and(|p| p.online_lookups) {
+                    return Err(
+                        "Consultas online desativadas ou preferência ilegível na MAI.".into(),
+                    );
+                }
+                let work = (self.lookup)(&id).map_err(message)?;
+                let (status, edition_id) = match library.register_work(&work).map_err(message)? {
+                    RegisterOutcome::Added(id) => ("added", id),
+                    RegisterOutcome::Exists(id) => ("exists", id),
+                };
+                Ok(json!({"status":status,"edition_id":edition_id}))
+            }
+            _ => Err("Ferramenta indisponível.".into()),
+        }
+    }
+}

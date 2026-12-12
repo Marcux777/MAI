@@ -128,6 +128,20 @@ Para medir o tempo, escolha **Iniciar cronômetro** em **Leitura**. Use **Pausar
 Ainda não disponíveis (aparecem assim nas telas): histórico de releituras, fila, metas, desafios, humor,
 resenhas, leitor interno, importar CSV e aplicar a organização pela interface.
 
+### Agentes de IA via MCP
+
+O servidor local `mai-mcp` usa o acervo escolhido na interface. Selecione um acervo e feche a janela da MAI antes de usar o agente. O servidor abre o banco a cada chamada e libera a trava ao terminar. Se o acervo estiver em uso ou exigir atualização de estrutura, resolva isso no desktop.
+
+Compile com `cargo build --locked --offline --manifest-path rust/Cargo.toml -p mai-app --bin mai-mcp`. No projeto MAI do T3, adicione um servidor MCP local chamado `mai`, com transporte stdio e o caminho absoluto de `rust/target/debug/mai-mcp` como comando. Sem argumentos, o agente só consulta. Para permitir cadastro, passe `--allow-add` como argumento. Reinicie a sessão do agente para carregar as ferramentas.
+
+| Exemplo de pedido | Ferramenta |
+| --- | --- |
+| “Procure artigos de LeCun na MAI.” | `mai_search` com `query` |
+| “Mostre a ficha da edição 42.” | `mai_get` com `edition_id` |
+| “Guarde o artigo arXiv:1706.03762 na MAI.” | `mai_add_article` com `identifier` |
+
+A pesquisa local devolve até 20 resultados. O cadastro guarda a referência sem PDF. Se já existir, devolve o ID sem consultar a rede. Para novas referências, a MAI envia o DOI a Crossref ou DataCite conforme a preferência de consultas online. O cliente pode compartilhar os metadados retornados com o modelo. Habilite o cadastro apenas em projetos confiáveis, pois ele vale para todas as chamadas da sessão. Veja o [contrato MCP](docs/specs/mcp.md).
+
 ### Linha de comando e API
 
 Banco criado por versão anterior: rode `mai-init-db --check` antes; mudar a estrutura exige autorização e pasta de

@@ -216,6 +216,17 @@ fn pdf_name(key: Option<&str>) -> String {
 }
 
 impl Library {
+    /// Mesma escolha de duplicata do cadastro, antes de consultar os catálogos.
+    pub fn find_work(&self, work: &WorkId) -> Result<Option<i64>, AppError> {
+        self.pool().read(|conn| {
+            let mut ids = mai_db::shelf::edition_ids_by_doi_conn(conn, &work.doi())?;
+            if let WorkId::Arxiv { id, .. } = work {
+                ids.extend(rows::edition_ids_by_arxiv_conn(conn, id)?);
+            }
+            Ok(ids.into_iter().min())
+        }).map_err(AppError::from)
+    }
+
     /// DB-3: grava a edição, os identificadores e o registro CSL numa transação. Duplicata (DOI ou arXiv) não grava.
     pub fn register_work(&self, work: &WorkMatch) -> Result<RegisterOutcome, AppError> {
         let doi = work.id.doi();

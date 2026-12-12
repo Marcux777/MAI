@@ -389,3 +389,16 @@ mod tests {
         assert_eq!(types().0, "article-journal");
     }
 }
+
+impl Library {
+    /// Busca bibliográfica local, sem incluir etiquetas privadas no índice consultado.
+    pub fn bibliographic_search(&self, text: &str) -> Result<(i64, Vec<mai_core::domain::BookRow>), AppError> {
+        let terms = literal_query(text).ok_or(AppError::BookInput("Informe termos de busca."))?;
+        let filter = BookFilter {
+            query: Some(format!("{{title authors publisher}} : ({terms})")),
+            limit: 20,
+            ..Default::default()
+        };
+        self.pool().read(|conn| mai_db::books::list_books_conn(conn, &filter)).map_err(AppError::from)
+    }
+}
