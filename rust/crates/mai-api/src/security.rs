@@ -422,6 +422,7 @@ impl From<PortError> for ApiError {
     fn from(err: PortError) -> Self {
         match err {
             PortError::Progress(error) => ApiError::new(StatusCode::BAD_REQUEST, error.to_string()),
+            PortError::Session(error) => ApiError::new(StatusCode::BAD_REQUEST, error.to_string()),
             PortError::NotFound(msg) => ApiError::not_found(msg),
             PortError::Conflict(msg) => ApiError::conflict(msg),
             PortError::InvalidInput(msg) => {

@@ -10,6 +10,7 @@ pub mod plugin;
 pub mod ports;
 pub mod progress;
 pub mod reading;
+pub mod session;
 pub mod social;
 pub mod text;
 pub mod version;

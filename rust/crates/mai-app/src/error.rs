@@ -12,6 +12,7 @@ pub enum AppError {
     InvalidRating,
     InvalidReadingDate,
     Progress(mai_core::progress::ProgressError),
+    Session(mai_core::session::SessionError),
     BookInput(&'static str),
     DuplicateIsbn,
     DuplicateDoi,
@@ -51,6 +52,7 @@ impl From<mai_core::ports::PortError> for AppError {
     fn from(e: mai_core::ports::PortError) -> Self {
         match e {
             mai_core::ports::PortError::Progress(error) => Self::Progress(error),
+            mai_core::ports::PortError::Session(error) => Self::Session(error),
             mai_core::ports::PortError::NotFound(_) => Self::NotFound,
             _ => Self::Storage,
         }
@@ -94,12 +96,18 @@ impl AppError {
                 format!("Já existe um arquivo em {}. Escolha outro caminho.", path.display())
             }
             Self::InvalidRating => "Nota inválida: use de 0,5 a 5, em passos de meia estrela.".into(),
-            Self::InvalidReadingDate => "Data inválida: use AAAA-MM-DD e deixe o término igual ou posterior ao início.".into(),
+            Self::InvalidReadingDate => "Data inválida: use AAAA-MM-DD, respeite início e término e inclua as sessões já registradas.".into(),
             Self::Progress(error) => match error {
                 mai_core::progress::ProgressError::BothFormats => "Informe página ou porcentagem, não ambos.",
                 mai_core::progress::ProgressError::NegativePage => "A página deve ser maior ou igual a zero.",
                 mai_core::progress::ProgressError::BeyondTotal => "A página ultrapassa o total do livro.",
                 mai_core::progress::ProgressError::InvalidPercentage => "A porcentagem deve estar entre 0 e 100.",
+            }.into(),
+            Self::Session(error) => match error {
+                mai_core::session::SessionError::InvalidDate => "Data da sessão inválida ou fora das datas desta leitura.",
+                mai_core::session::SessionError::InvalidPages => "As páginas da sessão devem ser válidas e a final não pode ser menor que a inicial.",
+                mai_core::session::SessionError::BeyondTotal => "A página final ultrapassa o total do livro.",
+                mai_core::session::SessionError::InvalidDuration => "A duração da sessão deve ser maior que zero.",
             }.into(),
             Self::BookInput(message) => (*message).into(),
             Self::DuplicateIsbn => "Já existe uma edição com esse ISBN no seu acervo.".into(),

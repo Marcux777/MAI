@@ -155,9 +155,10 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         let reading = vbox(12);
         reading.append(&super::reading_dates::build(app, id, super::reading_dates::DateKind::Start));
         reading.append(&super::progress::build(app, id, detail.pages));
+        reading.append(&super::reading_sessions::build(app, id, true));
         reading.append(&widgets::unavailable(match app.language() {
-            UiLanguage::Pt => &["Sessões de leitura", "Leitor dentro da MAI"],
-            UiLanguage::En => &["Reading sessions", "E-book reader"],
+            UiLanguage::Pt => &["Leitor dentro da MAI"],
+            UiLanguage::En => &["E-book reader"],
         }));
         pages.add_titled(
             &reading,
@@ -171,6 +172,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     if current == ReadingStatus::Read {
         let finished = vbox(12);
         finished.append(&super::reading_dates::build(app, id, super::reading_dates::DateKind::Finish));
+        finished.append(&super::reading_sessions::build(app, id, false));
         let rating = panel(match app.language() { UiLanguage::Pt => "Sua avaliação", UiLanguage::En => "Your rating" });
         rating.set_widget_name("book-reading-rating");
         rating.append(&stars(app, id, detail.rating));

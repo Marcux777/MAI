@@ -71,7 +71,7 @@ impl RuntimeError {
 impl From<PortError> for RuntimeError {
     fn from(err: PortError) -> Self {
         match err {
-            PortError::Progress(_) => Self::InvalidInput,
+            PortError::Progress(_) | PortError::Session(_) => Self::InvalidInput,
             PortError::NotFound(_) => Self::NotFound,
             PortError::Conflict(_) => Self::AlreadyExists,
             PortError::InvalidInput(_) => Self::InvalidInput,

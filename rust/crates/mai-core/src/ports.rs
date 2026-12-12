@@ -18,6 +18,8 @@ pub enum PortError {
     InvalidInput(String),
     #[error("invalid progress: {0}")]
     Progress(#[from] crate::progress::ProgressError),
+    #[error("invalid reading session: {0}")]
+    Session(#[from] crate::session::SessionError),
     #[error("storage error: {0}")]
     Storage(String),
     #[error("io error: {0}")]
