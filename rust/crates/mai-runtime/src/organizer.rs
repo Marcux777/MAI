@@ -964,6 +964,9 @@ fn apply_single_op(
     let src = Path::new(&op.src_path);
     let dst = Path::new(&op.dst_path);
     let pre = OpFailure::safe;
+    if store.touches_original(&op.src_path, &op.dst_path).map_err(|e| pre(e.into()))? {
+        return Err(pre(RuntimeError::ForbiddenRoot));
+    }
 
     let (src_auth_root, src_comps) = roots.validate_any_path(src).map_err(pre)?;
     let (src_name, src_dir_comps) = src_comps
@@ -1309,6 +1312,9 @@ fn rollback_single_op(
     resume: bool,
 ) -> Result<(), OpFailure> {
     let pre = OpFailure::safe;
+    if store.touches_original(&op.src_path, &op.dst_path).map_err(|e| pre(e.into()))? {
+        return Err(pre(RuntimeError::ForbiddenRoot));
+    }
     let src = Path::new(&op.src_path);
     let dst = Path::new(&op.dst_path);
 

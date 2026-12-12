@@ -188,13 +188,15 @@ pub fn find_open_pdf(id: &WorkId, online: &Arc<AtomicBool>) -> Result<PdfSource,
 
 /// Grava no staging e calcula o SHA-256 do que passa.
 struct HashingSink<'a> {
-    staged: &'a mut mai_runtime::StagedUploadFile,
+    staged: Option<&'a mut mai_runtime::StagedUploadFile>,
     digest: ring::digest::Context,
 }
 
 impl Write for HashingSink<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.staged.write_all(buf).map_err(|_| std::io::Error::other("staging"))?;
+        if let Some(staged) = self.staged.as_mut() {
+            staged.write_all(buf).map_err(|_| std::io::Error::other("staging"))?;
+        }
         self.digest.update(buf);
         Ok(buf.len())
     }
@@ -313,15 +315,46 @@ impl Library {
 
     /// DB-6: baixa `url` para o staging da pasta de importação e liga o PDF à edição, sem extração.
     pub fn attach_pdf(&self, edition_id: i64, fetcher: &dyn PdfFetcher, url: &str) -> Result<AttachOutcome, AppError> {
-        self.store_pdf(edition_id, None, None, |sink| fetcher.fetch(url, sink).map_err(AppError::Download))
+        let host = crate::download_host(url).ok();
+        self.store_pdf(edition_id, None, None, ("download", host.as_deref()), |sink| fetcher.fetch(url, sink).map_err(AppError::Download))
     }
 
     pub fn attach_local_pdf(&self, edition: i64, source: &Path, replace: Option<&FileRow>) -> Result<AttachOutcome, AppError> {
-        self.store_pdf(edition, source.to_str(), replace, |sink| local_pdf(source, sink))
+        self.store_pdf(edition, source.to_str(), replace, ("copy", None), |sink| local_pdf(source, sink))
     }
 
     pub(crate) fn attach_inbox_pdf(&self, edition: i64, file: fs::File) -> Result<AttachOutcome, AppError> {
-        self.store_pdf(edition, None, None, |sink| copy_pdf(file, sink, None))
+        self.store_pdf(edition, None, None, ("inbox", None), |sink| copy_pdf(file, sink, None))
+    }
+
+    /// Vincula sem copiar. O original permanece fora do controle do organizador.
+    pub fn link_pdf(&self, edition: i64, source: &Path) -> Result<AttachOutcome, AppError> {
+        use mai_runtime::fs_anchored::{lexical_normalize, open_regular_in_roots};
+        let denied = AppError::BookInput("Escolha um PDF de uma pasta de origem autorizada, fora das pastas de importação e organização.");
+        if !source.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+            || lexical_normalize(source).as_os_str() != source.as_os_str()
+            || source.starts_with(&self.config.uploads_dir)
+            || self.roots.organizer_roots.iter().any(|dir| source.starts_with(dir)) {
+            return Err(denied);
+        }
+        let path = source.to_str().ok_or(AppError::Io)?;
+        self.reconcile_on_open()?;
+        let _guard = self.op_lock.acquire_blocking();
+        let open = || open_regular_in_roots(&self.config.source_dirs, source).map_err(|_| denied.clone());
+        let (file, before) = open()?;
+        let change = |f: &fs::File| f.metadata().map(|m| (m.ctime(), m.ctime_nsec())).map_err(|_| AppError::Io);
+        let stamp = change(&file)?;
+        let mut sink = HashingSink { staged: None, digest: ring::digest::Context::new(&ring::digest::SHA256) };
+        let size = copy_pdf(file, &mut sink, None)?;
+        let sha = hex(sink.digest.finish().as_ref());
+        let (current, after) = open()?;
+        if (before.dev, before.ino, before.size, stamp) != (after.dev, after.ino, after.size, change(&current)?) {
+            return Err(AppError::BookInput("O PDF mudou durante a leitura."));
+        }
+        match self.pool().write_immediate(|conn| rows::link_original_tx(conn, edition, path, size, &sha)).map_err(attachment_error)? {
+            AttachRow::Inserted => Ok(AttachOutcome::Attached),
+            AttachRow::SameHash(owner) => Ok(AttachOutcome::SameFile(owner)),
+        }
     }
 
     pub fn unlink_file(&self, edition: i64, file: &FileRow) -> Result<(), AppError> {
@@ -331,13 +364,14 @@ impl Library {
 
     fn store_pdf(
         &self, edition_id: i64, source: Option<&str>, replace: Option<&FileRow>,
+        origin: (&str, Option<&str>),
         copy: impl FnOnce(&mut (dyn Write + Send)) -> Result<u64, AppError>,
     ) -> Result<AttachOutcome, AppError> {
         let staging = self.prepare_import()?;
         let mut staged = staging
             .create_staged(&format!(".mai-upload-{}.part", uuid::Uuid::new_v4().simple()))
             .map_err(|_| AppError::Io)?;
-        let mut sink = HashingSink { staged: &mut staged, digest: ring::digest::Context::new(&ring::digest::SHA256) };
+        let mut sink = HashingSink { staged: Some(&mut staged), digest: ring::digest::Context::new(&ring::digest::SHA256) };
         let size = copy(&mut sink)?;
         let sha256 = hex(sink.digest.finish().as_ref());
         staged.sync_all().map_err(|_| AppError::Io)?;
@@ -353,13 +387,14 @@ impl Library {
         let mut published = false;
         let result = self.pool().write_immediate(|conn| {
             let recovered = match source {
-                Some(src) => rows::relink_pdf_tx(conn, edition_id, src, &sha256)?,
+                Some(src) => rows::relink_pdf_tx(conn, edition_id, src, &sha256, false)?,
                 None => false,
             };
             if !recovered {
                 if let AttachRow::SameHash(owner) = rows::attach_pdf_tx(conn, edition_id, &path, size, &sha256)? {
                     return Ok(AttachOutcome::SameFile(owner));
                 }
+                rows::set_origin_tx(conn, &path, origin.0, origin.1)?;
             }
             if let Some(old) = replace {
                 rows::unlink_tx(conn, edition_id, old)?;
@@ -585,6 +620,83 @@ mod tests {
     fn db4_arxiv_pdf_comes_from_arxiv_without_openalex() {
         let id = parse_work("https://arxiv.org/abs/1706.03762v5").unwrap();
         assert_eq!(find_open_pdf(&id, &Arc::new(AtomicBool::new(true))), Ok(PdfSource::Url("https://arxiv.org/pdf/1706.03762v5".into())));
+    }
+
+    #[test]
+    fn linked_pdf_preserves_original_across_reopen_rescan_and_delete() {
+        use std::os::unix::fs::symlink;
+        let (tmp, lib) = library();
+        let home = tmp.path().canonicalize().unwrap().join("home");
+        let dirs = crate::AppDirs { config: home.join("config"), data: home.join("data"), home };
+        let root = dirs.home.join("originais");
+        fs::create_dir(&root).unwrap();
+        let pdf = root.join("origem.pdf");
+        let bytes = include_bytes!("../../../../tests/fixtures/pdf_parity/acentos.pdf");
+        fs::write(&pdf, bytes).unwrap();
+        let RegisterOutcome::Added(id) = lib.register_work(&arxiv_match()).unwrap() else { panic!() };
+        assert!(lib.link_pdf(id, &pdf).is_err());
+        let mut config = lib.config().clone();
+        drop(lib);
+        config.source_dirs.push(root.clone());
+        let lib = Library::open(&dirs, config.clone()).unwrap();
+        symlink(&pdf, root.join("link.pdf")).unwrap();
+        assert!(lib.link_pdf(id, &root.join("link.pdf")).is_err());
+        assert_eq!(lib.link_pdf(id, &pdf), Ok(AttachOutcome::Attached));
+        assert_eq!(lib.attach_local_pdf(id, &pdf, None), Ok(AttachOutcome::SameFile(Some(id))));
+        assert!(uploads(&lib).is_empty());
+        let row = lib.detail(id).unwrap().files.remove(0);
+        assert_eq!(row.origin.as_deref(), Some("linked"));
+        assert_eq!(lib.openable_file(row.id).unwrap(), pdf);
+        let store = mai_db::organize::SqliteOrganizeStore::new(lib.pool());
+        assert!(store.list_files_for_preview(None).unwrap().is_empty());
+        assert!(store.touches_original("/outro", &row.path).unwrap());
+        lib.unlink_file(id, &row).unwrap();
+        assert_eq!(lib.attach_local_pdf(id, &pdf, None), Ok(AttachOutcome::SameFile(None)));
+        assert_eq!(lib.link_pdf(id, &pdf), Ok(AttachOutcome::Attached));
+        drop(lib);
+        let lib = Library::open(&dirs, config.clone()).unwrap();
+        assert!(lib.pdf_pages(id, Some(row.id), 1, 1).is_ok());
+        fs::write(&pdf, b"%PDF-mudou").unwrap();
+        assert!(lib.pdf_pages(id, Some(row.id), 1, 1).is_err());
+        let other = root.join("nova.pdf");
+        fs::write(&other, bytes).unwrap();
+        fs::remove_file(&pdf).unwrap();
+        assert!(matches!(mai_runtime::ingest::ingest_file_blocking(
+            lib.pool(), &lib.roots, &lib.op_lock, &crate::local_extractor(), &[], &other, None,
+        ), Err(mai_runtime::RuntimeError::NotFound)));
+        fs::write(&pdf, bytes).unwrap();
+        drop(lib);
+        config.source_dirs.clear();
+        let lib = Library::open(&dirs, config).unwrap();
+        assert!(lib.openable_file(row.id).is_err());
+        let (deleted, paths) = lib.pool().write_immediate(|conn| mai_db::books::delete_editions_tx(conn, &[id])).unwrap();
+        assert_eq!(deleted, 1);
+        assert!(paths.is_empty());
+        assert_eq!(fs::read(&pdf).unwrap(), bytes);
+    }
+
+    #[test]
+    fn file_origin_upgrade_preserves_old_attachments() {
+        let (tmp, lib) = library();
+        let home = tmp.path().canonicalize().unwrap().join("home");
+        let dirs = crate::AppDirs { config: home.join("config"), data: home.join("data"), home };
+        let RegisterOutcome::Added(id) = lib.register_work(&arxiv_match()).unwrap() else { panic!() };
+        let fake = FakeFetcher(Mutex::new(Ok(b"%PDF-legacy".to_vec())));
+        lib.attach_pdf(id, &fake, "https://arxiv.org/pdf/1706.03762").unwrap();
+        let file = lib.detail(id).unwrap().files.remove(0);
+        assert_eq!(file.download_host.as_deref(), Some("arxiv.org"));
+        lib.pool().write_immediate(|conn| conn.execute_batch("DROP TABLE file_origin")
+            .map_err(|e| PortError::Storage(e.to_string()))).unwrap();
+        let config = lib.config().clone();
+        drop(lib);
+        assert!(matches!(Library::open(&dirs, config.clone()), Err(AppError::Catalog("db_upgrade_requires_authorization"))));
+        let plan = Library::upgrade_plan(&config).unwrap().unwrap();
+        let (upgraded, backup) = Library::open_upgrading(&dirs, config, &plan, &dirs.default_backups()).unwrap();
+        assert!(backup.is_file());
+        let old = upgraded.detail(id).unwrap().files.remove(0);
+        assert_eq!(old.origin, None);
+        assert_eq!(old.path, file.path);
+        assert_eq!(old.sha256, file.sha256);
     }
 
     #[test]

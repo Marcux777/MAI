@@ -437,8 +437,8 @@ pub fn get_detail_conn(
     let files = {
         let mut stmt = conn
             .prepare(
-                "SELECT id, path, ext, size_bytes, sha256, mime, COALESCE(drm, 0), added_at, last_seen
-                 FROM file WHERE edition_id = ?1 ORDER BY id ASC",
+                "SELECT id, path, ext, size_bytes, sha256, mime, COALESCE(drm, 0), added_at, last_seen, o.kind, o.host
+                 FROM file LEFT JOIN file_origin o ON o.file_id = file.id WHERE edition_id = ?1 ORDER BY id ASC",
             )
             .map_err(|e| PortError::Storage(e.to_string()))?;
         let res = stmt
@@ -453,6 +453,8 @@ pub fn get_detail_conn(
                     drm: r.get::<_, i64>(6)? != 0,
                     added_at: normalize_timestamp_opt(r.get(7)?),
                     last_seen: normalize_timestamp_opt(r.get(8)?),
+                    origin: r.get(9)?,
+                    download_host: r.get::<_, Option<String>>(10)?.filter(|host| mai_core::plugin::valid_host(host)),
                 })
             })
             .map_err(|e| PortError::Storage(e.to_string()))?
@@ -1047,7 +1049,8 @@ pub fn delete_editions_tx(
         };
 
         let mut stmt = conn
-            .prepare("SELECT path FROM file WHERE edition_id = ?1")
+            .prepare("SELECT path FROM file WHERE edition_id = ?1
+                      AND NOT EXISTS (SELECT 1 FROM file_origin WHERE file_id = file.id AND kind = 'linked')")
             .map_err(|e| PortError::Storage(e.to_string()))?;
         let file_paths = stmt
             .query_map(params![edition_id], |r| r.get::<_, String>(0))

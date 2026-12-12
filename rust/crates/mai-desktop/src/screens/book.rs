@@ -512,7 +512,7 @@ fn kind_buttons(app: &Rc<App>, id: i64, kind: core::Kind) -> gtk::Box {
     line
 }
 
-fn choose_pdf(app: &Rc<App>, edition: i64, old: Option<mai_core::domain::FileRow>) {
+fn choose_pdf(app: &Rc<App>, edition: i64, link: bool, old: Option<mai_core::domain::FileRow>) {
     use gtk::gio;
     let Some(library) = app.library() else { return };
     let filter = gtk::FileFilter::new();
@@ -520,7 +520,7 @@ fn choose_pdf(app: &Rc<App>, edition: i64, old: Option<mai_core::domain::FileRow
     filter.add_mime_type("application/pdf");
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&filter);
-    let title = if old.is_some() { "Substituir PDF na ficha" } else { "Anexar cópia de PDF" };
+    let title = if link { "Vincular PDF na pasta de origem" } else if old.is_some() { "Substituir PDF na ficha" } else { "Anexar cópia de PDF" };
     let dialog = gtk::FileDialog::builder().title(title).filters(&filters).modal(true).build();
     let app = Rc::clone(app);
     let window = app.window().clone();
@@ -530,7 +530,11 @@ fn choose_pdf(app: &Rc<App>, edition: i64, old: Option<mai_core::domain::FileRow
         if !app.library().is_some_and(|current| std::sync::Arc::ptr_eq(&current, &library)) {
             return;
         }
-        app.write(move |library| match library.attach_local_pdf(edition, &path, old.as_ref())? {
+        app.write(move |library| match if link {
+            library.link_pdf(edition, &path)
+        } else {
+            library.attach_local_pdf(edition, &path, old.as_ref())
+        }? {
             mai_app::AttachOutcome::Attached => Ok(()),
             mai_app::AttachOutcome::SameFile(Some(_)) => Err(mai_app::AppError::BookInput("Este PDF já está no acervo.")),
             mai_app::AttachOutcome::SameFile(None) => Err(mai_app::AppError::BookInput(
@@ -544,7 +548,7 @@ fn confirm_unlink(app: &Rc<App>, edition: i64, file: mai_core::domain::FileRow) 
     let Some(library) = app.library() else { return };
     let dialog = gtk::AlertDialog::builder()
         .message("Desvincular este arquivo da ficha?")
-        .detail(format!("O arquivo continuará em disco. Para vinculá-lo de novo, escolha esta cópia.\n\n{}", file.path))
+        .detail(format!("O arquivo continuará em disco. Para usá-lo de novo, escolha o mesmo arquivo e a mesma modalidade.\n\n{}", file.path))
         .modal(true).buttons(["Cancelar", "Desvincular"]).cancel_button(0).default_button(0).build();
     let next = Rc::clone(app);
     app.background(async move {
@@ -562,11 +566,15 @@ fn files(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
     let edition = detail.edition_id;
     let pdf_ids = mai_app::pdf_ids(&detail.files);
     let next = Rc::clone(app);
-    let add = button("Anexar PDF…", &["primary"], move || choose_pdf(&next, edition, None));
+    let add = button("Anexar PDF…", &["primary"], move || choose_pdf(&next, edition, false, None));
     add.set_halign(gtk::Align::Start);
     add.set_widget_name("attach-pdf");
-    list.append(&add);
-    list.append(&label("A MAI copia o PDF para o acervo. Substituir ou desvincular mantém o arquivo anterior em disco.", &["muted"]));
+    let actions = hbox(8);
+    actions.append(&add);
+    let next = Rc::clone(app);
+    actions.append(&button("Vincular PDF…", &[], move || choose_pdf(&next, edition, true, None)));
+    list.append(&actions);
+    list.append(&label("Anexar cria uma cópia. Vincular usa o original de uma pasta de origem autorizada. Substituir ou desvincular mantém o arquivo anterior em disco.", &["muted"]));
     if detail.files.is_empty() {
         list.append(&label("Nenhum arquivo.", &["muted"]));
     }
@@ -583,6 +591,13 @@ fn files(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
             .map(|s| core::file_size(s as u64));
         let mut facts: Vec<String> = file.ext.iter().map(|e| e.to_uppercase()).collect();
         facts.extend(size);
+        match file.origin.as_deref() {
+            Some("linked") => facts.push("Original vinculado".into()),
+            Some("copy") => facts.push("Cópia local".into()),
+            Some("inbox") => facts.push("Entrada do agente".into()),
+            Some("download") => facts.push(file.download_host.clone().unwrap_or_else(|| "Download".into())),
+            _ => {}
+        }
         if file.drm {
             facts.push("com DRM".into());
         }
@@ -593,7 +608,7 @@ fn files(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
         controls.append(&button("Abrir", &[], move || next.open_file(file_id)));
         if pdf_ids.contains(&file_id) {
             let (next, old) = (Rc::clone(app), file.clone());
-            controls.append(&button("Substituir PDF…", &[], move || choose_pdf(&next, edition, Some(old.clone()))));
+            controls.append(&button("Substituir PDF…", &[], move || choose_pdf(&next, edition, false, Some(old.clone()))));
             let (next, old) = (Rc::clone(app), file.clone());
             controls.append(&button("Desvincular…", &[], move || confirm_unlink(&next, edition, old.clone())));
         }

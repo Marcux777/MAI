@@ -380,6 +380,9 @@ fn attachment_capabilities_and_inbox_are_narrow() {
     assert_eq!(s.call(tool, &args).unwrap()["status"], "duplicate");
     assert!(!bridge.take_changed());
     assert_eq!(lib.detail(id).unwrap().files.len(), 1);
+    let sources = s.call("mai_get", &json!({"edition_id":id})).unwrap();
+    assert_eq!(sources["pdf_sources"][0]["kind"], "inbox");
+    assert!(!sources.to_string().contains("entrada.pdf"));
     assert!(src.is_file());
     let download = "mai_download_pdf";
     let doi = json!({"edition_id":id,"identifier":"10.1000/test"});

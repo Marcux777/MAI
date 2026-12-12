@@ -148,6 +148,10 @@ pub struct IdentifierRow {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_host: Option<String>,
     pub id: i64,
     pub path: String,
     pub ext: Option<String>,

@@ -68,6 +68,27 @@ pub fn attach_pdf_tx(conn: &Connection, edition_id: i64, path: &str, size: u64, 
     Ok(AttachRow::Inserted)
 }
 
+pub fn set_origin_tx(conn: &Connection, path: &str, kind: &str, host: Option<&str>) -> Result<(), PortError> {
+    let n = conn.execute(
+        "INSERT INTO file_origin(file_id, kind, host) SELECT id, ?2, ?3 FROM file WHERE path = ?1",
+        params![path, kind, host],
+    ).map_err(storage)?;
+    if n != 1 { return Err(PortError::NotFound("anexo".into())); }
+    Ok(())
+}
+
+pub fn link_original_tx(conn: &Connection, edition: i64, path: &str, size: u64, sha: &str) -> Result<AttachRow, PortError> {
+    let reserved: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM organize_op WHERE status NOT IN ('reverted', 'skipped')
+         AND ?1 IN (src_path, dst_path, displaced_keep_path, staging_tmp_path))", [path], |r| r.get(0)
+    ).map_err(storage)?;
+    if reserved { return Err(PortError::Conflict("organizador".into())); }
+    if relink_pdf_tx(conn, edition, path, sha, true)? { return Ok(AttachRow::Inserted); }
+    let row = attach_pdf_tx(conn, edition, path, size, sha)?;
+    if row == AttachRow::Inserted { set_origin_tx(conn, path, "linked", None)?; }
+    Ok(row)
+}
+
 /// Solta somente a versão que a pessoa viu. A linha reserva caminho e hash para o vigia.
 pub fn unlink_tx(conn: &Connection, edition: i64, file: &mai_core::domain::FileRow) -> Result<(), PortError> {
     let changed = conn.execute(
@@ -83,10 +104,11 @@ pub fn unlink_tx(conn: &Connection, edition: i64, file: &mai_core::domain::FileR
 }
 
 /// Só recupera o próprio arquivo solto, conferido novamente pelo serviço.
-pub fn relink_pdf_tx(conn: &Connection, edition: i64, path: &str, sha: &str) -> Result<bool, PortError> {
+pub fn relink_pdf_tx(conn: &Connection, edition: i64, path: &str, sha: &str, linked: bool) -> Result<bool, PortError> {
     let changed = conn.execute(
-        "UPDATE file SET edition_id = ?1 WHERE edition_id IS NULL AND path = ?2 AND sha256 = ?3",
-        params![edition, path, sha],
+        "UPDATE file SET edition_id = ?1 WHERE edition_id IS NULL AND path = ?2 AND sha256 = ?3
+         AND EXISTS (SELECT 1 FROM file_origin WHERE file_id = file.id AND kind = 'linked') = ?4",
+        params![edition, path, sha, linked],
     ).map_err(storage)?;
     if changed == 1 {
         conn.execute("UPDATE edition SET format = 'pdf' WHERE id = ?1 AND COALESCE(format, '') = ''", [edition])

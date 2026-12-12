@@ -93,6 +93,13 @@ CREATE TABLE IF NOT EXISTS file (
   last_seen   TEXT
 );
 
+-- Ausência de linha preserva o tratamento de importações anteriores.
+CREATE TABLE IF NOT EXISTS file_origin (
+  file_id INTEGER PRIMARY KEY REFERENCES file(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('linked','copy','inbox','download')),
+  host TEXT CHECK (host IS NULL OR (kind = 'download' AND length(host) <= 253))
+);
+
 -- Cache bruto dos provedores
 CREATE TABLE IF NOT EXISTS provider_hit (
   id          INTEGER PRIMARY KEY,

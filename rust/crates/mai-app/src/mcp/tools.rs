@@ -108,6 +108,11 @@ impl Server {
                     "publisher":d.publisher,"type":d.csl.item_type,"container":d.csl.container_title,
                     "volume":d.csl.volume,"issue":d.csl.issue,"pages":d.csl.page,"identifiers":identifiers});
                 if let Some(ids) = pdfs {
+                    result["pdf_sources"] = Value::Array(d.files.iter().filter_map(|file| {
+                        let kind = file.origin.as_deref()?;
+                        (ids.contains(&file.id) && matches!(kind, "linked" | "copy" | "inbox" | "download"))
+                            .then(|| json!({"file_id":file.id,"kind":kind,"host":file.download_host}))
+                    }).collect());
                     result["pdf_file_ids"] = json!(ids);
                 }
                 Ok(result)

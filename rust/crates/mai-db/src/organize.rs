@@ -474,6 +474,14 @@ impl<'a> SqliteOrganizeStore<'a> {
         })
     }
 
+    pub fn touches_original(&self, src: &str, dst: &str) -> Result<bool, PortError> {
+        self.pool.read(|conn| conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM file f JOIN file_origin o ON o.file_id = f.id
+                WHERE f.path IN (?1, ?2) AND o.kind = 'linked')",
+            params![src, dst], |r| r.get(0),
+        ).map_err(|e| PortError::Storage(e.to_string())))
+    }
+
     pub fn list_files_for_preview(
         &self,
         edition_ids: Option<&[i64]>,
@@ -485,7 +493,8 @@ impl<'a> SqliteOrganizeStore<'a> {
                  FROM file f
                  JOIN edition e ON e.id = f.edition_id
                  LEFT JOIN work w ON w.id = e.work_id
-                 WHERE f.edition_id IS NOT NULL",
+                 WHERE f.edition_id IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM file_origin WHERE file_id = f.id AND kind = 'linked')",
             );
             let mut bind_ids: Vec<i64> = Vec::new();
             if let Some(ids) = edition_ids {
@@ -620,7 +629,8 @@ fn find_edition_file_id(
         return Ok(exact);
     }
     conn.query_row(
-        "SELECT id FROM file WHERE edition_id = ?1 ORDER BY id ASC LIMIT 1",
+        "SELECT id FROM file WHERE edition_id = ?1
+         AND NOT EXISTS (SELECT 1 FROM file_origin WHERE file_id = file.id AND kind = 'linked') ORDER BY id ASC LIMIT 1",
         params![edition_id],
         |r| r.get(0),
     )
