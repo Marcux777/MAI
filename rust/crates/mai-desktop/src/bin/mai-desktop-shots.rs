@@ -110,6 +110,12 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
             resize(1280, if screen == Screen::Home { 2500 } else { 1700 });
             app.go(screen);
             shot(&format!("{name}-{theme}"))?;
+            if screen == Screen::Book(featured) {
+                let tabs = find(window.upcast_ref(), "book-tabs")
+                    .and_then(|w| w.downcast::<gtk::Stack>().ok()).ok_or("faltam as abas da ficha")?;
+                tabs.set_visible_child_name("arquivo");
+                shot(&format!("03-anexos-{theme}"))?;
+            }
         }
         resize(1280, 1000);
         app.go(Screen::Home);

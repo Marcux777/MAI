@@ -213,6 +213,10 @@ fn ingest(
         .map_err(|e| PortError::Storage(e.to_string()))
     })?;
 
+    // Um arquivo desvinculado conserva o hash. Não o envie aos catálogos durante uma nova varredura.
+    if matches!(existing, Some((_, None, _))) {
+        return Err(RuntimeError::AlreadyExists);
+    }
     if let Some((fid, Some(eid), existing_path)) = existing {
         let all_roots: Vec<PathBuf> = roots
             .source_roots

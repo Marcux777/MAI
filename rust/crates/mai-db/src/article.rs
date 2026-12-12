@@ -68,6 +68,33 @@ pub fn attach_pdf_tx(conn: &Connection, edition_id: i64, path: &str, size: u64, 
     Ok(AttachRow::Inserted)
 }
 
+/// Solta somente a versão que a pessoa viu. A linha reserva caminho e hash para o vigia.
+pub fn unlink_tx(conn: &Connection, edition: i64, file: &mai_core::domain::FileRow) -> Result<(), PortError> {
+    let changed = conn.execute(
+        "UPDATE file SET edition_id = NULL WHERE edition_id = ?1 AND id = ?2 AND path = ?3 AND sha256 IS ?4
+         AND NOT EXISTS (SELECT 1 FROM organize_op WHERE (src_path = ?3 OR dst_path = ?3 OR displaced_file_id = ?2)
+                         AND status IN ('moving', 'rolling_back', 'done'))",
+        params![edition, file.id, file.path, file.sha256],
+    ).map_err(storage)?;
+    if changed != 1 {
+        return Err(PortError::Conflict("vínculo alterado ou protegido pelo organizador".into()));
+    }
+    Ok(())
+}
+
+/// Só recupera o próprio arquivo solto, conferido novamente pelo serviço.
+pub fn relink_pdf_tx(conn: &Connection, edition: i64, path: &str, sha: &str) -> Result<bool, PortError> {
+    let changed = conn.execute(
+        "UPDATE file SET edition_id = ?1 WHERE edition_id IS NULL AND path = ?2 AND sha256 = ?3",
+        params![edition, path, sha],
+    ).map_err(storage)?;
+    if changed == 1 {
+        conn.execute("UPDATE edition SET format = 'pdf' WHERE id = ?1 AND COALESCE(format, '') = ''", [edition])
+            .map_err(storage)?;
+    }
+    Ok(changed == 1)
+}
+
 /// Desfaz [`attach_pdf_tx`] quando o arquivo não pôde ser publicado.
 pub fn detach_file_tx(conn: &Connection, path: &str) -> Result<(), PortError> {
     conn.execute("DELETE FROM file WHERE path = ?1", params![path]).map_err(storage)?;

@@ -1,7 +1,7 @@
 //! Artigo por DOI ou arXiv (SPEC-DB, parte A) e exportação BibTeX (parte B).
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,7 +12,7 @@ use mai_core::csl::{self, Csl, CslInput, CslName};
 use mai_core::domain::{BookPatch, Candidate, LocalMetadata};
 use mai_core::ids::{parse_work_id, WorkId, DOI_PREFIX, WORK_ID_HELP};
 use mai_core::ports::MetadataProvider;
-#[cfg(test)]
+use mai_core::domain::FileRow;
 use mai_core::ports::PortError;
 use mai_core::text::clean_remote;
 use mai_db::article::{self as rows, AttachRow};
@@ -215,6 +215,47 @@ fn pdf_name(key: Option<&str>) -> String {
     format!("{}_{stem}.pdf", uuid::Uuid::new_v4().simple())
 }
 
+fn local_pdf(path: &Path, sink: &mut dyn Write) -> Result<u64, AppError> {
+    const MAX: u64 = mai_providers::download::MAX_PDF_BYTES;
+    let invalid = AppError::BookInput("Escolha um arquivo PDF com extensão .pdf e assinatura %PDF-.");
+    let large = AppError::BookInput("O PDF ultrapassa o limite de 50 MiB.");
+    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")) {
+        return Err(invalid);
+    }
+    let mut file = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path).map_err(|_| AppError::Io)?;
+    let before = file.metadata().map_err(|_| AppError::Io)?;
+    if !before.is_file() {
+        return Err(invalid);
+    }
+    if before.len() > MAX {
+        return Err(large);
+    }
+    let mut magic = [0; 5];
+    if file.read_exact(&mut magic).is_err() || &magic != b"%PDF-" {
+        return Err(invalid);
+    }
+    sink.write_all(&magic).map_err(|_| AppError::Io)?;
+    let size = 5 + std::io::copy(&mut file.take(MAX - 4), sink).map_err(|_| AppError::Io)?;
+    if size > MAX {
+        return Err(large);
+    }
+    let after = fs::symlink_metadata(path).map_err(|_| AppError::Io)?;
+    let identity = |m: &fs::Metadata| (m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec());
+    if size != before.len() || identity(&before) != identity(&after) {
+        return Err(AppError::BookInput("O arquivo mudou durante a cópia. Selecione-o de novo."));
+    }
+    Ok(size)
+}
+
+fn attachment_error(error: PortError) -> AppError {
+    match error {
+        PortError::Conflict(_) => AppError::BookInput("O vínculo mudou ou está protegido pelo organizador. Confira a ficha."),
+        PortError::Io(_) => AppError::Io,
+        other => other.into(),
+    }
+}
+
 impl Library {
     /// Mesma escolha de duplicata do cadastro, antes de consultar os catálogos.
     pub fn find_work(&self, work: &WorkId) -> Result<Option<i64>, AppError> {
@@ -261,12 +302,28 @@ impl Library {
 
     /// DB-6: baixa `url` para o staging da pasta de importação e liga o PDF à edição, sem extração.
     pub fn attach_pdf(&self, edition_id: i64, fetcher: &dyn PdfFetcher, url: &str) -> Result<AttachOutcome, AppError> {
+        self.store_pdf(edition_id, None, None, |sink| fetcher.fetch(url, sink).map_err(AppError::Download))
+    }
+
+    pub fn attach_local_pdf(&self, edition: i64, source: &Path, replace: Option<&FileRow>) -> Result<AttachOutcome, AppError> {
+        self.store_pdf(edition, source.to_str(), replace, |sink| local_pdf(source, sink))
+    }
+
+    pub fn unlink_file(&self, edition: i64, file: &FileRow) -> Result<(), AppError> {
+        let _guard = self.op_lock.acquire_blocking();
+        self.pool().write_immediate(|conn| rows::unlink_tx(conn, edition, file)).map_err(attachment_error)
+    }
+
+    fn store_pdf(
+        &self, edition_id: i64, source: Option<&str>, replace: Option<&FileRow>,
+        copy: impl FnOnce(&mut (dyn Write + Send)) -> Result<u64, AppError>,
+    ) -> Result<AttachOutcome, AppError> {
         let staging = self.prepare_import()?;
         let mut staged = staging
             .create_staged(&format!(".mai-upload-{}.part", uuid::Uuid::new_v4().simple()))
             .map_err(|_| AppError::Io)?;
         let mut sink = HashingSink { staged: &mut staged, digest: ring::digest::Context::new(&ring::digest::SHA256) };
-        let size = fetcher.fetch(url, &mut sink).map_err(AppError::Download)?;
+        let size = copy(&mut sink)?;
         let sha256 = hex(sink.digest.finish().as_ref());
         staged.sync_all().map_err(|_| AppError::Io)?;
 
@@ -275,18 +332,33 @@ impl Library {
         let target = self.config.uploads_dir.join(&final_name);
         let path = target.to_str().ok_or(AppError::Io)?.to_owned();
 
-        // A linha entra antes da publicação, sob o mesmo lock da importação: o vigia nunca vê o arquivo sem dono.
+        // O staging publicado deve cair antes da trava em caso de rollback.
         let _guard = self.op_lock.acquire_blocking();
-        let row = self.pool().write_immediate(|conn| rows::attach_pdf_tx(conn, edition_id, &path, size, &sha256))?;
-        if let AttachRow::SameHash(owner) = row {
-            return Ok(AttachOutcome::SameFile(owner));
+        let mut staged = staged;
+        let mut published = false;
+        let result = self.pool().write_immediate(|conn| {
+            let recovered = match source {
+                Some(src) => rows::relink_pdf_tx(conn, edition_id, src, &sha256)?,
+                None => false,
+            };
+            if !recovered {
+                if let AttachRow::SameHash(owner) = rows::attach_pdf_tx(conn, edition_id, &path, size, &sha256)? {
+                    return Ok(AttachOutcome::SameFile(owner));
+                }
+            }
+            if let Some(old) = replace {
+                rows::unlink_tx(conn, edition_id, old)?;
+            }
+            if !recovered {
+                staged.publish(&final_name).map_err(|_| PortError::Io("publicação do PDF".into()))?;
+                published = true;
+            }
+            Ok(AttachOutcome::Attached)
+        }).map_err(attachment_error)?;
+        if published {
+            staged.persist();
         }
-        if staged.publish(&final_name).is_err() {
-            self.pool().write_immediate(|conn| rows::detach_file_tx(conn, &path))?;
-            return Err(AppError::Io);
-        }
-        staged.persist();
-        Ok(AttachOutcome::Attached)
+        Ok(result)
     }
 
     /// DB-8: grava o `.bib` das edições `ids` em `dest`, de forma atômica. Só cria as chaves que faltam.
@@ -498,6 +570,76 @@ mod tests {
     fn db4_arxiv_pdf_comes_from_arxiv_without_openalex() {
         let id = parse_work("https://arxiv.org/abs/1706.03762v5").unwrap();
         assert_eq!(find_open_pdf(&id, &Arc::new(AtomicBool::new(true))), Ok(PdfSource::Url("https://arxiv.org/pdf/1706.03762v5".into())));
+    }
+
+    #[test]
+    fn local_pdf_copy_replace_unlink_and_recover() {
+        let (tmp, library) = library();
+        let RegisterOutcome::Added(id) = library.register_work(&arxiv_match()).unwrap() else { panic!() };
+        let src = tmp.path().join("Artigo.PDF");
+        fs::write(&src, b"%PDF-original").unwrap();
+        let attach = |old: Option<&FileRow>| library.attach_local_pdf(id, &src, old);
+        let files = || library.detail(id).unwrap().files;
+        assert_eq!(attach(None), Ok(AttachOutcome::Attached));
+        let old = files().remove(0);
+        assert_ne!(Path::new(&old.path), src);
+        assert_eq!(attach(Some(&old)), Ok(AttachOutcome::SameFile(Some(id))));
+        assert!(library.unlink_file(id + 1, &old).is_err());
+        fs::write(&src, b"%PDF-new").unwrap();
+        for stale in [FileRow { sha256: None, ..old.clone() }, FileRow { path: "outro".into(), ..old.clone() }] {
+            assert!(attach(Some(&stale)).is_err());
+            assert_eq!(files(), vec![old.clone()]);
+            assert_eq!(uploads(&library).len(), 1);
+        }
+        assert_eq!(attach(Some(&old)), Ok(AttachOutcome::Attached));
+        let new = files().remove(0);
+        assert_ne!(old.id, new.id);
+        assert!(library.unlink_file(id, &old).is_err());
+        library.unlink_file(id, &new).unwrap();
+        assert!(files().is_empty());
+        assert_eq!(fs::read(&old.path).unwrap(), b"%PDF-original");
+        assert_eq!(fs::read(&new.path).unwrap(), fs::read(&src).unwrap());
+        assert!(matches!(mai_runtime::ingest::ingest_file_blocking(
+            &library.pool(), &library.roots, &library.op_lock, &crate::local_extractor(), &[], Path::new(&old.path), None,
+        ), Err(mai_runtime::RuntimeError::AlreadyExists)));
+        assert_eq!(attach(None), Ok(AttachOutcome::SameFile(None)));
+        assert_eq!(library.attach_local_pdf(id, Path::new(&old.path), None), Ok(AttachOutcome::Attached));
+        assert_eq!(files(), vec![old.clone()]);
+        // Simular falha de COMMIT após o rename com uma chave estrangeira adiada.
+        library.pool().write_immediate(|conn| {
+            conn.execute_batch("CREATE TABLE reject_pdf (fk INTEGER REFERENCES edition(id) DEFERRABLE INITIALLY DEFERRED);
+                CREATE TRIGGER reject_insert AFTER INSERT ON file BEGIN INSERT INTO reject_pdf VALUES(-42); END;")
+                .map_err(|e| PortError::Storage(e.to_string()))
+        }).unwrap();
+        fs::write(&src, b"%PDF-rollback").unwrap();
+        assert_eq!(attach(Some(&old)), Err(AppError::Storage));
+        assert_eq!(files(), vec![old]);
+        assert_eq!(uploads(&library).len(), 2);
+    }
+
+    #[test]
+    fn local_pdf_rejects_false_signature_link_growth_and_oversize() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("doc.pdf");
+        let link = tmp.path().join("link.pdf");
+        let check = || local_pdf(&path, &mut std::io::sink());
+        fs::write(&path, b"html").unwrap();
+        assert!(check().is_err());
+        fs::write(&path, b"%PDF-ok").unwrap();
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert!(local_pdf(&link, &mut std::io::sink()).is_err());
+        let file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        struct Change(fs::File);
+        impl Write for Change {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.set_len(10)?;
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+        }
+        assert!(local_pdf(&path, &mut Change(file.try_clone().unwrap())).is_err());
+        file.set_len(mai_providers::download::MAX_PDF_BYTES + 1).unwrap();
+        assert!(check().is_err());
     }
 
     #[test]

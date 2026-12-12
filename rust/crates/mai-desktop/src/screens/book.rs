@@ -183,6 +183,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         }));
         pages.add_titled(&finished, Some("conclusao"), match app.language() { UiLanguage::Pt => "Leitura concluída", UiLanguage::En => "Finished reading" });
     }
+    pages.set_widget_name("book-tabs");
     pages.add_titled(&files(app, &detail), Some("arquivo"), "Arquivo e metadados");
     pages.set_vhomogeneous(false);
     let selected = if matches!(tab.as_str(), "sessoes" | "planejamento" | "conclusao") && tab != status_tab(current) {
@@ -511,9 +512,61 @@ fn kind_buttons(app: &Rc<App>, id: i64, kind: core::Kind) -> gtk::Box {
     line
 }
 
+fn choose_pdf(app: &Rc<App>, edition: i64, old: Option<mai_core::domain::FileRow>) {
+    use gtk::gio;
+    let Some(library) = app.library() else { return };
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some("Documentos PDF"));
+    filter.add_mime_type("application/pdf");
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    let title = if old.is_some() { "Substituir PDF na ficha" } else { "Anexar cópia de PDF" };
+    let dialog = gtk::FileDialog::builder().title(title).filters(&filters).modal(true).build();
+    let app = Rc::clone(app);
+    let window = app.window().clone();
+    dialog.open(Some(&window), gio::Cancellable::NONE, move |chosen| {
+        let Ok(chosen) = chosen else { return };
+        let Some(path) = chosen.path() else { return app.fail("Selecione um PDF local.".into()) };
+        if !app.library().is_some_and(|current| std::sync::Arc::ptr_eq(&current, &library)) {
+            return;
+        }
+        app.write(move |library| match library.attach_local_pdf(edition, &path, old.as_ref())? {
+            mai_app::AttachOutcome::Attached => Ok(()),
+            mai_app::AttachOutcome::SameFile(Some(_)) => Err(mai_app::AppError::BookInput("Este PDF já está no acervo.")),
+            mai_app::AttachOutcome::SameFile(None) => Err(mai_app::AppError::BookInput(
+                "Este PDF já tem uma cópia sem vínculo. Escolha a cópia do acervo para vinculá-la.",
+            )),
+        });
+    });
+}
+
+fn confirm_unlink(app: &Rc<App>, edition: i64, file: mai_core::domain::FileRow) {
+    let Some(library) = app.library() else { return };
+    let dialog = gtk::AlertDialog::builder()
+        .message("Desvincular este arquivo da ficha?")
+        .detail(format!("O arquivo continuará em disco. Para vinculá-lo de novo, escolha esta cópia.\n\n{}", file.path))
+        .modal(true).buttons(["Cancelar", "Desvincular"]).cancel_button(0).default_button(0).build();
+    let next = Rc::clone(app);
+    app.background(async move {
+        if matches!(dialog.choose_future(Some(next.window())).await, Ok(1))
+            && next.library().is_some_and(|current| std::sync::Arc::ptr_eq(&current, &library))
+        {
+            next.write(move |library| library.unlink_file(edition, &file));
+        }
+    });
+}
+
 fn files(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
     let column = vbox(12);
     let list = panel("Arquivos");
+    let edition = detail.edition_id;
+    let pdf_ids = mai_app::pdf_ids(&detail.files);
+    let next = Rc::clone(app);
+    let add = button("Anexar PDF…", &["primary"], move || choose_pdf(&next, edition, None));
+    add.set_halign(gtk::Align::Start);
+    add.set_widget_name("attach-pdf");
+    list.append(&add);
+    list.append(&label("A MAI copia o PDF para o acervo. Substituir ou desvincular mantém o arquivo anterior em disco.", &["muted"]));
     if detail.files.is_empty() {
         list.append(&label("Nenhum arquivo.", &["muted"]));
     }
@@ -535,8 +588,16 @@ fn files(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
         }
         info.append(&label(&facts.join(" · "), &["muted", "small"]));
         row.append(&info);
-        let (app, file_id) = (Rc::clone(app), file.id);
-        row.append(&button("Abrir", &[], move || app.open_file(file_id)));
+        let controls = hbox(8);
+        let (next, file_id) = (Rc::clone(app), file.id);
+        controls.append(&button("Abrir", &[], move || next.open_file(file_id)));
+        if pdf_ids.contains(&file_id) {
+            let (next, old) = (Rc::clone(app), file.clone());
+            controls.append(&button("Substituir PDF…", &[], move || choose_pdf(&next, edition, Some(old.clone()))));
+            let (next, old) = (Rc::clone(app), file.clone());
+            controls.append(&button("Desvincular…", &[], move || confirm_unlink(&next, edition, old.clone())));
+        }
+        info.append(&controls);
         list.append(&row);
     }
     column.append(&list);
