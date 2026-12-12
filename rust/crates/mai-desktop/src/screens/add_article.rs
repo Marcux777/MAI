@@ -101,8 +101,12 @@ pub(crate) fn open(app: &Rc<App>) {
     pdf.set_widget_name("work-pdf");
     pdf.set_active(true);
     content.append(&pdf);
+    let europe = gtk::CheckButton::with_label("Usar Europe PMC (versão 1) para DOI fora do arXiv");
+    europe.set_widget_name("work-europe-pmc");
+    pdf.bind_property("active", &europe, "sensitive").sync_create().build();
+    content.append(&europe);
     content.append(&label(
-        "Com um DOI, ele vai ao OpenAlex para achar o PDF; o site do PDF vê o seu endereço IP.",
+        "Por padrão, o DOI vai ao OpenAlex. Com Europe PMC, www.ebi.ac.uk recebe o DOI e pmc-oa-opendata.s3.amazonaws.com recebe o PMCID. Os sites consultados veem seu IP.",
         &["muted", "small"],
     ));
 
@@ -212,6 +216,7 @@ pub(crate) fn open(app: &Rc<App>) {
         content.set_sensitive(false);
         window.set_deletable(false);
         let want_pdf = pdf.is_active();
+        let use_europe = europe.is_active() && matches!(work.id, mai_app::WorkId::Doi(_));
         let (library, say, handle) = (library.clone(), say.clone(), Rc::clone(&app));
         handle.background(async move {
             say("Cadastrando…");
@@ -242,7 +247,7 @@ pub(crate) fn open(app: &Rc<App>) {
                 }
             };
             app.refresh();
-            let note = if want_pdf { fetch_pdf(&app, &window, &library, id, &work, &say).await } else { None };
+            let note = if want_pdf { fetch_pdf(&app, &window, &library, id, &work, use_europe, &say).await } else { None };
             window.set_deletable(true);
             window.close();
             app.refresh();
@@ -264,6 +269,7 @@ async fn fetch_pdf(
     library: &std::sync::Arc<mai_app::Library>,
     id: i64,
     work: &WorkMatch,
+    europe: bool,
     say: &impl Fn(&str),
 ) -> Option<(String, String)> {
     let saved = "Artigo cadastrado sem arquivo".to_owned();
@@ -271,14 +277,17 @@ async fn fetch_pdf(
     // A chave viva: desligar a busca online em Configurações impede novos pedidos e para o download no próximo pedaço.
     let online = app.enrich.online_flag();
     let (work_id, flag) = (work.id.clone(), Arc::clone(&online));
-    let source = gio::spawn_blocking(move || find_open_pdf(&work_id, &flag)).await;
+    let provider = if europe { "Europe PMC" } else { "OpenAlex" };
+    let source = gio::spawn_blocking(move || {
+        if europe { mai_app::find_europe_pmc_pdf(&work_id.doi(), &flag) } else { find_open_pdf(&work_id, &flag) }
+    }).await;
     let mut url = match source {
         Ok(Ok(PdfSource::Url(url))) => url,
-        Ok(Ok(PdfSource::NoPdf)) => return Some((saved, "O OpenAlex não conhece um PDF aberto direto para esse DOI.".into())),
+        Ok(Ok(PdfSource::NoPdf)) => return Some((saved, format!("O {provider} não conhece um PDF aberto direto para esse DOI."))),
         Ok(Ok(PdfSource::PluginOff)) => {
             return Some((saved, "O plugin OpenAlex está desligado em Configurações, então o PDF aberto não foi procurado.".into()))
         }
-        Ok(Ok(PdfSource::Unavailable)) => return Some((saved, "O OpenAlex não respondeu agora. Tente de novo mais tarde.".into())),
+        Ok(Ok(PdfSource::Unavailable)) => return Some((saved, format!("O {provider} não respondeu agora. Tente de novo mais tarde."))),
         Ok(Err(error)) => return Some((saved, error.message())),
         Err(_) => return Some((saved, "Falha interna ao procurar o PDF.".into())),
     };

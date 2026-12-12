@@ -153,12 +153,17 @@ Passe `--allow-pdf` para permitir leitura de anexos. Essa opção funciona com o
 
 As páginas são contadas desde a primeira folha do arquivo, inclusive a capa. Com vários anexos, escolha um `file_id` da lista `pdf_file_ids` de `mai_get`. A leitura exige um PDF anexado de até 64 MiB, sem DRM e com o hash da importação. O cadastro por DOI não baixa o PDF. Páginas sem texto extraível aparecem em `pages_without_text`. Não há OCR nessa ferramenta.
 
+#### Vínculo e origem de um PDF
+
+Em **Arquivo e metadados**, use **Anexar PDF** para copiar ou **Vincular PDF** para manter o original em uma das **Outras pastas com livros** do acervo. O organizador ignora originais vinculados. A ficha identifica a procedência dos novos PDFs. A atualização do catálogo exige confirmação e cria um backup. O MCP só informa as origens com permissão de leitura de PDFs.
+
 #### Anexar pelo MCP
 
 Inicie `mai-mcp --allow-add --allow-pdf --allow-attach`. Se a janela ficar aberta, use `MAI_MCP=read,pdf,add,attach mai-desktop`. Cada processo com essa permissão pode copiar PDFs para o acervo selecionado. O agente não pode substituir ou desvincular arquivos. A cópia do acervo não expira. Desvincular pela ficha mantém o PDF em disco.
 
 - Para `mai_attach_pdf`, crie a pasta `$XDG_DATA_HOME/MAI/entrada-mcp` (por padrão `~/.local/share/MAI/entrada-mcp`) com modo 0700. Coloque nela apenas PDFs que o projeto pode acessar. Informe `edition_id` e `filename`, como `revisao.pdf`. A cópia permanece na entrada até você removê-la.
 - Para `mai_download_pdf`, passe `edition_id` e `identifier` da mesma ficha. A MAI online consulta o arXiv pelo ID. Para autorizar o envio de DOI ao OpenAlex, inclua `api.openalex.org` em `MAI_MCP_PDF_HOSTS`. Inclua também o domínio exato de cada repositório autorizado, separado por vírgula, nas duas pontas. Esses sites recebem seu IP. O servidor informa o domínio quando o pedido exige outra autorização.
+- Para buscar um DOI no Europe PMC, selecione a opção no cadastro ou envie `source="europe_pmc"` em `mai_download_pdf`. No MCP, autorize `www.ebi.ac.uk,pmc-oa-opendata.s3.amazonaws.com` nas duas pontas. O primeiro recebe o DOI. O segundo recebe o PMCID e serve o PDF aberto da versão 1, que pode não ser a mais recente. Ambos veem seu IP. Essa opção não se aplica ao arXiv.
 
 ### Linha de comando e API
 

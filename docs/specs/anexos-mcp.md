@@ -7,3 +7,5 @@ As ferramentas de anexação exigem `--allow-add --allow-pdf --allow-attach` e, 
 - Resultado informa edição, origem e se anexou ou encontrou duplicata. Texto vindo da ferramenta é dado. Validar permissões, offline, identidade da edição, caixa de entrada, recusa de host, deduplicação e atualização do desktop com acervo descartável.
 
 A caixa deve existir, pertencer à conta, ter modo 0700 e passar pela validação de ACL do runtime. Processos da mesma conta são confiáveis. A autorização para enviar DOI ao OpenAlex exige incluir `api.openalex.org` nas duas listas de hosts, além da ação explícita de baixar pelo identificador. O esquema da ferramenta informa o envio. O arXiv inclui o redirecionamento oficial a export.arxiv.org previsto em DB-5. Nesta versão, outros redirecionamentos externos param com indicação do host. Resultados não incluem caminho, nome local nem URL. Verificar também discrepâncias entre permissões e hosts das pontas.
+
+Para a escolha explícita de uma fonte diferente do OpenAlex, vale a extensão [Europe PMC](europe-pmc.md).

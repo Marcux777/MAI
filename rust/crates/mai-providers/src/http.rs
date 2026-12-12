@@ -125,6 +125,13 @@ impl PluginHttp {
         }
     }
 
+    /// A consulta core do Europe PMC pode demorar mais de 10 s mesmo para um único resultado.
+    pub(crate) fn europe_pmc(online: Arc<AtomicBool>) -> Self {
+        let mut client = Self::new(&["www.ebi.ac.uk"], online);
+        client.config.timeout = Duration::from_secs(25);
+        client
+    }
+
     /// GET de JSON: `None` para um 4xx que não seja 429. Erros só com o tipo da falha.
     pub fn get_json(&self, url: &str, query: Vec<(String, String)>) -> Result<Option<Value>, PortError> {
         get_json_with_retry(url.to_string(), query, self.config.clone())

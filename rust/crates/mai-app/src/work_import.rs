@@ -163,6 +163,18 @@ fn work_match(id: &WorkId, candidate: &Candidate, source: &'static str) -> Optio
     })
 }
 
+/// A2d: a escolha explícita vale apenas para DOIs comuns.
+pub fn find_europe_pmc_pdf(doi: &str, online: &Arc<AtomicBool>) -> Result<PdfSource, AppError> {
+    if !online.load(Ordering::SeqCst) { return Err(AppError::Offline); }
+    match mai_providers::europe_pmc::pdf_url(doi, Arc::clone(online)) {
+        Ok(Some(url)) => Ok(PdfSource::Url(url)),
+        Ok(None) => Ok(PdfSource::NoPdf),
+        Err(PortError::InvalidInput(_)) => Err(AppError::BookInput("DOI incompatível com o Europe PMC.")),
+        Err(_) if !online.load(Ordering::SeqCst) => Err(AppError::Offline),
+        Err(_) => Ok(PdfSource::Unavailable),
+    }
+}
+
 /// DB-4: o endereço do PDF aberto. arXiv vai direto; DOI pergunta ao OpenAlex, se o plugin estiver ligado.
 pub fn find_open_pdf(id: &WorkId, online: &Arc<AtomicBool>) -> Result<PdfSource, AppError> {
     if !online.load(Ordering::SeqCst) {

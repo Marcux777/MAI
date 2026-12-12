@@ -54,6 +54,6 @@ pub use review::{
 };
 pub use shelves::ShelfChoice;
 pub use work_import::{
-    find_open_pdf, lookup_work, open_download, parse_work, AttachOutcome, PdfFetcher, PdfSource,
+    find_europe_pmc_pdf, find_open_pdf, lookup_work, open_download, parse_work, AttachOutcome, PdfFetcher, PdfSource,
     RegisterOutcome, WorkMatch,
 };

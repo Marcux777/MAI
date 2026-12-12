@@ -1,6 +1,7 @@
 pub mod bookbrainz;
 pub mod covers;
 pub mod download;
+pub mod europe_pmc;
 pub mod net;
 pub mod crossref;
 pub mod datacite;

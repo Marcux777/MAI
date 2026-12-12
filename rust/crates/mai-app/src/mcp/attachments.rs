@@ -20,15 +20,17 @@ pub fn is_tool(name: &str) -> bool {
 }
 
 pub fn definitions() -> [Value; 2] {
-    [
+    let mut tools = [
         (LOCAL, "filename", "A pedido da pessoa, copia um PDF da pasta entrada-mcp. Informe só o nome do arquivo."),
-        (DOWNLOAD, "identifier", "Somente a pedido da pessoa. Envia DOI ao OpenAlex ou ID ao arXiv e baixa o PDF de um domínio autorizado, que recebe seu IP."),
+        (DOWNLOAD, "identifier", "Somente a pedido da pessoa. Envia DOI ao OpenAlex (ou www.ebi.ac.uk com source=europe_pmc) ou ID ao arXiv e baixa o PDF de um domínio autorizado, que recebe seu IP."),
     ].map(|(name,key,description)| json!({
         "name":name,"description":description,
         "annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":name==DOWNLOAD},
         "inputSchema":{"type":"object","required":["edition_id",key],"additionalProperties":false,
             "properties":{"edition_id":{"type":"integer","minimum":1},(key):{"type":"string","minLength":1,"maxLength":400}}}
-    }))
+    }));
+    tools[1]["inputSchema"]["properties"]["source"] = json!({"type":"string","enum":["europe_pmc"],"description":"Somente para DOI comum. Envia o DOI a www.ebi.ac.uk e o PMCID a pmc-oa-opendata.s3.amazonaws.com para a versão 1. Ambos veem seu IP."});
+    tools
 }
 
 pub fn hosts(enabled: bool) -> io::Result<Option<Vec<String>>> {
@@ -110,10 +112,19 @@ pub fn call(
     } else {
         "identifier"
     };
+    let europe = match args.get("source") {
+        None => false,
+        Some(v) if name == DOWNLOAD && v == "europe_pmc" => true,
+        _ => return Err("Fonte de PDF inválida.".into()),
+    };
     let input = args[key]
         .as_str()
         .filter(|s| {
-            !s.is_empty() && s.len() <= 400 && args.as_object().is_some_and(|o| o.len() == 2)
+            !s.is_empty()
+                && s.len() <= 400
+                && args
+                    .as_object()
+                    .is_some_and(|o| o.len() == 2 + usize::from(europe))
         })
         .ok_or("Informe a edição e o nome do PDF ou identificador, sem campos extras.")?;
     let (source, result) = if name == LOCAL {
@@ -133,13 +144,23 @@ pub fn call(
         {
             return Err("Consultas online desativadas ou preferência ilegível na MAI.".into());
         }
-        if matches!(work, crate::WorkId::Doi(_)) {
-            authorize("api.openalex.org", allowed)?;
-        }
-        let url = match crate::find_open_pdf(&work, &flag).map_err(super::tools::message)? {
+        let lookup = if europe {
+            let crate::WorkId::Doi(doi) = &work else {
+                return Err("Europe PMC exige DOI fora do arXiv.".into());
+            };
+            authorize("www.ebi.ac.uk", allowed)?;
+            authorize("pmc-oa-opendata.s3.amazonaws.com", allowed)?;
+            crate::find_europe_pmc_pdf(doi, &flag)
+        } else {
+            if matches!(work, crate::WorkId::Doi(_)) {
+                authorize("api.openalex.org", allowed)?;
+            }
+            crate::find_open_pdf(&work, &flag)
+        };
+        let url = match lookup.map_err(super::tools::message)? {
             PdfSource::Url(url) => url,
             PdfSource::PluginOff => return Err("Plugin OpenAlex desativado.".into()),
-            PdfSource::Unavailable => return Err("O OpenAlex não respondeu.".into()),
+            PdfSource::Unavailable => return Err("A fonte de PDF não respondeu.".into()),
             PdfSource::NoPdf => return Err("Nenhum PDF aberto direto localizado.".into()),
         };
         let host = crate::download_host(&url).map_err(|_| "Endereço do PDF recusado.")?;

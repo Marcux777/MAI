@@ -102,7 +102,9 @@ pub(super) fn forward(
         attach: server.attach.clone(),
     };
     send(&mut stream, &req, MAX_LINE).map_err(|_| FAILED)?;
-    receive(&mut stream, MAX_REPLY, 90).map_err(|_| FAILED)?
+    // Europe PMC pode consultar dois serviços (25 + 10 s) antes do PDF (60 s).
+    let timeout = if name == "mai_download_pdf" { 110 } else { 90 };
+    receive(&mut stream, MAX_REPLY, timeout).map_err(|_| FAILED)?
 }
 
 struct Worker {

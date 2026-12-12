@@ -389,6 +389,13 @@ fn attachment_capabilities_and_inbox_are_narrow() {
     assert!(s.call(download, &doi).unwrap_err().contains("desativadas"));
     drop(bridge);
     drop(lib);
+    for source in [json!(null), json!("arbitrary"), json!(true)] {
+        assert!(s.call(download, &json!({"edition_id":id,"identifier":"10.1000/test","source":source})).unwrap_err().contains("Fonte"));
+    }
+    let europe = json!({"edition_id":id,"identifier":"10.1000/test","source":"europe_pmc"});
+    assert!(s.call(download,&europe).unwrap_err().contains("www.ebi.ac.uk"));
+    s.attach = Some(vec!["www.ebi.ac.uk".into()]);
+    assert!(s.call(download,&europe).unwrap_err().contains("pmc-oa-opendata.s3.amazonaws.com"));
     let wrong = json!({"edition_id":id,"identifier":"10.1000/other"});
     assert!(s
         .call(download, &wrong)
