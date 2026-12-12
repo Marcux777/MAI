@@ -173,7 +173,7 @@ pub(crate) fn open(app: &Rc<App>) {
     let form = Form::build(&grid);
     let cover_row = CoverRow::build(app, &grid);
 
-    if app.online() {
+    if app.allows(mai_app::LookupKind::Books) {
         add_lookup(app, &content, &form, &cover_row);
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     } else if app.environment.online {
@@ -340,6 +340,7 @@ fn add_lookup(app: &Rc<App>, content: &gtk::Box, form: &Form, cover_row: &CoverR
             _ => CatalogField::Title,
         };
         let query = term.text().to_string();
+        let covers_enabled = app.allows(mai_app::LookupKind::Covers);
         let key = app.environment.google_key.clone();
         let (search, field, term, form, cover_row) =
             (search.clone(), field.clone(), term.clone(), form.clone(), cover_row.clone());
@@ -369,7 +370,7 @@ fn add_lookup(app: &Rc<App>, content: &gtk::Box, form: &Form, cover_row: &CoverR
                         let (form, note, cover_row) = (form.clone(), note.clone(), cover_row.clone());
                         let result = button(&text, &[], move || {
                             form.fill(&item.draft);
-                            cover_row.offer(item.cover_url.clone());
+                            if covers_enabled { cover_row.offer(item.cover_url.clone()); }
                             note.set_text("Dados preenchidos. Confira a edição antes de salvar.");
                         });
                         if let Some(child) = result.child().and_downcast::<gtk::Label>() {

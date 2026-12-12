@@ -161,6 +161,8 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
         library
             .set_reading_progress(id, 1, Some(42), None)
             .map_err(|e| e.message())?;
+        mai_app::Preferences { language: Some(code.into()), ..Default::default() }
+            .save(&dirs).map_err(|e| e.message())?;
         let window = gtk::Window::new();
         window.set_size_request(1100, 1800);
         window.set_decorated(false);
@@ -175,7 +177,6 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
         );
         window.present();
         app.use_library(library);
-        app.go(Screen::Book(id));
         let settle = || -> Result<(), String> {
             if !app.pump_until_settled(Duration::from_secs(5)) {
                 return Err("progress UI did not settle".into());
@@ -185,6 +186,35 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
             }
             Ok(())
         };
+        app.go(Screen::Library);
+        settle()?;
+        capture(&window, &out.join(format!("progress-{code}-shelf.png")))?;
+        app.go(Screen::Data);
+        settle()?;
+        let check = |name: &str| {
+            find(window.upcast_ref(), name)
+                .and_then(|w| w.downcast::<gtk::CheckButton>().ok())
+                .ok_or(format!("missing {name}"))
+        };
+        check("lookup-automatic")?.set_active(false);
+        settle()?;
+        if check("lookup-automatic")?.is_active() || !check("lookup-manual")?.is_active() {
+            return Err("privacy choices are not independent".into());
+        }
+        capture(&window, &out.join(format!("preferences-{code}.png")))?;
+        let switch = |first: bool| -> Result<(), String> {
+            let options = find(window.upcast_ref(), "language-choice").ok_or("language choices missing")?;
+            (if first { options.first_child() } else { options.last_child() })
+                .and_then(|w| w.downcast::<gtk::Button>().ok())
+                .ok_or("language button missing")?.emit_clicked();
+            settle()
+        };
+        switch(code == "en")?;
+        if check("lookup-books")?.label().as_deref() != Some(if code == "en" { "Adicionar livro" } else { "Add book" }) {
+            return Err("language switch failed".into());
+        }
+        switch(code == "pt")?;
+        app.go(Screen::Book(id));
         settle()?;
         let tabs = find(window.upcast_ref(), "book-tabs")
             .and_then(|w| w.downcast::<gtk::Stack>().ok())
@@ -394,6 +424,43 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
             return Err("finish date was not persisted".into());
         }
         capture(&window, &out.join(format!("progress-{code}-read.png")))?;
+        click(&window, "star-4")?;
+        settle()?;
+        click(&window, "start-reread")?;
+        settle()?;
+        let entry = |name: &str| {
+            find(window.upcast_ref(), name)
+                .and_then(|w| w.downcast::<gtk::Entry>().ok())
+                .ok_or(format!("{name} missing"))
+        };
+        if !entry("progress-value-2")?.text().is_empty()
+            || find(window.upcast_ref(), "reading-session-1").is_none()
+        {
+            return Err("reread inherited progress or lost history".into());
+        }
+        entry("progress-value-2")?.set_text("12");
+        click(&window, "progress-save-2")?;
+        settle()?;
+        capture(&window, &out.join(format!("reread-{code}.png")))?;
+        let status = |index| -> Result<(), String> {
+            find(window.upcast_ref(), "read-status")
+                .and_then(|w| w.downcast::<gtk::DropDown>().ok())
+                .ok_or("reading status missing")?
+                .set_selected(index);
+            settle()
+        };
+        status(3)?;
+        if entry("stop-page")?.text() != "12" {
+            return Err("pause did not record the page".into());
+        }
+        entry("stop-page")?.set_text("14");
+        click(&window, "stop-save")?;
+        settle()?;
+        capture(&window, &out.join(format!("paused-{code}.png")))?;
+        status(2)?;
+        if entry("progress-value-2")?.text() != "14" {
+            return Err("resume did not restore page".into());
+        }
         window.close();
         println!("progress-{code}: single panel, editing and status-dependent visibility passed");
     }
@@ -423,6 +490,8 @@ fn update_card_shots(root: &Path, out: &Path) -> Result<(), String> {
             .mode(0o700)
             .create(&dirs.home)
             .map_err(|e| e.to_string())?;
+        mai_app::Preferences { language: Some(code.into()), ..Default::default() }
+            .save(&dirs).map_err(|e| e.message())?;
         let window = gtk::Window::new();
         window.set_size_request(1280, 900);
         window.set_decorated(false);

@@ -54,7 +54,7 @@ impl App {
     /// recarrega a cada lote com capa nova; um lote cheio puxa o seguinte.
     pub(crate) fn fetch_covers(self: &Rc<Self>) {
         let Some(library) = self.library() else { return };
-        if !self.online() {
+        if !self.allows(mai_app::LookupKind::Covers) {
             return;
         }
         let session = Arc::clone(&self.enrich);
@@ -76,7 +76,7 @@ impl App {
     /// aparece no próprio painel.
     pub(crate) fn research_metadata(self: &Rc<Self>, id: i64) {
         let Some(library) = self.library() else { return };
-        if !self.online() || self.research_running() {
+        if !self.allows(mai_app::LookupKind::Manual) || self.research_running() {
             return;
         }
         self.state.borrow_mut().research = Some((id, None));
@@ -126,7 +126,7 @@ impl App {
 
     pub(crate) fn start_metadata(self: &Rc<Self>) {
         let Some(library) = self.library() else { return };
-        if !self.online() || self.enrich.halted() || self.state.borrow().metadata.is_some() {
+        if !self.allows(mai_app::LookupKind::Automatic) || self.enrich.halted() || self.state.borrow().metadata.is_some() {
             return;
         }
         let run = MetadataRun::default();
@@ -152,7 +152,7 @@ impl App {
         let Some(library) = self.library() else { return };
         // Lido antes do `borrow_mut`: `online()` também lê o estado, e o pânico do empréstimo duplo
         // matava a tarefa e deixava a barra parada em "0 de N".
-        let stop = !self.online() || self.enrich.halted();
+        let stop = !self.allows(mai_app::LookupKind::Automatic) || self.enrich.halted();
         let next = {
             let mut state = self.state.borrow_mut();
             let importing = state.imports.running;
@@ -269,7 +269,7 @@ impl App {
     }
 
     pub(crate) fn append_metadata_status(self: &Rc<Self>) {
-        if !self.online() {
+        if !self.allows(mai_app::LookupKind::Automatic) {
             return;
         }
         let (handled, total) = {

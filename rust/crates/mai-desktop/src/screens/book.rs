@@ -22,7 +22,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     let column = vbox(22);
     let back = {
         let app = Rc::clone(app);
-        button("← Biblioteca", &["link"], move || app.go(Screen::Library))
+        button(app.tr("← Biblioteca", "← Library"), &["link"], move || app.go(Screen::Library))
     };
     back.set_halign(gtk::Align::Start);
     column.append(&back);
@@ -35,7 +35,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         )
     };
     let (Some(detail), Some(book)) = (detail, core::find(snapshot, id)) else {
-        column.append(&label("Lendo a ficha…", &["muted"]));
+        column.append(&label(app.tr("Lendo a ficha…", "Loading book…"), &["muted"]));
         return super::scrolled(&column);
     };
 
@@ -62,7 +62,10 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     words.append(&title);
     let mut about = vec![detail.authors.join(", ")];
     about.extend(detail.year.map(|y| y.to_string()));
-    about.extend(detail.pages.filter(|p| *p > 0).map(mai_desktop_core::pages_label));
+    about.extend(detail.pages.filter(|p| *p > 0).map(|n| match app.language() {
+        UiLanguage::Pt => mai_desktop_core::pages_label(n),
+        UiLanguage::En => format!("{n} pages"),
+    }));
     about.extend(detail.publisher.clone());
     about.extend(detail.language.clone());
     about.retain(|s| !s.is_empty());
@@ -70,11 +73,11 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     let actions = hbox(10);
     if let Some(file) = detail.files.first() {
         let (app, file_id) = (Rc::clone(app), file.id);
-        actions.append(&button("Abrir arquivo", &["primary"], move || {
+        actions.append(&button(app.tr("Abrir arquivo", "Open file"), &["primary"], move || {
             app.open_file(file_id)
         }));
     } else {
-        actions.append(&label("Sem arquivo no acervo", &["muted"]));
+        actions.append(&label(app.tr("Sem arquivo no acervo", "No file in library"), &["muted"]));
     }
     actions.append(&widgets::tag("Estante", &["muted", "small"]));
     actions.append(&super::cover::menu(app, &detail, book.cover_path.is_some()));
@@ -133,15 +136,18 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     let summary = vbox(12);
     let shelves = {
         let app = Rc::clone(app);
-        button("Estantes deste livro", &["chip"], move || {
+        button(app.tr("Estantes deste livro", "Shelves for this book"), &["chip"], move || {
             super::collections::for_book(&app, id)
         })
     };
     shelves.set_widget_name("book-shelves");
     shelves.set_halign(gtk::Align::Start);
     summary.append(&shelves);
+    if matches!(current, ReadingStatus::Paused | ReadingStatus::Abandoned) {
+        summary.append(&super::reading_sessions::build(app, id, false));
+    }
     summary.append(&overview(app, &detail));
-    pages.add_titled(&summary, Some("geral"), "Visão geral");
+    pages.add_titled(&summary, Some("geral"), app.tr("Visão geral", "Overview"));
     if current == ReadingStatus::WantToRead {
         let plan = panel(match app.language() { UiLanguage::Pt => "Metas e desafios", UiLanguage::En => "Goals and challenges" });
         plan.set_widget_name("book-reading-plan");
@@ -173,17 +179,21 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         let finished = vbox(12);
         finished.append(&super::reading_dates::build(app, id, super::reading_dates::DateKind::Finish));
         finished.append(&super::reading_sessions::build(app, id, false));
-        let rating = panel(match app.language() { UiLanguage::Pt => "Sua avaliação", UiLanguage::En => "Your rating" });
-        rating.set_widget_name("book-reading-rating");
-        rating.append(&stars(app, id, detail.rating));
-        finished.append(&rating);
+        let handle = app.clone();
+        let again = button(match app.language() {
+            UiLanguage::Pt => "Iniciar releitura", UiLanguage::En => "Start rereading",
+        }, &["primary"], move || {
+            handle.write(move |library| library.start_reread(id));
+        });
+        again.set_widget_name("start-reread");
+        finished.append(&again);
         finished.append(&widgets::unavailable(match app.language() {
             UiLanguage::Pt => &["Resenha por leitura", "Citações", "Humor"],
             UiLanguage::En => &["Review per reading", "Quotes", "Mood"],
         }));
         pages.add_titled(&finished, Some("conclusao"), match app.language() { UiLanguage::Pt => "Leitura concluída", UiLanguage::En => "Finished reading" });
     }
-    pages.add_titled(&files(app, &detail), Some("arquivo"), "Arquivo e metadados");
+    pages.add_titled(&files(app, &detail), Some("arquivo"), app.tr("Arquivo e metadados", "File and metadata"));
     pages.set_vhomogeneous(false);
     let selected = if matches!(tab.as_str(), "sessoes" | "planejamento" | "conclusao") && tab != status_tab(current) {
         let target = status_tab(current);
@@ -216,8 +226,8 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         .collect();
     if !same.is_empty() {
         let more = Shelf {
-            title: "Mais do autor".into(),
-            subtitle: "no seu acervo".into(),
+            title: app.tr("Mais do autor", "More by this author").into(),
+            subtitle: app.tr("no seu acervo", "in your library").into(),
             books: same,
         };
         column.append(&widgets::shelf(app, snapshot, &more));
@@ -249,8 +259,9 @@ fn similar_notice(app: &Rc<App>, id: i64, similar: &[mai_app::MergeTarget]) -> g
     notice
 }
 
-fn stars(app: &Rc<App>, id: i64, rating: Option<f64>) -> gtk::Box {
+pub(super) fn stars(app: &Rc<App>, id: i64, rating: Option<f64>) -> gtk::Box {
     let line = hbox(0);
+    let english = app.language() == UiLanguage::En;
     for star in 1..=5u8 {
         let full = f64::from(star);
         let (app, next) = (Rc::clone(app), core::next_rating(rating, star));
@@ -264,17 +275,19 @@ fn stars(app: &Rc<App>, id: i64, rating: Option<f64>) -> gtk::Box {
             _ => {}
         }
         control.set_widget_name(&format!("star-{star}"));
-        control.set_tooltip_text(Some(&format!(
-            "{star} de 5; clique de novo para meia estrela"
-        )));
-        control.update_property(&[gtk::accessible::Property::Label(&format!(
-            "Dar nota {star}"
-        ))]);
+        let (help, name) = if english {
+            (format!("{star} out of 5. Click again for half a star."), format!("Rate {star}"))
+        } else {
+            (format!("{star} de 5. Clique de novo para meia estrela."), format!("Dar nota {star}"))
+        };
+        control.set_tooltip_text(Some(&help));
+        control.update_property(&[gtk::accessible::Property::Label(&name)]);
         line.append(&control);
     }
     let text = match rating {
+        Some(value) if app.language() == UiLanguage::En => format!("{value} out of 5"),
         Some(value) => format!("{} de 5", core::decimal(value)),
-        None => "Ainda sem nota sua".into(),
+        None => app.tr("Ainda sem nota sua", "Not rated yet").into(),
     };
     let caption = widgets::tag(&text, &["muted", "small"]);
     caption.set_widget_name("rating-text");
@@ -287,28 +300,28 @@ fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
     let line = hbox(20);
     let left = vbox(10);
     left.set_hexpand(true);
-    left.append(&label("Sinopse", &["h2"]));
+    left.append(&label(app.tr("Sinopse", "Synopsis"), &["h2"]));
     let synopsis = label(
         detail
             .description
             .as_deref()
             .filter(|s| !s.is_empty())
-            .unwrap_or("Sem sinopse no acervo."),
+            .unwrap_or(app.tr("Sem sinopse no acervo.", "No synopsis available.")),
         &[],
     );
     synopsis.set_selectable(true);
     synopsis.set_widget_name("book-synopsis");
     left.append(&synopsis);
-    let reviews = panel("Resenhas online");
+    let reviews = panel(app.tr("Resenhas online", "Online reviews"));
     reviews.set_widget_name("book-online-reviews");
     let links = online_review_links(detail);
     if links.is_empty() {
         reviews.append(&label(
-            "Nenhuma fonte de resenhas vinculada a este livro.",
+            app.tr("Nenhuma fonte de resenhas vinculada a este livro.", "No review sources linked to this book."),
             &["muted"],
         ));
     } else {
-        reviews.append(&label("Leia as resenhas disponíveis nas páginas das fontes. O conteúdo depende de cada catálogo e da conexão.", &["muted"]));
+        reviews.append(&label(app.tr("Leia as resenhas disponíveis nas páginas das fontes. O conteúdo depende de cada catálogo e da conexão.", "Open a source to read available reviews. Content depends on the catalog and your connection."), &["muted"]));
         for (name, url) in links {
             let app = Rc::clone(app);
             reviews.append(&button(&name, &["link"], move || app.launch_uri(&url)));
@@ -323,9 +336,9 @@ fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
         facts.append(&label(name, &["muted", "small"]));
         facts.append(&label(&value, &["strong"]));
     };
-    let none = || "Não informado".to_string();
+    let none = || app.tr("Não informado", "Not specified").to_string();
     fact(
-        "Quantidade de páginas",
+        app.tr("Quantidade de páginas", "Page count"),
         detail
             .pages
             .filter(|p| *p > 0)
@@ -337,7 +350,7 @@ fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
         .filter(|r| r.count.is_some())
         .or_else(|| detail.external_ratings.iter().find(|r| r.count.is_some()));
     fact(
-        "Avaliação média",
+        app.tr("Avaliação média", "Average rating"),
         average
             .and_then(|r| {
                 r.average.map(|a| {
@@ -352,32 +365,32 @@ fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
             .unwrap_or_else(none),
     );
     fact(
-        "Quantidade de avaliadores",
+        app.tr("Quantidade de avaliadores", "Number of ratings"),
         count
             .and_then(|r| r.count.map(|c| format!("{c} · {}", r.source)))
             .unwrap_or_else(none),
     );
     let csl = &detail.csl;
-    fact("Tipo", mai_core::csl::type_label(&csl.item_type).into());
+    fact(app.tr("Tipo", "Type"), mai_core::csl::type_label(&csl.item_type).into());
     facts.append(&kind_buttons(
         app,
         detail.edition_id,
         mai_core::csl::kind(&csl.item_type),
     ));
     for (name, value) in [
-        ("Periódico ou evento", &csl.container_title),
-        ("Data", &csl.issued),
+        (app.tr("Periódico ou evento", "Journal or event"), &csl.container_title),
+        (app.tr("Data", "Date"), &csl.issued),
         ("Volume", &csl.volume),
-        ("Número", &csl.issue),
-        ("Páginas", &csl.page),
-        ("Chave de citação", &csl.citation_key),
+        (app.tr("Número", "Issue"), &csl.issue),
+        (app.tr("Páginas", "Pages"), &csl.page),
+        (app.tr("Chave de citação", "Citation key"), &csl.citation_key),
     ] {
         if let Some(value) = value {
             fact(name, value.clone());
         }
     }
     fact(
-        "Gêneros, assuntos e etiquetas",
+        app.tr("Gêneros, assuntos e etiquetas", "Genres, subjects and tags"),
         if detail.tags.is_empty() {
             none()
         } else {
@@ -388,7 +401,7 @@ fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
         Some(position) => format!("{s} · volume {}", core::decimal(position)),
         None => s,
     });
-    fact("Série", series.unwrap_or_else(none));
+    fact(app.tr("Série", "Series"), series.unwrap_or_else(none));
     let public: Vec<String> = detail
         .external_ratings
         .iter()
@@ -408,14 +421,14 @@ fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
         })
         .collect();
     fact(
-        "Nota pública",
+        app.tr("Nota pública", "Public rating"),
         if public.is_empty() {
             none()
         } else {
             public.join("\n")
         },
     );
-    fact("Ritmo e avisos de conteúdo", "Ainda não disponível".into());
+    fact(app.tr("Ritmo e avisos de conteúdo", "Pace and content warnings"), app.tr("Ainda não disponível", "Not available yet").into());
     line.append(&facts);
     line
 }
@@ -513,9 +526,9 @@ fn kind_buttons(app: &Rc<App>, id: i64, kind: core::Kind) -> gtk::Box {
 
 fn files(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
     let column = vbox(12);
-    let list = panel("Arquivos");
+    let list = panel(app.tr("Arquivos", "Files"));
     if detail.files.is_empty() {
-        list.append(&label("Nenhum arquivo.", &["muted"]));
+        list.append(&label(app.tr("Nenhum arquivo.", "No files."), &["muted"]));
     }
     for file in &detail.files {
         let row = hbox(12);
@@ -531,18 +544,18 @@ fn files(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
         let mut facts: Vec<String> = file.ext.iter().map(|e| e.to_uppercase()).collect();
         facts.extend(size);
         if file.drm {
-            facts.push("com DRM".into());
+            facts.push(app.tr("com DRM", "DRM protected").into());
         }
         info.append(&label(&facts.join(" · "), &["muted", "small"]));
         row.append(&info);
         let (app, file_id) = (Rc::clone(app), file.id);
-        row.append(&button("Abrir", &[], move || app.open_file(file_id)));
+        row.append(&button(app.tr("Abrir", "Open"), &[], move || app.open_file(file_id)));
         list.append(&row);
     }
     column.append(&list);
-    let ids = panel("Identificadores");
+    let ids = panel(app.tr("Identificadores", "Identifiers"));
     if detail.identifiers.is_empty() {
-        ids.append(&label("Nenhum identificador.", &["muted"]));
+        ids.append(&label(app.tr("Nenhum identificador.", "No identifiers."), &["muted"]));
     }
     for identifier in &detail.identifiers {
         let line = label(&format!("{}: {}", identifier.scheme, identifier.value), &[]);

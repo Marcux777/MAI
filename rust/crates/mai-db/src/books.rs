@@ -838,6 +838,9 @@ pub fn update_edition_tx(
     if let Some(ref rs) = patch.read_status {
         crate::reading::apply_legacy_read_status_tx(conn, edition_id, rs)?;
     }
+    if let Some(value) = patch.rating {
+        crate::reading::save_latest_rating(conn, edition_id, value)?;
+    }
     if let Some(ref authors) = patch.authors {
         set_work_authors_tx(conn, work_id, authors)?;
     }
@@ -1006,6 +1009,7 @@ pub fn update_editions_bulk_tx(conn: &Connection, bulk: &BulkUpdate) -> Result<u
                 params![bulk.rating, &now, edition_id],
             )
             .map_err(|e| PortError::Storage(e.to_string()))?;
+            crate::reading::save_latest_rating(conn, edition_id, bulk.rating)?;
         }
 
         conn.execute(

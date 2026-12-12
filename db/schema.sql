@@ -141,6 +141,12 @@ CREATE TABLE IF NOT EXISTS reading (
 
 CREATE INDEX IF NOT EXISTS idx_reading_edition ON reading(edition_id);
 
+-- A nota acompanha a leitura, inclusive quando duas edições são mescladas.
+CREATE TABLE IF NOT EXISTS reading_rating (
+  reading_id INTEGER PRIMARY KEY REFERENCES reading(id) ON DELETE CASCADE,
+  rating REAL NOT NULL CHECK (rating BETWEEN 0 AND 5)
+);
+
 -- Sessões pertencem a uma leitura específica, inclusive depois de mudar o status.
 CREATE TABLE IF NOT EXISTS reading_session (
   id               INTEGER PRIMARY KEY,

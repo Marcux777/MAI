@@ -66,7 +66,7 @@ pub(crate) fn build(app: &Rc<App>, book: &Book) -> (gtk::Widget, gtk::Widget) {
     let id = book.id;
     let full = {
         let app = Rc::clone(app);
-        button("Ficha completa", &["primary"], move || app.go(Screen::Book(id)))
+        button(app.tr("Ficha completa", "Full details"), &["primary"], move || app.go(Screen::Book(id)))
     };
     actions.append(&full);
     let (searching, message) = match app.state.borrow().research.clone() {
@@ -75,22 +75,22 @@ pub(crate) fn build(app: &Rc<App>, book: &Book) -> (gtk::Widget, gtk::Widget) {
     };
     let research = {
         let app = Rc::clone(app);
-        button(if searching { "Buscando…" } else { "Buscar metadados" }, &[], move || app.research_metadata(id))
+        button(if searching { app.tr("Buscando…", "Searching…") } else { app.tr("Buscar metadados", "Find metadata") }, &[], move || app.research_metadata(id))
     };
     research.set_widget_name("quick-research");
     let other_running = app.research_running() && !searching;
-    research.set_sensitive(app.online() && !app.research_running());
-    research.set_tooltip_text(Some(if !app.online() {
-        "Ligue as consultas online na tela Configurações para buscar."
+    research.set_sensitive(app.allows(mai_app::LookupKind::Manual) && !app.research_running());
+    research.set_tooltip_text(Some(if !app.allows(mai_app::LookupKind::Manual) {
+        app.tr("Ligue as consultas online na tela Configurações para buscar.", "Enable manual searches in Settings.")
     } else if other_running {
-        "Outro livro está sendo buscado. Espere terminar para buscar este."
+        app.tr("Outro livro está sendo buscado. Espere terminar para buscar este.", "Wait for the current book search to finish.")
     } else {
-        "Identifica o livro nos catálogos online e preenche só os campos vazios."
+        app.tr("Identifica o livro nos catálogos online e preenche só os campos vazios.", "Finds the book online and fills empty fields only.")
     }));
     actions.append(&research);
     let close_text = {
         let app = Rc::clone(app);
-        button("Fechar", &[], move || app.close_quick())
+        button(app.tr("Fechar", "Close"), &[], move || app.close_quick())
     };
     actions.append(&close_text);
     words.append(&actions);
@@ -106,7 +106,7 @@ pub(crate) fn build(app: &Rc<App>, book: &Book) -> (gtk::Widget, gtk::Widget) {
         button("✕", &["close"], move || app.close_quick())
     };
     close.set_valign(gtk::Align::Start);
-    close.set_tooltip_text(Some("Fechar (Esc)"));
+    close.set_tooltip_text(Some(app.tr("Fechar (Esc)", "Close (Esc)")));
     close.update_property(&[gtk::accessible::Property::Label("Fechar")]);
     top.append(&close);
     dialog.append(&top);
@@ -125,10 +125,9 @@ pub(crate) fn build(app: &Rc<App>, book: &Book) -> (gtk::Widget, gtk::Widget) {
     }
     facts.push(if book.has_file { "Arquivo no acervo".into() } else { "Sem arquivo no acervo".into() });
     body.append(&label(&facts.join(" · "), &[]));
-    body.append(&label(
-        "Progresso, sessões e humor ainda não estão disponíveis. Metadados salvos no seu acervo.",
-        &["muted", "small"],
-    ));
+    if app.reading_status(book).is_in_progress() {
+        body.append(&label(&app.book_caption(book), &["strong"]));
+    }
     dialog.append(&body);
     scrim.append(&dialog);
 

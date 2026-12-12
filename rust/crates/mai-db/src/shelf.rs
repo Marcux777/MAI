@@ -13,7 +13,16 @@ pub type ShelfExtra = (i64, Option<f64>, Option<String>);
 /// Nota e capa de todas as edições.
 pub fn shelf_extras_conn(conn: &Connection) -> Result<Vec<ShelfExtra>, PortError> {
     let mut stmt = conn
-        .prepare("SELECT id, rating, NULLIF(cover_path, '') FROM edition")
+        .prepare("WITH ranked AS (
+            SELECT e.work_id, rr.rating, ROW_NUMBER() OVER (
+                PARTITION BY e.work_id
+                ORDER BY COALESCE(r.finished_on, r.started_on, date(r.created_at)) DESC, r.id DESC
+            ) AS pos
+            FROM reading_rating rr JOIN reading r ON r.id=rr.reading_id
+            JOIN edition e ON e.id=r.edition_id
+        )
+        SELECT e.id, COALESCE(ranked.rating, e.rating), NULLIF(e.cover_path, '')
+        FROM edition e LEFT JOIN ranked ON ranked.work_id=e.work_id AND ranked.pos=1")
         .map_err(storage)?;
     let rows = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))

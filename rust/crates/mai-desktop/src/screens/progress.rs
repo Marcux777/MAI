@@ -42,7 +42,7 @@ pub(super) fn build(app: &Rc<App>, edition_id: i64, total: Option<i32>) -> gtk::
             &["h2"],
         ));
         match result {
-            Ok(Ok(readings)) if !readings.iter().any(|reading| reading.status == ReadingStatus::Reading) => column.append(&label(
+            Ok(Ok(readings)) if mai_core::reading::most_recent(&readings).is_none_or(|r| r.status != ReadingStatus::Reading) => column.append(&label(
                 text(
                     lang,
                     "Nenhuma leitura em andamento.",
@@ -51,7 +51,7 @@ pub(super) fn build(app: &Rc<App>, edition_id: i64, total: Option<i32>) -> gtk::
                 &["muted"],
             )),
             Ok(Ok(readings)) => {
-                for reading in readings.into_iter().filter(|reading| reading.status == ReadingStatus::Reading) {
+                if let Some(reading) = readings.into_iter().max_by_key(|r| r.number) {
                     column.append(&editor(&next, reading, total));
                 }
             }

@@ -299,6 +299,7 @@ fn apply_updates(
                         params![new_rating, edition_id],
                     )
                     .map_err(|e| PortError::Storage(e.to_string()))?;
+                    crate::reading::save_latest_rating(conn, edition_id, Some(new_rating))?;
                 }
             }
         }
@@ -397,6 +398,10 @@ fn create_edition_from_row(
     )
     .map_err(|e| PortError::Storage(e.to_string()))?;
     let edition_id = conn.last_insert_rowid();
+    if let Some(value) = rating {
+        crate::reading::apply_legacy_read_status_tx(conn, edition_id, read_status)?;
+        crate::reading::save_latest_rating(conn, edition_id, Some(value))?;
+    }
 
     if opts.apply_identifiers {
         if let Some(ref gid) = row.goodreads_id {

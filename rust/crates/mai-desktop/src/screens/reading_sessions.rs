@@ -39,6 +39,7 @@ pub(super) fn build(app: &Rc<App>, edition_id: i64, editable: bool) -> gtk::Box 
             Ok::<_, mai_app::AppError>((
                 library.readings(edition_id)?,
                 library.sessions_for_edition(edition_id)?,
+                library.reading_ratings(edition_id)?,
             ))
         })
         .await;
@@ -50,7 +51,7 @@ pub(super) fn build(app: &Rc<App>, edition_id: i64, editable: bool) -> gtk::Box 
             text(lang, "Sessões de leitura", "Reading sessions"),
             &["h2"],
         ));
-        let Ok(Ok((readings, sessions))) = result else {
+        let Ok(Ok((readings, sessions, ratings))) = result else {
             card.append(&label(
                 text(
                     lang,
@@ -61,29 +62,47 @@ pub(super) fn build(app: &Rc<App>, edition_id: i64, editable: bool) -> gtk::Box 
             ));
             return;
         };
-        let visible: Vec<_> = readings
-            .into_iter()
-            .filter(|r| {
-                if editable {
-                    r.status == ReadingStatus::Reading
-                } else {
-                    r.status == ReadingStatus::Read
+        let latest = readings.iter().map(|r| r.number).max();
+        for reading in readings.into_iter().rev() {
+            let active = Some(reading.number) == latest;
+            let rating = ratings.get(&reading.number).copied();
+            if active && reading.status == ReadingStatus::Read {
+                let stars = panel(text(lang,"Sua avaliação","Your rating"));
+                stars.set_widget_name("book-reading-rating");
+                stars.append(&super::book::stars(&next,edition_id,rating));
+                card.append(&stars);
+            }
+            if active && matches!(reading.status,ReadingStatus::Paused | ReadingStatus::Abandoned) {
+                let (row,page) = field(lang,"Página de parada","Stopped at","stop-page",10,"");
+                if let Some(saved) = reading.stopped_at_page.or(reading.current_page) {
+                    page.set_text(&saved.to_string());
                 }
-            })
-            .collect();
-        if visible.is_empty() {
-            card.append(&label(
-                text(lang, "Nenhuma leitura para mostrar.", "No reading to show."),
-                &["muted"],
-            ));
-        }
-        for reading in visible {
+                let handle = next.clone();
+                let number = reading.number;
+                let save = button(text(lang,"Salvar página","Save page"), &["primary"], move || {
+                    let Ok(value) = page.text().trim().parse::<i32>() else {
+                        handle.fail(text(lang,"Informe uma página inteira.","Enter a whole page number.").into());
+                        return;
+                    };
+                    handle.write(move |library| library.set_stop_page(edition_id,number,value));
+                });
+                save.set_widget_name("stop-save");
+                row.append(&save);
+                card.append(&row);
+            }
+            if !active {
+                let summary = format!("{} · {} → {} · ★ {}", reading.status.label(lang),
+                    reading.started_on.as_deref().unwrap_or("—"), reading.finished_on.as_deref().unwrap_or("—"),
+                    rating.map(mai_desktop_core::decimal).unwrap_or_else(|| "—".into()));
+                card.append(&label(&summary,&["muted"]));
+            }
             let entries: Vec<_> = sessions
                 .iter()
                 .filter(|s| s.reading_number == reading.number)
                 .cloned()
                 .collect();
-            card.append(&reading_panel(&next, reading, &entries, editable));
+            let can_edit = active && editable && reading.status == ReadingStatus::Reading;
+            card.append(&reading_panel(&next, reading, &entries, can_edit));
         }
     });
     card
