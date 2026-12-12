@@ -22,4 +22,10 @@ Testes de domínio cobrem limites; testes do banco cobrem atomicidade, recusa se
 
 Capturas do acervo sintético: [sessão em "Lendo" (PT)](../screenshots/rf-prg-02/sessions-pt.png), [sessão em "Reading" (EN)](../screenshots/rf-prg-02/sessions-en.png), [histórico após marcar "Lido" (PT)](../screenshots/rf-prg-02/progress-pt-read.png) e [histórico após marcar "Read" (EN)](../screenshots/rf-prg-02/progress-en-read.png).
 
-O cronômetro, cálculo de ritmo e leitor interno pertencem a RF-PRG-03/04/05 e não fazem parte desta etapa.
+## RF-PRG-03 — cronômetro de sessão
+
+Na ficha em **Lendo**, **Iniciar cronômetro** abre uma janela modal e começa a medir o tempo. A data local de início e a página do progresso vêm preenchidas e podem ser corrigidas. Quando não há página registrada, a inicial sugerida é zero. A página atual é obrigatória.
+
+O estado em `mai-desktop-core::timer` usa instantes monotônicos. Pausar acumula apenas intervalos ativos, preservando frações até o salvamento. A interface exibe horas, minutos e segundos. Salvar pausa e envia os segundos inteiros ao serviço do RF-PRG-02. Com menos de um segundo ou entrada inválida, a janela mantém o tempo pausado para correção ou retomada. Durante a gravação o formulário fica desabilitado para evitar duplicação.
+
+O tempo em andamento fica na memória. Descartar ou encerrar o processo antes de salvar perde a contagem. Não há migração adicional. O cálculo de ritmo e o leitor interno pertencem ao RF-PRG-04 e ao RF-PRG-05.
