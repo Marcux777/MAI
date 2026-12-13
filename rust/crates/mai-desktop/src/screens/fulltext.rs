@@ -294,6 +294,15 @@ impl Search {
                     excerpt.set_widget_name("text-excerpt");
                     text.append(&excerpt);
                     row.append(&text);
+                    let (next, dialog) = (a.clone(), w.clone());
+                    let read = button("Ler", &["chip"], move || {
+                        if let Some(w) = dialog.upgrade() {
+                            w.close();
+                            super::reader::open(&next, h.edition_id, h.file_id, Some(h.unit))
+                        }
+                    });
+                    read.set_widget_name("text-read");
+                    row.append(&read);
                     row.append(&button("Ficha", &["chip"], move || {
                         if let Some(w) = w.upgrade() {
                             w.close();

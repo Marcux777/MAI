@@ -119,6 +119,7 @@ pub(crate) struct State {
 pub struct App {
     pub(crate) environment: Environment,
     pub(crate) window: gtk::Window,
+    pub(crate) reader: glib::WeakRef<gtk::Window>,
     pub(crate) state: RefCell<State>,
     css: gtk::CssProvider,
     topbar: gtk::Box,
@@ -237,6 +238,7 @@ impl App {
         let app = Rc::new(App {
             environment,
             window,
+            reader: glib::WeakRef::new(),
             state: RefCell::new(State {
                 config,
                 config_broken,
@@ -481,6 +483,7 @@ impl App {
                 run.cancel();
             }
             state.bridge = None;
+            if let Some(reader) = self.reader.upgrade() { reader.close(); }
             state.library = None;
             state.snapshot = None;
             state.detail = None;
@@ -563,6 +566,7 @@ impl App {
             let mut state = self.state.borrow_mut();
             state.config.library = Some(library.config().clone());
             state.bridge = None;
+            if let Some(reader) = self.reader.upgrade() { reader.close(); }
             state.library = Some(Arc::new(library));
             state.chooser = Chooser::default();
             state.screen = Screen::Home;
@@ -622,6 +626,7 @@ impl App {
                     run.cancel();
                 }
                 state.bridge = None;
+                if let Some(reader) = self.reader.upgrade() { reader.close(); }
                 state.library = None;
                 state.snapshot = None;
                 state.detail = None;

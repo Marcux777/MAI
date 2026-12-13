@@ -153,7 +153,7 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
         Ok(())
     };
     shot("00-escolha-escuro")?;
-    if std::env::args().nth(2).as_deref()==Some("--fulltext"){
+    if matches!(std::env::args().nth(2).as_deref(),Some("--fulltext"|"--reader")){
         let library=mai_app::Library::create(&dirs,dirs.default_db()).map_err(|e|e.message())?;
         let pdf=Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fixtures/pdf_parity/acentos.pdf");
         library.import_file(&pdf,&mai_app::local_extractor(),&[]);
@@ -599,6 +599,19 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
     field("text-query")?.set_text("programação");
     click(&w,"text-submit")?;
     if find(w.upcast_ref(),"text-excerpt").is_none(){return Err("PDF sem resultado".into())}
+    if std::env::args().nth(2).as_deref()==Some("--reader"){
+        click(&w,"text-read")?;
+        let reader=window("reader-window")?;
+        capture(&reader,&out.join("original.png"))?;
+        click(&reader,"reader-mark")?;
+        let mark=find(reader.upcast_ref(),"reader-mark").and_then(|b|b.downcast::<gtk::Button>().ok()).ok_or("marcador ausente")?;
+        if mark.label().as_deref()!=Some("Desmarcar"){return Err("falha ao marcar".into())}
+        click(&reader,"reader-ocr")?;
+        capture(&reader,&out.join("ocr.png"))?;
+        let text=find(reader.upcast_ref(),"reader-text").and_then(|l|l.downcast::<gtk::Label>().ok()).ok_or("texto ausente")?;
+        if !text.is_mapped() || !text.text().contains("Programação"){return Err("OCR ausente".into())}
+        reader.close();println!("PASS leitor, marcador, renderização e OCR");return Ok(())
+    }
     field("text-query")?.set_text("ciencia de dados");
     field("text-name")?.set_text("Métodos");
     click(&w,"text-save")?;

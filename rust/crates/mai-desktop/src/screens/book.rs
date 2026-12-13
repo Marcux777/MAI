@@ -612,6 +612,12 @@ fn files(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
         let controls = hbox(8);
         let (next, file_id) = (Rc::clone(app), file.id);
         controls.append(&button("Abrir", &[], move || next.open_file(file_id)));
+        if !file.drm && file.ext.as_deref().is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "txt" | "html" | "htm" | "epub" | "pdf")) {
+            let next = app.clone();
+            let read = button("Ler na MAI", &[], move || super::reader::open(&next, edition, file_id, None));
+            read.set_widget_name("reader-open");
+            controls.append(&read);
+        }
         if pdf_ids.contains(&file_id) {
             let (next, old) = (Rc::clone(app), file.clone());
             controls.append(&button("Substituir PDF…", &[], move || choose_pdf(&next, edition, false, Some(old.clone()))));

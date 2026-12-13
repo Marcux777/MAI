@@ -130,6 +130,8 @@ resenhas, leitor interno, importar CSV e aplicar a organização pela interface.
 
 ### Documentos de texto
 
+Use **Ler na MAI** na ficha ou **Ler** na busca para abrir anexos em abas. O sumário usa a primeira linha de cada página, documento EPUB ou bloco. A posição e os marcadores ficam no banco até a remoção ou substituição do anexo. Backups anteriores permanecem. Para PDFs, instale Poppler e `prlimit` (util-linux). A opção **OCR** usa Tesseract com os dados de português ou inglês em uma página por vez. O texto reconhecido aparece para seleção e não é salvo automaticamente.
+
 Na biblioteca, abra **Busca nos anexos** e confirme **Atualizar índice**. O texto fica no banco local e nos backups. Confira as falhas e as unidades sem texto. Use **Limpar índice** para remover o conteúdo pesquisável do banco atual. Os arquivos e backups anteriores permanecem. Salve os filtros com um nome e use **Abrir** para repetir a busca após atualizar o índice.
 
 Escolha arquivos TXT e HTML em UTF-8 diretamente no seletor da biblioteca. Eles ficam fora do monitor de pastas e das consultas automáticas a catálogos. A extração local de HTML e EPUB ignora scripts, estilos e cabeçalhos. Como a MAI lê o texto do arquivo sem renderizar CSS, o índice e os trechos compartilhados podem incluir texto oculto no navegador. Confira a origem antes de indexar ou permitir acesso por agentes.
