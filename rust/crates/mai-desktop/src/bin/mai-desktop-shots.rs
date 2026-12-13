@@ -465,8 +465,6 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
         shot(&format!("09-foco-teclado-{theme}"))?;
     }
     app.set_dark(true);
-    progress_shots(&root, out)?;
-    update_card_shots(&root, out)?;
     for (name, screen) in screens {
         resize(900, if screen == Screen::Home { 2500 } else { 1700 });
         app.go(screen);
@@ -487,6 +485,9 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     if shelf != grid {
         return Err(format!("cartão muda de tamanho entre prateleira {shelf:?} e grade {grid:?}"));
     }
+    // As outras instâncias instalam seus próprios temas no mesmo monitor.
+    progress_shots(&root, out)?;
+    update_card_shots(&root, out)?;
     Ok(())
 }
 
@@ -541,11 +542,19 @@ fn progress_shots(root: &Path, out: &Path) -> Result<(), String> {
             .and_then(|w| w.downcast::<gtk::Stack>().ok())
             .ok_or("book tabs missing")?;
         tabs.set_visible_child_name("geral");
-        if find(window.upcast_ref(), "book-synopsis").is_none()
-            || find(window.upcast_ref(), "book-online-reviews").is_none()
+        let missing = find(window.upcast_ref(), "book-missing")
+            .and_then(|w| w.downcast::<gtk::Expander>().ok()).ok_or("dados ausentes sem acesso")?;
+        if missing.is_expanded() {
+            return Err("a ficha abriu com todos os dados ausentes em destaque".into());
+        }
+        missing.set_expanded(true);
+        if !app.pump_until_settled(Duration::from_millis(300))
+            || !find(window.upcast_ref(), "book-synopsis").is_some_and(|s| s.is_mapped())
+            || !find(window.upcast_ref(), "book-online-reviews").is_some_and(|r| r.is_mapped())
         {
             return Err("overview metadata or review sources missing".into());
         }
+        missing.set_expanded(false);
         capture(&window, &out.join(format!("overview-{code}.png")))?;
         tabs.set_visible_child_name("sessoes");
         find(window.upcast_ref(), "reading-start-date")

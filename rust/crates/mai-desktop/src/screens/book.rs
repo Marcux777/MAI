@@ -233,10 +233,13 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     }
     column.append(&pages);
 
+    let known_author = detail.authors.iter().any(|author| {
+        !author.trim().is_empty() && !author.trim().eq_ignore_ascii_case(mai_core::matching::UNKNOWN_AUTHOR)
+    });
     let same: Vec<i64> = snapshot
         .books
         .iter()
-        .filter(|b| b.id != id && !book.authors.is_empty() && b.authors == book.authors)
+        .filter(|b| known_author && b.id != id && b.authors == book.authors)
         .map(|b| b.id)
         .take(core::SHELF_LIMIT)
         .collect();
@@ -314,8 +317,24 @@ fn overview(app: &Rc<App>, card: &mai_app::bibliography::Overview) -> gtk::Box {
     let line = hbox(20);
     let left = vbox(10);
     left.set_hexpand(true);
+    let missing = vbox(6);
     let synopsis = detail.description.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let summary = card.abstract_text.as_deref();
+    if synopsis.is_none() && summary.is_none() {
+        left.append(&label("Notas e referências", &["h2"]));
+        missing.append(&label("Resumo ou sinopse", &["muted"]));
+    }
+    let edition = detail.edition_id;
+    let tools = widgets::flow(6);
+    let next = app.clone();
+    let notes = button("Notas privadas…", &["chip"], move || super::notes::open(&next, edition));
+    notes.set_widget_name("private-notes");
+    tools.append(&notes);
+    let next = app.clone();
+    tools.append(&button("Fichamento…", &["chip"], move || super::evidence::matrix(&next, vec![edition], String::new(), 0)));
+    let next = app.clone();
+    tools.append(&button("Referências e relações…", &["chip"], move || super::graph::open(&next, edition, 0)));
+    left.append(&tools);
     for (title, name, text) in [
         ("Resumo", "book-abstract", summary),
         ("Sinopse", "book-synopsis", synopsis.filter(|s| Some(*s) != summary)),
@@ -334,36 +353,21 @@ fn overview(app: &Rc<App>, card: &mai_app::bibliography::Overview) -> gtk::Box {
         value.set_selectable(true);
         left.append(&value);
     }
-    if synopsis.is_none() && summary.is_none() && card.keywords.is_none() {
-        left.append(&label("Notas e referências", &["h2"]));
-    }
-    let next = app.clone();
-    let edition = detail.edition_id;
-    let notes = button("Notas privadas…", &["chip"], move || super::notes::open(&next, edition));
-    let tools = widgets::flow(6);
-    notes.set_widget_name("private-notes");
-    tools.append(&notes);
-    let next = app.clone();
-    tools.append(&button("Fichamento…", &["chip"], move || super::evidence::matrix(&next, vec![edition], String::new(), 0)));
-    let next = app.clone();
-    tools.append(&button("Referências e relações…", &["chip"], move || super::graph::open(&next, edition, 0)));
-    left.append(&tools);
-    let reviews = panel("Resenhas online");
-    reviews.set_widget_name("book-online-reviews");
     let links = online_review_links(detail);
     if links.is_empty() {
-        reviews.append(&label(
-            "Nenhuma fonte de resenhas vinculada a este livro.",
-            &["muted"],
-        ));
+        let unavailable = label("Fonte de resenhas online", &["muted"]);
+        unavailable.set_widget_name("book-online-reviews");
+        missing.append(&unavailable);
     } else {
-        reviews.append(&label("Leia as resenhas disponíveis nas páginas das fontes. O conteúdo depende de cada catálogo e da conexão.", &["muted"]));
+        let reviews = panel("Resenhas online");
+        reviews.set_widget_name("book-online-reviews");
+        reviews.append(&label("Os links abrem o catálogo no navegador.", &["muted"]));
         for (name, url) in links {
             let app = Rc::clone(app);
             reviews.append(&button(&name, &["link"], move || app.launch_uri(&url)));
         }
+        left.append(&reviews);
     }
-    left.append(&reviews);
     line.append(&left);
     let facts = panel("");
     facts.set_size_request(320, -1);
@@ -372,15 +376,14 @@ fn overview(app: &Rc<App>, card: &mai_app::bibliography::Overview) -> gtk::Box {
         facts.append(&label(name, &["muted", "small"]));
         facts.append(&label(&value, &["strong"]));
     };
-    let none = || "Não informado".to_string();
-    fact(
-        "Quantidade de páginas",
-        detail
-            .pages
-            .filter(|p| *p > 0)
-            .map(|p| p.to_string())
-            .unwrap_or_else(none),
-    );
+    let optional = |name: &str, value: Option<String>| {
+        if let Some(value) = value.filter(|s| !s.trim().is_empty()) {
+            fact(name, value);
+        } else {
+            missing.append(&label(name, &["muted"]));
+        }
+    };
+    optional("Quantidade de páginas", detail.pages.filter(|p| *p > 0).map(|p| p.to_string()));
     let csl = &detail.csl;
     fact("Tipo", mai_core::csl::type_label(&csl.item_type).into());
     facts.append(&kind_buttons(
@@ -400,19 +403,12 @@ fn overview(app: &Rc<App>, card: &mai_app::bibliography::Overview) -> gtk::Box {
             fact(name, value.clone());
         }
     }
-    fact(
-        "Gêneros, assuntos e etiquetas",
-        if detail.tags.is_empty() {
-            none()
-        } else {
-            detail.tags.join(" · ")
-        },
-    );
+    optional("Gêneros, assuntos e etiquetas", Some(detail.tags.join(" · ")));
     let series = detail.series.clone().map(|s| match detail.series_position {
         Some(position) => format!("{s} · volume {}", core::decimal(position)),
         None => s,
     });
-    fact("Série", series.unwrap_or_else(none));
+    optional("Série", series);
     let public: Vec<_> = detail.external_ratings.iter().filter_map(|source| {
         let mut values = Vec::new();
         if let Some(average) = source.average {
@@ -423,7 +419,13 @@ fn overview(app: &Rc<App>, card: &mai_app::bibliography::Overview) -> gtk::Box {
         }
         (!values.is_empty()).then(|| format!("{} · {}", source.source, values.join(" · ")))
     }).collect();
-    fact("Avaliações públicas", if public.is_empty() { none() } else { public.join("\n") });
+    optional("Avaliações públicas", Some(public.join("\n")));
+    if missing.first_child().is_some() {
+        let expander = gtk::Expander::new(Some("Dados não informados"));
+        expander.set_widget_name("book-missing");
+        expander.set_child(Some(&missing));
+        facts.append(&expander);
+    }
     line.append(&facts);
     line
 }
