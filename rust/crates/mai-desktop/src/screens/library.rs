@@ -327,6 +327,13 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> gtk::La
         let ids = next.state.borrow().selection.ids();
         super::evidence::matrix(&next, ids, String::new(), 0);
     }));
+    let next=app.clone();
+    let cite=button("Citar…",&["chip"],move||{
+        let ids=next.state.borrow().selection.citation_order();
+        super::citation::open(&next,ids);
+    });
+    cite.set_widget_name("cite-open");
+    bar.append(&cite);
     header.append(&bar);
     count
 }

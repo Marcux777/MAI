@@ -127,3 +127,4 @@ fn page(app: &Rc<App>, snapshot: &Rc<Snapshot>, screen: Screen) -> (&'static str
         Screen::Book(id) => ("screen-book", book::build(app, snapshot, id)),
     }
 }
+mod citation;

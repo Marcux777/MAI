@@ -167,6 +167,13 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     let library = mai_app::fixtures::synthetic_library(&dirs).map_err(|e| e.message())?;
     let featured = library.snapshot().map_err(|e| e.message())?.books[0].id;
     app.use_library(library);
+    if std::env::args().nth(2).as_deref()==Some("--cite"){
+        let folder=dirs.data.join("csl");
+        std::fs::create_dir_all(&folder).map_err(|e|e.to_string())?;
+        let styles=std::env::var_os("MAI_SHOTS_CSL").ok_or("Informe MAI_SHOTS_CSL")?;
+        for (_,name) in mai_app::citation::STYLES{std::fs::copy(Path::new(&styles).join(name),folder.join(name)).map_err(|e|e.to_string())?;}
+        return citation_shots(&app,out);
+    }
     if std::env::args().nth(2).as_deref() == Some("--trash") {
         resize(1120,900);
         return trash_shots(&app,featured,out);
@@ -674,4 +681,24 @@ fn trash_shots(app:&std::rc::Rc<App>,id:i64,out:&Path)->Result<(),String>{
     let bin=window("trash-window")?;
     if find(bin.upcast_ref(),"trash-restore").is_some() || app.error_message().is_some(){return Err("erro na lixeira".into())}
     bin.close();println!("PASS lixeira, restauração e exclusão confirmada");Ok(())
+}
+
+fn citation_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
+    let settle=||if app.pump_until_settled(Duration::from_millis(500)){Ok(())}else{Err("janela ocupada")};
+    let click=|w:&gtk::Window,id:&str|->Result<(),String>{
+        find(w.upcast_ref(),id).and_then(|b|b.downcast::<gtk::Button>().ok()).ok_or_else(||format!("sem botão {id}"))?.emit_clicked();
+        settle()?; Ok(())
+    };
+    app.go(Screen::Library);settle()?;
+    for name in ["select-mode","select-all","cite-open"]{click(app.window(),name)?}
+    let w=gtk::Window::list_toplevels().into_iter().filter_map(|v|v.downcast::<gtk::Window>().ok()).find(|v|v.widget_name()=="cite-window").ok_or("janela ausente")?;
+    for i in 0..6{
+        find(w.upcast_ref(),"cite-style").and_then(|v|v.downcast::<gtk::DropDown>().ok()).ok_or("estilos ausentes")?.set_selected(i);
+        click(&w,"cite-generate")?;
+        let text=|name:&str|find(w.upcast_ref(),name).and_then(|v|v.downcast::<gtk::Label>().ok()).map(|v|v.text().to_string()).unwrap_or_default();
+        if text("cite-text").is_empty()||!text("cite-bib").contains("Alienista"){return Err(format!("Estilo {i}: {} {}",text("cite-error"),text("cite-bib")))}
+        println!("PASS estilo {i} {}",text("cite-text"));
+        capture(&w,&out.join(format!("cite-{i}.png")))?;
+    }
+    Ok(())
 }

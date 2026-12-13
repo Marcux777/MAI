@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 pub struct Selection {
     active: bool,
     ids: BTreeSet<i64>,
+    order: Vec<i64>,
 }
 
 impl Selection {
@@ -22,23 +23,28 @@ impl Selection {
     pub fn stop(&mut self) {
         self.active = false;
         self.ids.clear();
+        self.order.clear();
     }
 
     /// Marca ou desmarca; devolve se ficou marcado.
     pub fn toggle(&mut self, id: i64) -> bool {
-        if !self.ids.remove(&id) {
-            self.ids.insert(id);
-            return true;
-        }
-        false
+        let on = !self.contains(id);
+        self.set(id, on);
+        on
     }
 
     pub fn set(&mut self, id: i64, on: bool) {
         if on {
-            self.ids.insert(id);
-        } else {
-            self.ids.remove(&id);
+            if self.ids.insert(id) {
+                self.order.push(id);
+            }
+        } else if self.ids.remove(&id) {
+            self.order.retain(|&v| v != id);
         }
+    }
+
+    pub fn citation_order(&self) -> Vec<i64> {
+        self.order.clone()
     }
 
     pub fn contains(&self, id: i64) -> bool {
@@ -46,17 +52,19 @@ impl Selection {
     }
 
     pub fn mark_all(&mut self, visible: impl IntoIterator<Item = i64>) {
-        self.ids.extend(visible);
+        for id in visible { self.set(id, true); }
     }
 
     pub fn clear(&mut self) {
         self.ids.clear();
+        self.order.clear();
     }
 
     /// Tira os ids que saíram do acervo (depois de reler o snapshot).
     pub fn prune(&mut self, existing: impl IntoIterator<Item = i64>) {
         let existing: BTreeSet<i64> = existing.into_iter().collect();
         self.ids.retain(|id| existing.contains(id));
+        self.order.retain(|id| existing.contains(id));
     }
 
     pub fn ids(&self) -> Vec<i64> {
@@ -91,10 +99,12 @@ mod tests {
         assert!(s.toggle(3));
         s.mark_all([1, 2]);
         assert_eq!(s.ids(), [1, 2, 3]);
+        assert_eq!(s.citation_order(), [3, 1, 2]);
         assert!(!s.toggle(2));
         assert_eq!(s.summary(), "2 itens marcados");
         s.prune([1, 2, 4]);
         assert_eq!(s.ids(), [1]);
+        assert_eq!(s.citation_order(), [1]);
         s.stop();
         assert!(!s.is_active() && s.is_empty());
     }
