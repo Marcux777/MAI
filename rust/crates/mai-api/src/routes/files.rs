@@ -196,18 +196,25 @@ mod tests {
 
     #[test]
     fn linked_original_is_never_a_disk_delete_candidate() {
-        let db = rusqlite::Connection::open_in_memory().unwrap();
-        mai_db::schema::configure_connection(&db).unwrap();
-        mai_db::schema::apply_structure(&db).unwrap();
-        db.execute_batch("INSERT INTO work(id,title) VALUES (1,'Teste');
-            INSERT INTO edition(id,work_id,title) VALUES(1,1,'Teste')").unwrap();
-        mai_db::article::link_original_tx(&db, 1, "/original.pdf", 42, "sha").unwrap();
-        let id = db.last_insert_rowid();
-        let (edition, candidates) = remove_file_tx(&db, id).unwrap();
-        assert_eq!(edition, Some(1));
-        assert!(candidates.is_empty());
-        mai_db::article::attach_pdf_tx(&db, 1, "/copia.pdf", 42, "sha").unwrap();
-        let (_, candidates) = remove_file_tx(&db, db.last_insert_rowid()).unwrap();
-        assert_eq!(candidates.len(), 1);
+        use mai_runtime::catalog::{open, OpenRequest};
+        let temp = tempfile::tempdir().unwrap();
+        let catalog = open(&OpenRequest {
+            db_path: temp.path().canonicalize().unwrap().join("catalog.db"),
+            create: true,
+            ..Default::default()
+        }).unwrap();
+        catalog.pool.write_immediate(|db| {
+            db.execute_batch("INSERT INTO work(id,title) VALUES (1,'Teste');
+                INSERT INTO edition(id,work_id,title) VALUES(1,1,'Teste')").unwrap();
+            mai_db::article::link_original_tx(db, 1, "/original.pdf", 42, "sha").unwrap();
+            let id = db.last_insert_rowid();
+            let (edition, candidates) = remove_file_tx(db, id).unwrap();
+            assert_eq!(edition, Some(1));
+            assert!(candidates.is_empty());
+            mai_db::article::attach_pdf_tx(db, 1, "/copia.pdf", 42, "sha").unwrap();
+            let (_, candidates) = remove_file_tx(db, db.last_insert_rowid()).unwrap();
+            assert_eq!(candidates.len(), 1);
+            Ok(())
+        }).unwrap();
     }
 }

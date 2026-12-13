@@ -745,11 +745,7 @@ mod tests {
         assert_eq!(library.attach_local_pdf(id, Path::new(&old.path), None), Ok(AttachOutcome::Attached));
         assert_eq!(files(), vec![old.clone()]);
         // Simular falha de COMMIT após o rename com uma chave estrangeira adiada.
-        library.pool().write_immediate(|conn| {
-            conn.execute_batch("CREATE TABLE reject_pdf (fk INTEGER REFERENCES edition(id) DEFERRABLE INITIALLY DEFERRED);
-                CREATE TRIGGER reject_insert AFTER INSERT ON file BEGIN INSERT INTO reject_pdf VALUES(-42); END;")
-                .map_err(|e| PortError::Storage(e.to_string()))
-        }).unwrap();
+        library.pool().write_immediate(mai_db::test_support::fail_pdf_commit).unwrap();
         fs::write(&src, b"%PDF-rollback").unwrap();
         assert_eq!(attach(Some(&old)), Err(AppError::Storage));
         assert_eq!(files(), vec![old]);
