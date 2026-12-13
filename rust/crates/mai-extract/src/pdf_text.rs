@@ -40,7 +40,7 @@ pub(crate) fn verified_copy(mut file: File, expected: &str) -> Result<File, &'st
     Ok(copy)
 }
 
-fn snapshot(file:File,expected:&str)->Result<File,&'static str>{
+pub(crate) fn snapshot(file:File,expected:&str)->Result<File,&'static str>{
     let copy=verified_copy(file,expected)?;
     use std::os::unix::fs::FileExt;
     let mut magic = [0; 5];
