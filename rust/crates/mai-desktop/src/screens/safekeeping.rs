@@ -12,7 +12,7 @@ use mai_app::{AppError, ExportFormat, Library, LibraryConfig, UpgradePlan};
 use crate::app::App;
 
 fn inform(app: &App, message: &str, detail: &str) {
-    gtk::AlertDialog::builder().message(message).detail(detail).modal(true).build().show(Some(app.window()));
+    gtk::AlertDialog::builder().message(message).detail(detail).buttons(["Fechar"]).modal(true).build().show(Some(app.window()));
 }
 
 /// Roda `work` com o acervo aberto, fora da thread da interface, e mostra o arquivo gravado.

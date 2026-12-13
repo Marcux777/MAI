@@ -113,7 +113,7 @@ pub(crate) struct State {
     /// "Organizações feitas": as últimas dez, relidas a cada `refresh`.
     pub organizations: Vec<OrganizationRecord>,
     /// Livros esperando revisão manual (o número que Configurações mostra).
-    pub review_pending: i64,
+    pub review_pending: Option<i64>,
 }
 
 pub struct App {
@@ -286,7 +286,7 @@ impl App {
                 update: None,
                 organizer: OrganizerGate::default(),
                 organizations: Vec::new(),
-                review_pending: 0,
+                review_pending: None,
                 research: None,
             }),
             css,
@@ -697,7 +697,7 @@ impl App {
                 let (snapshot, statuses, progresses) = library.snapshot_with_reading_progress()?;
                 let kinds = library.item_kinds()?;
                 let history = library.organization_history().unwrap_or_default();
-                let pending = library.review_pending().unwrap_or(0);
+                let pending = library.review_pending().ok();
                 Ok::<_, mai_app::AppError>((snapshot, statuses, progresses, kinds, found, history, pending))
             })
             .await;

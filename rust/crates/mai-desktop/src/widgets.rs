@@ -83,6 +83,25 @@ pub fn button(text: &str, classes: &[&str], clicked: impl Fn() + 'static) -> gtk
     classed(button, classes)
 }
 
+/// Menu de ações que não precisam ocupar a barra inteira.
+pub fn action_menu(app: &Rc<App>, title: &str, entries: &[(&str, &str, fn(&Rc<App>))]) -> gtk::MenuButton {
+    let popover = gtk::Popover::new();
+    let column = vbox(4);
+    for &(name, text, action) in entries {
+        let (app, pop) = (Rc::downgrade(app), popover.downgrade());
+        let entry = button(text, &["flat"], move || {
+            if let (Some(app), Some(pop)) = (app.upgrade(), pop.upgrade()) {
+                pop.popdown();
+                action(&app);
+            }
+        });
+        entry.set_widget_name(name);
+        column.append(&entry);
+    }
+    popover.set_child(Some(&column));
+    gtk::MenuButton::builder().label(title).popover(&popover).valign(gtk::Align::Center).build()
+}
+
 /// Esc só fecha a janela se o controle em foco não consumiu a tecla.
 pub fn close_on_escape(window: &gtk::Window) {
     let keys = gtk::EventControllerKey::new();

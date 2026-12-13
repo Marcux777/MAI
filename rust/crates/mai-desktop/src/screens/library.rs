@@ -8,27 +8,8 @@ use mai_core::reading::ReadingStatus;
 use mai_desktop_core::{self as core, Book, Filter, Shelf, Snapshot};
 
 use crate::app::App;
-use crate::widgets::{self, button, hbox, label, page_title, vbox};
+use crate::widgets::{self, action_menu, button, hbox, label, page_title, vbox};
 use core::BookOrder;
-
-/// Menu de ações que não precisam ocupar a barra inteira.
-fn action_menu(app: &Rc<App>, title: &str, entries: &[(&str, &str, fn(&Rc<App>))]) -> gtk::MenuButton {
-    let popover = gtk::Popover::new();
-    let column = vbox(4);
-    for &(name, text, action) in entries {
-        let (app, pop) = (Rc::downgrade(app), popover.downgrade());
-        let entry = button(text, &["flat"], move || {
-            if let (Some(app), Some(pop)) = (app.upgrade(), pop.upgrade()) {
-                pop.popdown();
-                action(&app);
-            }
-        });
-        entry.set_widget_name(name);
-        column.append(&entry);
-    }
-    popover.set_child(Some(&column));
-    gtk::MenuButton::builder().label(title).popover(&popover).valign(gtk::Align::Center).build()
-}
 
 fn library_filter(app: &Rc<App>, snapshot: &Snapshot, current: &Filter) -> gtk::DropDown {
     let state = app.state.borrow();
