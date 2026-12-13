@@ -20,7 +20,7 @@ fn isolated() -> (tempfile::TempDir, Server) {
             edit: false,
             text: false,
             annotations: false,
-            organize: false,
+            organize: false, bibliography: false,
             attach: None,
             lookup: |_| panic!("consulta externa inesperada"),
         },
@@ -334,7 +334,7 @@ fn attachment_capabilities_and_inbox_are_narrow() {
         s.allow_add = mask & 1 != 0;
         s.allow_pdf = mask & 2 != 0;
         s.attach = (mask & 4 != 0).then(Vec::new);
-        let listed = tools::list(s.allow_add, s.allow_pdf, s.attach.is_some(), s.edit, s.text, s.annotations, s.organize);
+        let listed = tools::list(s.allow_add, s.allow_pdf, s.attach.is_some(), s.edit, s.text, s.annotations, s.organize, s.bibliography);
         assert_eq!(
             listed
                 .iter()
@@ -435,6 +435,16 @@ fn editing_requires_both_grants_and_a_current_revision() {
     let id = lib.snapshot().unwrap().books[0].id;
     let get = "mai_get_bibliography";
     let edit = "mai_edit_bibliography";
+    s.bibliography=true;
+    {
+        let _bridge=DesktopBridge::start(&s.dirs,&lib,Arc::default(),"read,bibliography").unwrap();
+        let args=json!({"edition_id":id});
+        let before=s.call(get,&args).unwrap();
+        assert!(s.call("mai_bibtex",&args).is_ok());
+        assert!(s.call(edit,&json!({"edition_id":id,"revision":before["revision"],"changes":{"title":"Proibido"}})).is_err());
+        assert_eq!(s.call(get,&args).unwrap(),before);
+    }
+    s.bibliography=false;
     let args = json!({"edition_id":id});
     for mask in 0..4 {
         s.edit = mask & 1 != 0;
@@ -442,14 +452,17 @@ fn editing_requires_both_grants_and_a_current_revision() {
         let bridge = DesktopBridge::start(&s.dirs, &lib, Arc::default(), mode).unwrap();
         let card = s.call(get, &args);
         assert_eq!(s.call("mai_similar", &args).is_ok(),mask==3);
+        let exported=s.call("mai_bibtex",&args);
+        assert_eq!(exported.is_ok(),mask==3);
+        if let Ok(data)=exported {assert!(data["bibtex"].as_str().unwrap().contains(data["key"].as_str().unwrap()));}
         let revision = lib.bibliography(id).unwrap().revision;
         let patch = json!({"edition_id":id,"revision":revision,"changes":{"title":"Edição atualizada","abstract":"Privado"}});
         assert_eq!(
-            tools::list(false, false, false, s.edit, s.text, s.annotations, s.organize)
+            tools::list(false, false, false, s.edit, s.text, s.annotations, s.organize, s.bibliography)
                 .iter()
                 .filter(|t| bibliography::is_tool(t["name"].as_str().unwrap()))
                 .count(),
-            if s.edit { 3 } else { 0 }
+            if s.edit { 4 } else { 0 }
         );
         if mask != 3 {
             assert!(card.is_err() && s.call(edit, &patch).is_err());
@@ -502,7 +515,7 @@ fn indexed_text_is_separate_from_pdf_and_requires_both_grants() {
         s.allow_pdf = !s.text;
         let mode = if mask & 2 != 0 { "read,text" } else { "read,pdf" };
         let _bridge = DesktopBridge::start(&s.dirs, &lib, Arc::default(), mode).unwrap();
-        assert_eq!(tools::list(false,s.allow_pdf,false,false, s.text, s.annotations, s.organize).iter().any(|v|v["name"]==tool), s.text);
+        assert_eq!(tools::list(false,s.allow_pdf,false,false, s.text, s.annotations, s.organize, s.bibliography).iter().any(|v|v["name"]==tool), s.text);
         let result = s.call(tool, &args);
         if mask != 3 { assert!(result.is_err()); continue; }
         let r = result.unwrap();
@@ -562,7 +575,7 @@ fn trash_hides_direct_calls_and_index_on_live_bridge() {
     let _bridge=DesktopBridge::start(&s.dirs,&lib,Arc::default(),"read,pdf,edit,text").unwrap();
     let args=json!({"edition_id":id});
     lib.discard(id).unwrap();
-    for tool in ["mai_get","mai_read_pdf","mai_get_bibliography"] {assert!(s.call(tool,&args).is_err());}
+    for tool in ["mai_get","mai_read_pdf","mai_get_bibliography","mai_bibtex"] {assert!(s.call(tool,&args).is_err());}
     let search=json!({"query":"programação"});
     assert_eq!(s.call("mai_search_text",&search).unwrap()["total"],0);
     lib.restore_entry(&lib.trash().unwrap()[0]).unwrap();

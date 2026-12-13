@@ -33,6 +33,7 @@ struct Server {
     text: bool,
     annotations: bool,
     organize: bool,
+    bibliography: bool,
     attach: Option<Vec<String>>,
     phase: Phase,
     lookup: fn(&crate::WorkId) -> Result<crate::WorkMatch, crate::AppError>,
@@ -93,13 +94,13 @@ impl Server {
             _ if self.phase != Phase::Ready => {
                 return Some(error(id, -32002, "Inicialize a sessão MCP"))
             }
-            "tools/list" => json!({"tools":tools::list(self.allow_add, self.allow_pdf, self.attach.is_some(), self.edit, self.text, self.annotations, self.organize)}),
+            "tools/list" => json!({"tools":tools::list(self.allow_add, self.allow_pdf, self.attach.is_some(), self.edit, self.text, self.annotations, self.organize, self.bibliography)}),
             "tools/call" => {
                 let Some(name) = params["name"].as_str() else {
                     return bad_params();
                 };
                 let args = &params["arguments"];
-                if !tools::available(name, self.allow_add, self.allow_pdf, self.attach.is_some(), self.edit, self.text, self.annotations, self.organize)
+                if !tools::available(name, self.allow_add, self.allow_pdf, self.attach.is_some(), self.edit, self.text, self.annotations, self.organize, self.bibliography)
                     || !args.is_object()
                     || (tools::single_argument(name) && args.as_object()?.len() != 1)
                 {
@@ -147,7 +148,7 @@ impl Server {
     }
 }
 
-pub fn serve_stdio(dirs: AppDirs, allow_add: bool, allow_pdf: bool, attach: bool, edit: bool, text: bool, annotations: bool, organize: bool) -> io::Result<()> {
+pub fn serve_stdio(dirs: AppDirs, allow_add: bool, allow_pdf: bool, attach: bool, edit: bool, text: bool, annotations: bool, organize: bool, bibliography: bool) -> io::Result<()> {
     if attach && !(allow_add && allow_pdf) {
         return Err(io::Error::other("--allow-attach requer --allow-add e --allow-pdf"));
     }
@@ -159,6 +160,7 @@ pub fn serve_stdio(dirs: AppDirs, allow_add: bool, allow_pdf: bool, attach: bool
         text,
         annotations,
         organize,
+        bibliography,
         attach: attachments::hosts(attach)?,
         phase: Phase::New,
         lookup: |id| crate::lookup_work(id, &std::sync::Arc::new(true.into())),

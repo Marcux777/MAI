@@ -200,3 +200,11 @@ pub fn save_tx(
     .map_err(storage)?;
     Ok(())
 }
+
+pub fn key_conflict(conn: &Connection, id: i64, key: &str) -> Result<bool, PortError> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM active_edition WHERE id<>?1 AND citation_key=?2 COLLATE NOCASE)",
+        params![id, key],
+        |r| r.get(0),
+    ).map_err(storage)
+}

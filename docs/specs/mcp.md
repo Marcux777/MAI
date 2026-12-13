@@ -56,3 +56,5 @@ Use --allow-organize e acrescente ,organize depois de todos os outros sufixos au
 Com --allow-organize e --allow-annotations, e os sufixos ,annotations,organize no desktop, mai_relations consulta vínculos direcionados de uma edição e mai_link_evidence registra uma ligação a partir de um destaque. A consulta pode enviar ao modelo trechos históricos privados, sem confirmar o arquivo atual. A permissão vale para a sessão.
 
 Com --allow-edit e ,edit, mai_similar devolve até dez edições por afinidade bibliográfica local. O cliente pode enviar títulos e afinidades ao modelo e ao histórico. Não retorna trechos.
+
+Com --allow-bibliography e o sufixo final ,bibliography, a sessão pode ler a ficha completa, consultar semelhantes e exportar sem editar. A permissão de edição também inclui essas leituras. A ferramenta mai_bibtex recebe edition_id e devolve uma entrada UTF-8, chave e avisos. A saída pode conter campos privados da ficha e ficar no histórico. Confira o texto antes de compilar. Uma chave provisória não é salva no acervo.
