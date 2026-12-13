@@ -12,11 +12,17 @@ enum Phase {
     Closed,
 }
 
+pub(super) enum SaveWhen {
+    Changed,
+    Selection,
+    Title(gtk::Entry),
+}
+
 pub(super) struct Draft {
     window: glib::WeakRef<gtk::Window>,
     save: glib::WeakRef<gtk::Button>,
     phase: Cell<Phase>,
-    new_highlight: bool,
+    save_when: SaveWhen,
     changed: Box<dyn Fn() -> bool>,
 }
 
@@ -54,14 +60,14 @@ impl Draft {
     pub(super) fn new(
         window: &gtk::Window,
         save: &gtk::Button,
-        new_highlight: bool,
+        save_when: SaveWhen,
         changed: impl Fn() -> bool + 'static,
     ) -> Rc<Self> {
         let draft = Rc::new(Self {
             window: window.downgrade(),
             save: save.downgrade(),
             phase: Cell::new(Phase::Editing),
-            new_highlight,
+            save_when,
             changed: Box::new(changed),
         });
         draft.refresh();
@@ -81,9 +87,17 @@ impl Draft {
         draft
     }
 
+    fn can_save(&self) -> bool {
+        match &self.save_when {
+            SaveWhen::Changed => (self.changed)(),
+            SaveWhen::Selection => true,
+            SaveWhen::Title(entry) => !entry.text().trim().is_empty(),
+        }
+    }
+
     fn refresh(&self) {
         if let Some(save) = self.save.upgrade() {
-            save.set_sensitive(self.new_highlight || (self.changed)());
+            save.set_sensitive(self.can_save());
         }
     }
 
@@ -119,10 +133,7 @@ impl Draft {
         let Some(window) = self.window.upgrade() else {
             return false;
         };
-        if self.phase.get() != Phase::Editing
-            || !window.is_visible()
-            || !(self.new_highlight || (self.changed)())
-        {
+        if self.phase.get() != Phase::Editing || !window.is_visible() || !self.can_save() {
             return false;
         }
         self.phase.set(Phase::Saving);

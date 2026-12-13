@@ -180,7 +180,7 @@ fn present(app: &Rc<App>, library: Arc<mai_app::Library>, card: Card) {
     save.add_css_class("primary");
     let controls = Rc::new(controls);
     let card = Rc::new(card);
-    let draft = super::draft::Draft::new(&window, &save, false, {
+    let draft = super::draft::Draft::new(&window, &save, super::draft::SaveWhen::Changed, {
         let (fields, card) = (controls.clone(), card.clone());
         move || {
             fields

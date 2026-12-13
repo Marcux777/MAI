@@ -126,7 +126,12 @@ pub(super) fn edit(app: &Rc<App>, parent: &gtk::Window, target: Target, done: im
     save.add_css_class("primary");
     let buffer = comment.buffer();
     let fresh = matches!(&target, Target::New(..));
-    let draft = super::draft::Draft::new(&w, &save, fresh, {
+    let rule = if fresh {
+        super::draft::SaveWhen::Selection
+    } else {
+        super::draft::SaveWhen::Changed
+    };
+    let draft = super::draft::Draft::new(&w, &save, rule, {
         let (color, field, buffer) = (color.clone(), field.clone(), buffer.clone());
         let original = (
             color.selected(),

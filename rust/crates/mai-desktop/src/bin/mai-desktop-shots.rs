@@ -214,6 +214,118 @@ fn reference_shots(app: &std::rc::Rc<App>, id: i64, out: &Path, root: &Path) -> 
     Ok(())
 }
 
+// Exercita o seletor nativo do GTK sem portal no Broadway. Retemos a confirmação
+// da prévia para entregar a mesma resposta em diferentes fases do formulário.
+fn book_shots(app: &std::rc::Rc<App>, out: &Path) -> Result<(), String> {
+    gtk::glib::set_prgname(Some("mai-desktop-shots"));
+    gtk::glib::set_application_name("MAI");
+    let settle = || if app.pump_until_settled(Duration::from_millis(380)) { Ok(()) } else { Err("janela ocupada") };
+    let window = |id: &str| gtk::Window::list_toplevels().into_iter()
+        .filter_map(|w| w.downcast::<gtk::Window>().ok())
+        .find(|w| w.is_visible() && w.widget_name() == id)
+        .ok_or_else(|| format!("janela ausente: {id}"));
+    let button = |w: &gtk::Window, id: &str| find(w.upcast_ref(), id)
+        .and_then(|v| v.downcast::<gtk::Button>().ok()).ok_or_else(||format!("botão ausente: {id}"));
+    let entry = |w: &gtk::Window, id: &str| find(w.upcast_ref(), id)
+        .and_then(|v| v.downcast::<gtk::Entry>().ok()).ok_or_else(||format!("campo ausente: {id}"));
+    let open = || -> Result<gtk::Window, String> {
+        button(app.window(), "add-book-welcome")?.emit_clicked();
+        settle()?;
+        window("add-book-window")
+    };
+    // O seletor nativo sem portal usa GtkFileChooserDialog internamente.
+    #[allow(deprecated)]
+    let pick = |w: &gtk::Window| -> Result<gtk::Button, String> {
+        button(w, "catalog-cover-choose")?.emit_clicked();
+        settle()?;
+        let chooser = gtk::Window::list_toplevels().into_iter()
+            .filter_map(|w| w.downcast::<gtk::FileChooserDialog>().ok())
+            .find(|w| w.is_visible()).ok_or("seletor de capa ausente")?;
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../packaging/logo/mai-logo-256.png")
+            .canonicalize().map_err(|e|e.to_string())?;
+        chooser.set_file(&gtk::gio::File::for_path(path)).map_err(|e|e.to_string())?;
+        settle()?;
+        chooser.response(gtk::ResponseType::Accept);
+        settle()?;
+        button(&window("cover-preview")?, "cover-accept")
+    };
+    settle()?;
+    let first = open()?;
+    if button(&first, "catalog-save")?.is_sensitive() { return Err("livro vazio salvável".into()); }
+    let clear = button(&first, "catalog-cover-clear")?;
+    pick(&first)?.emit_clicked();
+    settle()?;
+    if !clear.is_visible() { return Err("capa não aceita em edição".into()); }
+    first.close();
+    settle()?;
+    let prompt = discard_question(&first)?;
+    prompt.close();
+    settle()?;
+    if !clear.is_visible() { return Err("cancelar saída perdeu a capa".into()); }
+    clear.emit_clicked();
+    let late = pick(&first)?;
+    first.close();
+    settle()?;
+    late.emit_clicked();
+    settle()?;
+    if first.is_visible() || clear.is_visible() { return Err("saída limpa ou resposta após fechar".into()); }
+
+    let form = open()?;
+    let clear = button(&form, "catalog-cover-clear")?;
+    entry(&form, "catalog-doi")?.set_text("10.1000/livro");
+    entry(&form, "catalog-title")?.set_text("   ");
+    if button(&form, "catalog-save")?.is_sensitive() { return Err("título em branco".into()); }
+    let late = pick(&form)?;
+    button(&form, "catalog-cancel")?.emit_clicked();
+    app.window().close();
+    settle()?;
+    late.emit_clicked();
+    settle()?;
+    if clear.is_visible() || !app.window().is_visible() { return Err("resposta durante confirmação".into()); }
+    if !discard_changes(discard_question(&form)?.upcast_ref()) { return Err("descarte ausente".into()); }
+    settle()?;
+    if form.is_visible() || !app.window().is_visible() { return Err("descarte incorreto".into()); }
+
+    let form = open()?;
+    let clear = button(&form, "catalog-cover-clear")?;
+    let title = entry(&form, "catalog-title")?;
+    let year = entry(&form, "catalog-year")?;
+    let save = button(&form, "catalog-save")?;
+    if !entry(&form, "catalog-doi")?.text().is_empty() { return Err("descarte deixou dados".into()); }
+    title.set_text("Pesquisa de campo");
+    year.set_text("erro");
+    save.emit_clicked();
+    settle()?;
+    if !form.is_sensitive() || !save.is_sensitive() || title.text() != "Pesquisa de campo"
+        || !find(form.upcast_ref(),"catalog-feedback").is_some_and(|w| w.is_visible()) {
+        return Err("erro numérico descartou campos ou bloqueou a correção".into());
+    }
+    year.set_text("2024");
+    settle()?;
+    capture(&form, &out.join("cadastro.png"))?;
+    let late = pick(&form)?;
+    save.emit_clicked();
+    save.emit_clicked();
+    form.close();
+    app.window().close();
+    late.emit_clicked();
+    if clear.is_visible() { return Err("capa alterada durante a gravação".into()); }
+    settle()?;
+    if form.is_visible() || !app.window().is_visible() || find(app.window().upcast_ref(), "screen-book").is_none() {
+        return Err("livro não abriu na ficha após salvar".into());
+    }
+    app.go(Screen::Library);
+    settle()?;
+    let filter = find(app.window().upcast_ref(), "library-filter").and_then(|w| w.downcast::<gtk::DropDown>().ok())
+        .and_then(|v|v.selected_item()).and_downcast::<gtk::StringObject>().ok_or("filtro de contagem ausente")?;
+    if filter.string() != "Todos os itens (1)" { return Err(format!("contagem após salvar: {}", filter.string())); }
+    button(app.window(), "book-1")?.emit_clicked();
+    settle()?;
+    if find(app.window().upcast_ref(), "screen-book").is_none() { return Err("livro não reabriu".into()); }
+    println!("PASS cadastro único, saída, erro, capa aceita, removida ou tardia e reabertura");
+    Ok(())
+}
+
 fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
     let dirs = AppDirs {
@@ -262,6 +374,11 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
         Ok(())
     };
     shot("00-escolha-escuro")?;
+    if std::env::args().nth(2).as_deref() == Some("--book") {
+        app.use_library(mai_app::Library::create(&dirs, dirs.default_db()).map_err(|e|e.message())?);
+        resize(900, 700);
+        return book_shots(&app, out);
+    }
     if matches!(std::env::args().nth(2).as_deref(),Some("--fulltext"|"--reader")){
         let library=mai_app::Library::create(&dirs,dirs.default_db()).map_err(|e|e.message())?;
         let pdf=Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fixtures/pdf_parity/acentos.pdf");
