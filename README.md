@@ -128,6 +128,14 @@ Para medir o tempo, escolha **Iniciar cronômetro** em **Leitura**. Use **Pausar
 Ainda não disponíveis (aparecem assim nas telas): histórico de releituras, fila, metas, desafios, humor,
 resenhas, leitor interno, importar CSV e aplicar a organização pela interface.
 
+### Intercâmbio de referências
+
+Na **Biblioteca**, clique em **Importar referências…** e escolha CSL-JSON, RIS, BibTeX ou BibLaTeX. Confira na prévia os títulos, recusas e avisos. Ao confirmar, um conflito de DOI, ISBN, PMID ou chave impede a gravação daquela referência. Uma entrada sem identificador pode se repetir. O relatório final indica o resultado por linha.
+
+Para exportar, use **Selecionar**, marque os itens e abra **Outros formatos…**. Escolha um arquivo novo. A exportação simples inclui metadados como resumo e URL. Notas pessoais e anexos ficam no acervo. O atalho **Exportar .bib…** mantém o exportador anterior.
+
+Os arquivos de intercâmbio usam UTF-8, até 16 MiB e 5 mil registros. Consulte os [formatos e limites](docs/specs/intercambio.md), inclusive os tipos RIS aceitos e as restrições a macros BibTeX.
+
 ### Agentes de IA via MCP
 
 O servidor local `mai-mcp` usa o acervo escolhido na interface. Com a janela fechada, abre o banco a cada chamada e libera a trava ao terminar. Para usar os dois ao mesmo tempo, inicie o desktop com `MAI_MCP=read,pdf,add mai-desktop`. O desktop atende no acervo aberto e mantém a trava. A ponte local confia nos processos da mesma conta Linux. Sem a variável, a ponte fica desligada.

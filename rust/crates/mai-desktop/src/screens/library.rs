@@ -163,7 +163,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         })
     };
     select.set_widget_name("select-mode");
-    select.set_tooltip_text(Some("Marcar itens para exportar referências em .bib"));
+    select.set_tooltip_text(Some("Marcar itens para exportar referências"));
     if selecting {
         select.add_css_class("active");
     }
@@ -187,6 +187,10 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         }
     });
     order_controls.append(&order_menu);
+    let next = Rc::clone(app);
+    let import = button("Importar referências…", &["chip"], move || super::interchange::choose(&next, None));
+    import.set_widget_name("import-references");
+    order_controls.append(&import);
     header.append(&order_controls);
 
     let chips = widgets::flow(8);
@@ -303,6 +307,13 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> gtk::La
     };
     export.set_widget_name("export-bib");
     bar.append(&export);
+    let next = Rc::clone(app);
+    let formats = button("Outros formatos…", &["chip"], move || {
+        let ids = next.state.borrow().selection.ids();
+        super::interchange::choose(&next, Some(ids));
+    });
+    formats.set_widget_name("export-references");
+    bar.append(&formats);
     header.append(&bar);
     count
 }

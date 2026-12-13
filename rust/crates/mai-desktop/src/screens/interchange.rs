@@ -1,0 +1,289 @@
+//! A confirmação usa a prévia original, mesmo se o arquivo mudar enquanto a janela está aberta.
+use crate::{
+    app::App,
+    widgets::{button, hbox, label, vbox},
+};
+use gtk::{gio, prelude::*};
+use gtk4 as gtk;
+use mai_app::{interchange::Preview, Library};
+use mai_core::interchange::Format;
+use std::{path::PathBuf, rc::Rc, sync::Arc};
+
+const FORMATS: [(Format, &str, &str); 4] = [
+    (Format::Csl, "CSL-JSON", "json"),
+    (Format::Ris, "RIS", "ris"),
+    (Format::BibTex, "BibTeX", "bib"),
+    (Format::BibLaTex, "BibLaTeX", "bib"),
+];
+
+fn current(app: &Rc<App>, library: &Arc<Library>) -> bool {
+    app.library().is_some_and(|lib| Arc::ptr_eq(&lib, library))
+}
+
+pub(super) fn choose(app: &Rc<App>, ids: Option<Vec<i64>>) {
+    if ids.as_ref().is_some_and(Vec::is_empty) {
+        app.fail("Marque ao menos um item para exportar.".into());
+        return;
+    }
+    let Some(lib) = app.library() else {
+        return;
+    };
+    let export = ids.is_some();
+    let title = if export {
+        "Exportar referências"
+    } else {
+        "Importar referências"
+    };
+    let detail = if export {
+        "Escolha um formato e um nome de arquivo novo. O arquivo pode incluir resumos e URLs. As notas pessoais e os anexos ficam no acervo. Os formatos .bib geram chaves de citação para os itens sem chave."
+    } else {
+        "Escolha o formato do arquivo em UTF-8. Você poderá conferir os registros antes de importar."
+    };
+    let dialog = gtk::AlertDialog::builder()
+        .message(title)
+        .detail(detail)
+        .buttons([
+            "Cancelar",
+            FORMATS[0].1,
+            FORMATS[1].1,
+            FORMATS[2].1,
+            FORMATS[3].1,
+        ])
+        .cancel_button(0)
+        .modal(true)
+        .build();
+    let weak = Rc::downgrade(app);
+    dialog.choose(Some(app.window()), gio::Cancellable::NONE, move |answer| {
+        let (Some(app), Ok(index)) = (weak.upgrade(), answer) else {
+            return;
+        };
+        let Some(&(format, name, ext)) = FORMATS.get((index - 1) as usize) else {
+            return;
+        };
+        if !current(&app, &lib) {
+            return;
+        }
+        let file = gtk::FileDialog::builder()
+            .title(format!("{title} · {name}"))
+            .build();
+        let next = app.clone();
+        if let Some(ids) = ids {
+            file.set_initial_name(Some(&format!("referencias-mai.{ext}")));
+            file.save(Some(app.window()), gio::Cancellable::NONE, move |picked| {
+                let Ok(file) = picked else {
+                    return;
+                };
+                let Some(path) = file.path() else {
+                    next.fail("Escolha uma pasta local.".into());
+                    return;
+                };
+                if !current(&next, &lib) {
+                    return;
+                }
+                let handle = next.clone();
+                next.background(async move {
+                    let count = ids.len();
+                    let source = lib.clone();
+                    let result =
+                        gio::spawn_blocking(move || source.export_references(format, &ids, &path))
+                            .await;
+                    if !current(&handle, &lib) {
+                        return;
+                    }
+                    match result {
+                        Ok(Ok(notes)) => {
+                            let text = notes
+                                .into_iter()
+                                .map(|(i, n)| format!("{i} · {n}\n"))
+                                .collect::<String>();
+                            report(
+                                &handle,
+                                &format!("Referências exportadas em {name} · {count}"),
+                                &text,
+                                None,
+                            );
+                        }
+                        Ok(Err(e)) => handle.fail(e.message()),
+                        Err(_) => handle.fail("Erro interno na exportação.".into()),
+                    }
+                });
+            });
+        } else {
+            file.open(Some(app.window()), gio::Cancellable::NONE, move |picked| {
+                let Ok(file) = picked else {
+                    return;
+                };
+                let Some(path) = file.path() else {
+                    next.fail("Escolha um arquivo local.".into());
+                    return;
+                };
+                if current(&next, &lib) {
+                    preview(&next, format, path);
+                }
+            });
+        }
+    });
+}
+
+pub(crate) fn preview(app: &Rc<App>, format: Format, path: PathBuf) {
+    let Some(lib) = app.library() else {
+        return;
+    };
+    let next = app.clone();
+    app.background(async move {
+        let source = lib.clone();
+        let result = gio::spawn_blocking(move || source.preview_references(format, &path)).await;
+        if !current(&next, &lib) {
+            return;
+        }
+        match result {
+            Ok(Ok(batch)) => {
+                let mut text = String::new();
+                let mut valid = 0;
+                for (i, row) in batch.rows().iter().enumerate() {
+                    let description = match &row.item {
+                        Ok(item) => {
+                            valid += 1;
+                            item.fields["title"].clone()
+                        }
+                        Err(error) => format!("Recusado · {error}"),
+                    };
+                    text.push_str(&format!("{}   {description}\n", i + 1));
+                    for note in &row.warnings {
+                        text.push_str(&format!("     {note}\n"));
+                    }
+                    text.push('\n');
+                }
+                let total = batch.rows().len();
+                let confirm = (valid > 0).then_some((lib, batch));
+                report(
+                    &next,
+                    &format!("Prévia · {valid} de {total} para importar"),
+                    &text,
+                    confirm,
+                );
+            }
+            Ok(Err(e)) => next.fail(e.message()),
+            Err(_) => next.fail("Erro interno ao abrir a prévia.".into()),
+        }
+    });
+}
+
+fn report(app: &Rc<App>, title: &str, text: &str, confirm: Option<(Arc<Library>, Preview)>) {
+    let window = gtk::Window::builder()
+        .title(title)
+        .transient_for(app.window())
+        .modal(true)
+        .destroy_with_parent(true)
+        .default_width(660)
+        .default_height(470)
+        .build();
+    window.set_widget_name(if confirm.is_some() {
+        "import-preview"
+    } else {
+        "exchange-report"
+    });
+    let frame = vbox(14);
+    frame.set_margin_top(16);
+    frame.set_margin_bottom(16);
+    frame.set_margin_start(18);
+    frame.set_margin_end(18);
+    if confirm.is_some() {
+        frame.append(&label("Só os registros válidos serão importados. A MAI verifica conflitos ao gravar e preserva as referências existentes.",&["muted"]));
+    }
+    let view = gtk::TextView::builder()
+        .editable(false)
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .left_margin(10)
+        .right_margin(10)
+        .top_margin(10)
+        .bottom_margin(10)
+        .build();
+    view.buffer().set_text(if text.is_empty() {
+        "Nenhum registro ou aviso."
+    } else {
+        text
+    });
+    view.set_widget_name("exchange-content");
+    frame.append(
+        &gtk::ScrolledWindow::builder()
+            .child(&view)
+            .has_frame(true)
+            .vexpand(true)
+            .build(),
+    );
+    let actions = hbox(8);
+    actions.set_halign(gtk::Align::End);
+    let weak = window.downgrade();
+    actions.append(&button(
+        if confirm.is_some() {
+            "Cancelar"
+        } else {
+            "Fechar"
+        },
+        &[],
+        move || {
+            if let Some(w) = weak.upgrade() {
+                w.close();
+            }
+        },
+    ));
+    if let Some((lib, batch)) = confirm {
+        let pending = std::cell::RefCell::new(Some(batch));
+        let weak = window.downgrade();
+        let app = Rc::downgrade(app);
+        let commit = button("Importar referências válidas", &["primary"], move || {
+            let (Some(window), Some(app), Some(batch)) =
+                (weak.upgrade(), app.upgrade(), pending.borrow_mut().take())
+            else {
+                return;
+            };
+            window.close();
+            if !current(&app, &lib) {
+                app.fail("O acervo mudou. Refaça a prévia.".into());
+                return;
+            }
+            let (source, check, next) = (lib.clone(), lib.clone(), app.clone());
+            app.background(async move {
+                let result = gio::spawn_blocking(move || source.import_references(batch)).await;
+                if !current(&next, &check) {
+                    return;
+                }
+                match result {
+                    Ok(Ok(rows)) => {
+                        let mut text = String::new();
+                        let mut count = 0;
+                        for row in &rows {
+                            let result = match row.result {
+                                Ok(id) => {
+                                    count += 1;
+                                    format!("Edição {id} criada")
+                                }
+                                Err(reason) => format!("Recusado · {reason}"),
+                            };
+                            text.push_str(&format!("{}   {result}\n", row.position));
+                            for note in &row.warnings {
+                                text.push_str(&format!("     {note}\n"));
+                            }
+                        }
+                        next.refresh();
+                        report(
+                            &next,
+                            &format!("Importadas · {count} de {}", rows.len()),
+                            &text,
+                            None,
+                        );
+                    }
+                    Ok(Err(e)) => next.fail(e.message()),
+                    Err(_) => next
+                        .fail("Importação interrompida. Confira o acervo antes de repetir.".into()),
+                }
+            });
+        });
+        commit.set_widget_name("import-confirm");
+        actions.append(&commit);
+    }
+    frame.append(&actions);
+    window.set_child(Some(&frame));
+    window.present();
+}

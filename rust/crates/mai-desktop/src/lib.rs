@@ -15,3 +15,8 @@ pub use launch::{use_gtk_dialogs, OriginalEnv};
 pub use updates::RestartSlot;
 #[cfg(feature = "shots")]
 pub use app::capture;
+
+#[cfg(feature = "shots")]
+pub fn preview_exchange(app:&std::rc::Rc<App>, path:std::path::PathBuf){
+    screens::interchange::preview(app, mai_core::interchange::Format::Ris, path);
+}

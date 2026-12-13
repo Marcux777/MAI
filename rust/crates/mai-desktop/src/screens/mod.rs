@@ -12,6 +12,7 @@ mod discover;
 mod home;
 mod insights;
 mod library;
+pub(crate) mod interchange;
 mod merge;
 mod organize_preview;
 pub(crate) mod organize_run;

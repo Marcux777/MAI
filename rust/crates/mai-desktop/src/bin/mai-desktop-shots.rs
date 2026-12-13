@@ -140,6 +140,10 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     let library = mai_app::fixtures::synthetic_library(&dirs).map_err(|e| e.message())?;
     let featured = library.snapshot().map_err(|e| e.message())?.books[0].id;
     app.use_library(library);
+    if std::env::args().nth(2).as_deref() == Some("--exchange") {
+        resize(1120, 900);
+        return exchange_shots(&app, &root, out);
+    }
     if std::env::args().nth(2).as_deref() == Some("--reference") {
         resize(1120, 1060);
         return reference_shots(&app, featured, out);
@@ -519,5 +523,33 @@ fn update_card_shots(root: &Path, out: &Path) -> Result<(), String> {
         }
         window.destroy();
     }
+    Ok(())
+}
+
+fn exchange_shots(app:&std::rc::Rc<App>,root:&Path,out:&Path)->Result<(),String>{
+    let settle=||if app.pump_until_settled(Duration::from_millis(450)){Ok(())}else{Err("janela ocupada")};
+    let window=|name:&str|gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<gtk::Window>().ok()).find(|w|w.is_visible() && w.widget_name()==name).ok_or_else(||format!("janela ausente: {name}"));
+    app.go(Screen::Library);
+    settle()?;
+    capture(app.window(),&out.join("biblioteca.png"))?;
+    let file=root.join("artigos.ris");
+    std::fs::write(&file,"TY  - JOUR\nTI  - Bibliotecas digitais e acesso aberto\nAU  - Santos, Ana\nDO  - 10.1000/mai-exemplo\nER  - \nTY  - BOOK\nTI  - Pesquisa em arquivos digitais\nER  - \nTY  - JOUR\nPY  - 2002\nER  - \n").map_err(|e|e.to_string())?;
+    for run in 0..3 {
+        mai_desktop::preview_exchange(app,file.clone());
+        settle()?;
+        let preview=window("import-preview")?;
+        if run==0{
+            capture(&preview,&out.join("previa.png"))?;
+            preview.close();settle()?;continue;
+        }
+        find(preview.upcast_ref(),"import-confirm").and_then(|w|w.downcast::<gtk::Button>().ok()).ok_or("confirmação ausente")?.emit_clicked();
+        settle()?;
+        let result=window("exchange-report")?;
+        let title=result.title().ok_or("sem título")?;
+        if !title.contains(if run==1{"2 de 3"}else{"1 de 3"}){return Err(title.into());}
+        capture(&result,&out.join(format!("resultado-{run}.png")))?;
+        result.close();settle()?;
+    }
+    println!("PASS prévia, cancelamento, confirmação, duplicata e relatório");
     Ok(())
 }
