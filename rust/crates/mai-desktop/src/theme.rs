@@ -101,6 +101,8 @@ button.ghost-on-dark:hover { background: alpha(@on_leather, .1); }
 button.ghost-on-dark:focus-visible { outline-color: @gilt; }
 
 entry, dropdown > button { background: @panel; color: @ink; border: 1px solid @line; border-radius: 6px; padding: 6px 14px; min-height: 26px; }
+/* O seletor nativo soma o espaçamento de vários botões e pode empurrar Abrir para fora da tela. */
+filechooser button, filechooser entry { padding: 6px 4px; }
 entry:hover, dropdown > button:hover { border-color: @strong_line; }
 entry:focus-within { border-color: @bright; outline: 2px solid alpha(@bright, .5); outline-offset: 0; }
 popover contents { background: @panel; color: @ink; border: 1px solid @line; }
