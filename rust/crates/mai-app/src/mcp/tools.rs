@@ -1,4 +1,4 @@
-use super::{organization, evidence, bibliography, attachments, pdf, Server};
+use super::{graph, organization, evidence, bibliography, attachments, pdf, Server};
 use crate::{AppError, DesktopConfig, Library, Privacy, RegisterOutcome};
 use serde_json::{json, Value};
 
@@ -7,11 +7,12 @@ const GET: &str = "mai_get";
 const ADD: &str = "mai_add_article";
 
 pub fn single_argument(name: &str) -> bool {
-    !pdf::is_tool(name) && !attachments::is_tool(name) && name != bibliography::EDIT && name != TEXT && !evidence::available(name,true) && !organization::available(name)
+    !pdf::is_tool(name) && !attachments::is_tool(name) && name != bibliography::EDIT && name != TEXT && !evidence::available(name,true) && !organization::available(name) && !graph::available(name)
 }
 
 pub fn available(name: &str, allow_add: bool, allow_pdf: bool, attach: bool, edit: bool, allow_text: bool, annotations: bool, organize: bool) -> bool {
     matches!(name, SEARCH | GET) || (allow_add && name == ADD) || (allow_pdf && pdf::is_tool(name))
+        || (organize && annotations && graph::available(name))
         || (organize && organization::available(name))
         || (annotations && evidence::available(name,allow_text))
         || (allow_text && name == TEXT)
@@ -36,6 +37,7 @@ pub fn list(allow_add: bool, allow_pdf: bool, attach: bool, edit: bool, allow_te
     if attach && allow_pdf && allow_add {
         tools.extend(attachments::definitions());
     }
+    if organize && annotations { tools.extend(graph::definitions()); }
     if organize { tools.extend(organization::definitions()); }
     if annotations { tools.extend(evidence::definitions(allow_text)); }
     if allow_text { tools.push(text_definition()); }
@@ -89,6 +91,7 @@ impl Server {
             if !library.active(id).map_err(message)? { return Err("Edição indisponível.".into()); }
         }
         match name {
+            _ if self.organize && self.annotations && graph::available(name) => graph::call(library,name,args),
             _ if self.organize && organization::available(name) => organization::call(library,name,args),
             _ if self.annotations && evidence::available(name,self.text) => evidence::call(library,name,args),
             TEXT if self.text => search_text(library, args),

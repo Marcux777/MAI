@@ -2,6 +2,7 @@
 mod attachments;
 mod evidence;
 mod organization;
+mod graph;
 mod bibliography;
 mod bridge;
 pub use bridge::DesktopBridge;

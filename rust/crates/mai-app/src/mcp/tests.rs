@@ -599,3 +599,31 @@ fn organizing_requires_both_permissions_and_never_deletes_a_book(){
         assert!(list().is_err());
     }
 }
+
+#[test]
+fn evidence_links_require_both_capabilities_and_hide_trashed_targets(){
+    use std::sync::Arc;
+    let (_tmp,mut s)=isolated();
+    let lib=Arc::new(Library::create(&s.dirs,s.dirs.default_db()).unwrap());
+    DesktopConfig{dark:None,library:Some(lib.config().clone())}.save(&s.dirs.config_file()).unwrap();
+    for name in ["Origem","Destino"]{
+        let path=s.dirs.home.join(format!("{name}.txt"));
+        std::fs::write(&path,name).unwrap();
+        lib.import_selected_file(&path,&crate::local_extractor(),&[]);
+    }
+    let files=lib.pool().read(mai_db::fulltext::sources).unwrap();
+    let source=files[0].edition;let target=files[1].edition;
+    let doc=lib.document(source,files[0].id).unwrap();
+    let note=lib.annotate(&doc,&crate::annotations::Selection{unit:1,start_byte:0,quote:"Origem".into(),color:"blue".into(),field:"Nota".into(),comment:"".into()},false).unwrap();
+    for mask in 0..16{
+        s.annotations=mask&1!=0;s.organize=mask&2!=0;
+        let mode=["read","read,annotations","read,organize","read,annotations,organize"][mask>>2];
+        let _bridge=DesktopBridge::start(&s.dirs,&lib,Arc::default(),mode).unwrap();
+        let link=s.call("mai_link_evidence",&json!({"edition_id":source,"target":target,"kind":"usa","note_id":note}));
+        let read=||s.call("mai_relations",&json!({"edition_id":target}));
+        if mask!=15{assert!(link.is_err()&&read().is_err());continue}
+        assert!(link.is_ok());assert_eq!(read().unwrap()["relations"][0]["source"],source);
+        let edge=read().unwrap();assert_eq!(edge["relations"][0]["creator"],"user");assert_eq!(edge["relations"][0]["origin"],"agent");
+        lib.discard(source).unwrap();assert_eq!(read().unwrap()["relations"],json!([]));
+    }
+}
