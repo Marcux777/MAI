@@ -4,8 +4,8 @@ use mai_db::{fulltext::Source, reader as db};
 use std::fs::File;
 
 pub struct Document {
-    source: Source,
-    stamp: String,
+    pub(crate) source: Source,
+    pub(crate) stamp: String,
     pages: Vec<String>,
     pub title: String,
     pub position: u32,
@@ -39,7 +39,7 @@ impl Document {
             })
             .collect()
     }
-    fn checked(&self, lib: &Library) -> Result<File, AppError> {
+    pub(crate) fn checked(&self, lib: &Library) -> Result<File, AppError> {
         let (file, stamp) = open(lib, &self.source).map_err(AppError::BookInput)?;
         if stamp != self.stamp {
             return Err(AppError::BookInput("Anexo alterado. Abra novamente."));

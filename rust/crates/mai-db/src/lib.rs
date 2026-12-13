@@ -13,6 +13,7 @@ pub mod organize;
 pub mod pool;
 pub mod reading;
 pub mod reader;
+pub mod annotations;
 pub mod session;
 pub mod repo;
 pub mod schema;

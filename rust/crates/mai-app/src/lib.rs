@@ -16,6 +16,7 @@ mod error;
 mod files;
 pub mod fulltext;
 pub mod reader;
+pub mod annotations;
 pub mod text_query;
 mod import;
 mod library;

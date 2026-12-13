@@ -386,3 +386,20 @@ WHEN NEW.edition_id IS NOT OLD.edition_id OR NEW.sha256 IS NOT OLD.sha256
 BEGIN
   DELETE FROM reader_state WHERE file_id=OLD.id;
 END;
+
+CREATE TABLE IF NOT EXISTS annotation (
+  id TEXT PRIMARY KEY NOT NULL,
+  edition_id INTEGER NOT NULL REFERENCES edition(id) ON DELETE CASCADE,
+  file_id INTEGER NOT NULL,
+  sha TEXT NOT NULL,
+  unit INTEGER NOT NULL CHECK(unit BETWEEN 1 AND 5000),
+  start_byte INTEGER NOT NULL CHECK(start_byte>=0),
+  quote TEXT NOT NULL CHECK(length(quote) BETWEEN 1 AND 2000),
+  color TEXT NOT NULL CHECK(color IN ('yellow','blue','green','pink')),
+  field TEXT NOT NULL,
+  comment TEXT NOT NULL CHECK(length(comment)<=4000),
+  creator TEXT NOT NULL CHECK(creator IN ('user','agent')),
+  analyst TEXT NOT NULL CHECK(analyst IN ('user','agent')),
+  revision INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_annotation_edition ON annotation(edition_id,file_id,unit,start_byte);
