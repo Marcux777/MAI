@@ -191,6 +191,10 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     let import = button("Importar referências…", &["chip"], move || super::interchange::choose(&next, None));
     import.set_widget_name("import-references");
     order_controls.append(&import);
+    let next = Rc::clone(app);
+    let search_text = button("Busca nos anexos…", &["chip"], move || super::fulltext::open(&next));
+    search_text.set_widget_name("search-text");
+    order_controls.append(&search_text);
     header.append(&order_controls);
 
     let chips = widgets::flow(8);

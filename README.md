@@ -130,6 +130,8 @@ resenhas, leitor interno, importar CSV e aplicar a organização pela interface.
 
 ### Documentos de texto
 
+Na biblioteca, abra **Busca nos anexos** e confirme **Atualizar índice**. O texto fica no banco local e nos backups. Confira as falhas e as unidades sem texto. Use **Limpar índice** para remover o conteúdo pesquisável do banco atual. Os arquivos e backups anteriores permanecem. Salve os filtros com um nome e use **Abrir** para repetir a busca após atualizar o índice.
+
 Escolha arquivos TXT e HTML em UTF-8 diretamente no seletor da biblioteca. Eles ficam fora do monitor de pastas e das consultas automáticas a catálogos. A extração local de HTML e EPUB ignora scripts, estilos e cabeçalhos. Como a MAI lê o texto do arquivo sem renderizar CSS, o índice e os trechos compartilhados podem incluir texto oculto no navegador. Confira a origem antes de indexar ou permitir acesso por agentes.
 
 A ferramenta `mai_search_text` exige `mai-mcp --allow-text` e, com a janela aberta, o sufixo `,text` no desktop, por exemplo `MAI_MCP=read,text mai-desktop`. A autorização permite enviar ao modelo trechos de todos os formatos indexados, inclusive PDF, que podem permanecer no histórico. A leitura direta de páginas continua dependendo de `--allow-pdf`. A busca retorna até 20 unidades por vez, com até 400 caracteres por trecho. Use `offset` para avançar. Remova as opções e reinicie para revogar.

@@ -17,7 +17,7 @@ pub struct Coverage {
 }
 impl Coverage {
     pub fn summary(&self) -> String {
-        format!("{} de {} arquivos indexados · {} alterações detectadas · {} indexados agora · {} unidades de leitura · {} sem texto · {} pendentes · {} sem suporte · {} falhas",self.indexed,self.total,self.changed,self.refreshed,self.units,self.blank,self.pending,self.unsupported,self.errors.len())
+        format!("Arquivos no índice {}/{} · Alterações {} · Atualizações {} · Unidades {} · Sem texto {} · Pendências {} · Sem suporte {} · Falhas {}",self.indexed,self.total,self.changed,self.refreshed,self.units,self.blank,self.pending,self.unsupported,self.errors.len())
     }
 }
 pub(crate) fn open(lib: &Library, s: &Source) -> Result<(File, String), &'static str> {

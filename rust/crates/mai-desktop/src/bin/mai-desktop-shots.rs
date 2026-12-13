@@ -153,6 +153,17 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
         Ok(())
     };
     shot("00-escolha-escuro")?;
+    if std::env::args().nth(2).as_deref()==Some("--fulltext"){
+        let library=mai_app::Library::create(&dirs,dirs.default_db()).map_err(|e|e.message())?;
+        let pdf=Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fixtures/pdf_parity/acentos.pdf");
+        library.import_file(&pdf,&mai_app::local_extractor(),&[]);
+        let path=root.join("Pesquisa em bibliotecas digitais.txt");
+        std::fs::write(&path,"Com o acesso aberto, a ciência de dados chega a mais bibliotecas.").map_err(|e|e.to_string())?;
+        library.import_file(&path,&mai_app::local_extractor(),&[]);
+        app.use_library(library);
+        resize(1120,900);
+        return text_shots(&app,out);
+    }
     let library = mai_app::fixtures::synthetic_library(&dirs).map_err(|e| e.message())?;
     let featured = library.snapshot().map_err(|e| e.message())?.books[0].id;
     app.use_library(library);
@@ -568,4 +579,38 @@ fn exchange_shots(app:&std::rc::Rc<App>,root:&Path,out:&Path)->Result<(),String>
     }
     println!("PASS prévia, cancelamento, confirmação, duplicata e relatório");
     Ok(())
+}
+
+fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
+    let settle=||if app.pump_until_settled(Duration::from_millis(500)){Ok(())}else{Err("janela ocupada")};
+    let window=|name:&str|gtk::Window::list_toplevels().into_iter().filter_map(|w|w.downcast::<gtk::Window>().ok()).find(|w|w.is_visible()&&w.widget_name()==name).ok_or_else(||format!("janela ausente: {name}"));
+    let click=|w:&gtk::Window,id:&str|->Result<(),String>{
+        find(w.upcast_ref(),id).and_then(|b|b.downcast::<gtk::Button>().ok()).ok_or_else(||format!("sem botão {id}"))?.emit_clicked();
+        settle()?; Ok(())
+    };
+    app.go(Screen::Library);settle()?;
+    click(app.window().upcast_ref(),"search-text")?;
+    let w=window("text-window")?;
+    click(&w,"text-update")?;
+    let confirm=window("text-confirm")?;
+    capture(&confirm,&out.join("consentimento.png"))?;
+    click(&confirm,"text-accept")?;
+    let field=|name:&str|find(w.upcast_ref(),name).and_then(|v|v.downcast::<gtk::Entry>().ok()).ok_or("campo ausente");
+    field("text-query")?.set_text("programação");
+    click(&w,"text-submit")?;
+    if find(w.upcast_ref(),"text-excerpt").is_none(){return Err("PDF sem resultado".into())}
+    field("text-query")?.set_text("ciencia de dados");
+    field("text-name")?.set_text("Métodos");
+    click(&w,"text-save")?;
+    field("text-query")?.set_text("alterado");
+    let saved=find(w.upcast_ref(),"text-saved").and_then(|v|v.downcast::<gtk::DropDown>().ok()).ok_or("menu ausente")?;
+    saved.set_selected(1);click(&w,"text-load")?;
+    let hit=||find(w.upcast_ref(),"text-excerpt").and_then(|v|v.downcast::<gtk::Label>().ok());
+    capture(&w,&out.join("pesquisa.png"))?;
+    if !hit().is_some_and(|v|v.text().contains("ciência de dados")){return Err("trecho ausente".into())}
+    click(&w,"text-delete")?;
+    if saved.model().unwrap().n_items()!=1{return Err("pesquisa ainda salva".into())}
+    click(&w,"text-clear")?;click(&window("text-confirm")?,"text-accept")?;
+    click(&w,"text-submit")?;if hit().is_some(){return Err("índice não foi limpo".into())}
+    w.close();println!("PASS índice, pesquisa salva, resultado e limpeza");Ok(())
 }
