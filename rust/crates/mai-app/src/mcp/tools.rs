@@ -1,4 +1,4 @@
-use super::{attachments, pdf, Server};
+use super::{bibliography, attachments, pdf, Server};
 use crate::{AppError, DesktopConfig, Library, Privacy, RegisterOutcome};
 use serde_json::{json, Value};
 
@@ -6,18 +6,23 @@ const SEARCH: &str = "mai_search";
 const GET: &str = "mai_get";
 const ADD: &str = "mai_add_article";
 
-pub fn available(name: &str, allow_add: bool, allow_pdf: bool, attach: bool) -> bool {
+pub fn single_argument(name: &str) -> bool {
+    !pdf::is_tool(name) && !attachments::is_tool(name) && name != bibliography::EDIT
+}
+
+pub fn available(name: &str, allow_add: bool, allow_pdf: bool, attach: bool, edit: bool) -> bool {
     matches!(name, SEARCH | GET) || (allow_add && name == ADD) || (allow_pdf && pdf::is_tool(name))
+        || (edit && bibliography::is_tool(name))
         || (attach && allow_pdf && allow_add && attachments::is_tool(name))
 }
 
-pub fn list(allow_add: bool, allow_pdf: bool, attach: bool) -> Vec<Value> {
+pub fn list(allow_add: bool, allow_pdf: bool, attach: bool, edit: bool) -> Vec<Value> {
     let string = json!({"type":"string","minLength":1,"maxLength":400});
     let mut tools: Vec<Value> = [
         (SEARCH,"Busca local por título, autor, editora, DOI ou arXiv. Até 20 resultados.","query",string.clone()),
         (GET,"Consulta os metadados bibliográficos de uma edição local.","edition_id",json!({"type":"integer","minimum":1})),
         (ADD,"A pedido do usuário, cadastra uma referência por DOI ou arXiv. Consulta Crossref/DataCite se nova. Não baixa PDF.","identifier",string),
-    ].into_iter().filter(|(name,..)|available(name,allow_add,allow_pdf,attach)).map(|(name,description,key,schema)|json!({
+    ].into_iter().filter(|(name,..)|available(name,allow_add,allow_pdf,attach,edit)).map(|(name,description,key,schema)|json!({
         "name":name,"description":description,
         "annotations":{"readOnlyHint":name!=ADD,"destructiveHint":false,"idempotentHint":true,"openWorldHint":name==ADD},
         "inputSchema":{"type":"object","properties":{(key):schema},"required":[key],"additionalProperties":false}
@@ -28,6 +33,7 @@ pub fn list(allow_add: bool, allow_pdf: bool, attach: bool) -> Vec<Value> {
     if attach && allow_pdf && allow_add {
         tools.extend(attachments::definitions());
     }
+    if edit { tools.extend(bibliography::definitions()); }
     tools
 }
 
@@ -49,7 +55,7 @@ fn text(value: &Value) -> Result<&str, String> {
 
 impl Server {
     pub(super) fn call(&self, name: &str, args: &Value) -> Result<Value, String> {
-        if !available(name, self.allow_add, self.allow_pdf, self.attach.is_some()) {
+        if !available(name, self.allow_add, self.allow_pdf, self.attach.is_some(), self.edit) {
             return Err("Ferramenta indisponível.".into());
         }
         let config = DesktopConfig::load(&self.dirs.config_file())
@@ -117,6 +123,7 @@ impl Server {
                 }
                 Ok(result)
             }
+            _ if self.edit && bibliography::is_tool(name) => bibliography::call(library, name, args),
             _ if self.allow_pdf && pdf::is_tool(name) => pdf::call(library, name, args),
             _ if attachments::is_tool(name) && self.allow_pdf && self.allow_add => {
                 attachments::call(&self.dirs, self.attach.as_deref().ok_or("Anexação desativada.")?, library, name, args, online)

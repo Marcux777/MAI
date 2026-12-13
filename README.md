@@ -153,6 +153,14 @@ Passe `--allow-pdf` para permitir leitura de anexos. Essa opção funciona com o
 
 As páginas são contadas desde a primeira folha do arquivo, inclusive a capa. Com vários anexos, escolha um `file_id` da lista `pdf_file_ids` de `mai_get`. A leitura exige um PDF anexado de até 64 MiB, sem DRM e com o hash da importação. O cadastro por DOI não baixa o PDF. Páginas sem texto extraível aparecem em `pages_without_text`. Não há OCR nessa ferramenta.
 
+#### Editar uma referência
+
+Na ficha, abra **Arquivo e metadados → Editar referência**. Os campos estão agrupados por obra, autoria, publicação e identificadores. Se outra pessoa ou um agente salvar primeiro, copie seu rascunho e reabra a ficha para comparar as mudanças.
+
+Para autorizar leitura ampliada e edição por agentes, use `mai-mcp --allow-edit`. Com o desktop aberto, acrescente `,edit` ao modo da ponte, por exemplo `MAI_MCP=read,edit mai-desktop`. Essa autorização permite enviar ao modelo uma ficha por chamada, inclusive resumo e URL, que podem ficar no histórico. Para revogar, remova as opções e reinicie os processos.
+
+Use `mai_get_bibliography` com `edition_id`. Passe o mesmo ID, a `revision` recebida e somente os campos alterados em `changes` para `mai_edit_bibliography`. Um texto vazio limpa o campo opcional. Em conflito, leia de novo e confira a alteração com o usuário.
+
 #### Vínculo e origem de um PDF
 
 Em **Arquivo e metadados**, use **Anexar PDF** para copiar ou **Vincular PDF** para manter o original em uma das **Outras pastas com livros** do acervo. O organizador ignora originais vinculados. A ficha identifica a procedência dos novos PDFs. A atualização do catálogo exige confirmação e cria um backup. O MCP só informa as origens com permissão de leitura de PDFs.

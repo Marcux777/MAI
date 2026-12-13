@@ -17,6 +17,7 @@ fn isolated() -> (tempfile::TempDir, Server) {
             phase: Phase::New,
             allow_add: false,
             allow_pdf: false,
+            edit: false,
             attach: None,
             lookup: |_| panic!("consulta externa inesperada"),
         },
@@ -330,7 +331,7 @@ fn attachment_capabilities_and_inbox_are_narrow() {
         s.allow_add = mask & 1 != 0;
         s.allow_pdf = mask & 2 != 0;
         s.attach = (mask & 4 != 0).then(Vec::new);
-        let listed = tools::list(s.allow_add, s.allow_pdf, s.attach.is_some());
+        let listed = tools::list(s.allow_add, s.allow_pdf, s.attach.is_some(), s.edit);
         assert_eq!(
             listed
                 .iter()
@@ -412,4 +413,70 @@ fn attachment_capabilities_and_inbox_are_narrow() {
     .unwrap();
     assert!(s.call(download, &doi).unwrap_err().contains("desativadas"));
     assert_eq!(s.call(tool, &args).unwrap()["status"], "duplicate");
+}
+
+#[test]
+fn editing_requires_both_grants_and_a_current_revision() {
+    use std::sync::Arc;
+    let (_tmp, mut s) = isolated();
+    let lib = Arc::new(Library::create(&s.dirs, s.dirs.default_db()).unwrap());
+    DesktopConfig {
+        dark: None,
+        library: Some(lib.config().clone()),
+    }
+    .save(&s.dirs.config_file())
+    .unwrap();
+    let pdf = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../tests/fixtures/pdf_parity/acentos.pdf");
+    lib.import_file(&pdf, &crate::local_extractor(), &[]);
+    let id = lib.snapshot().unwrap().books[0].id;
+    let get = "mai_get_bibliography";
+    let edit = "mai_edit_bibliography";
+    let args = json!({"edition_id":id});
+    for mask in 0..4 {
+        s.edit = mask & 1 != 0;
+        let mode = if mask & 2 != 0 { "read,edit" } else { "read" };
+        let bridge = DesktopBridge::start(&s.dirs, &lib, Arc::default(), mode).unwrap();
+        let card = s.call(get, &args);
+        let revision = lib.bibliography(id).unwrap().revision;
+        let patch = json!({"edition_id":id,"revision":revision,"changes":{"title":"Edição atualizada","abstract":"Privado"}});
+        assert_eq!(
+            tools::list(false, false, false, s.edit)
+                .iter()
+                .filter(|t| bibliography::is_tool(t["name"].as_str().unwrap()))
+                .count(),
+            if s.edit { 2 } else { 0 }
+        );
+        if mask != 3 {
+            assert!(card.is_err() && s.call(edit, &patch).is_err());
+            assert!(!bridge.take_changed());
+            continue;
+        }
+        let card = card.unwrap();
+        assert_eq!(card["revision"], revision);
+        assert_eq!(
+            card["fields"].as_object().unwrap().len(),
+            mai_core::bibliography::FIELDS.len()
+        );
+        for changes in [json!({}), json!({"note":"x"}), json!({"title":42})] {
+            assert!(s
+                .call(
+                    edit,
+                    &json!({"edition_id":id,"revision":revision,"changes":changes})
+                )
+                .is_err());
+        }
+        assert!(!bridge.take_changed());
+        assert_eq!(s.call(edit, &patch).unwrap()["status"], "updated");
+        assert!(bridge.take_changed());
+        assert!(s.call(edit, &patch).is_err());
+        assert!(!bridge.take_changed());
+        assert!(!s
+            .call("mai_get", &args)
+            .unwrap()
+            .to_string()
+            .contains("Privado"));
+    }
+    drop(lib);
+    assert_eq!(s.call(get, &args).unwrap()["fields"]["abstract"], "Privado");
 }

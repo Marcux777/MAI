@@ -27,6 +27,8 @@ struct Request {
     args: Value,
     add: bool,
     pdf: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    edit: bool,
     attach: Option<Vec<String>>,
 }
 
@@ -99,6 +101,7 @@ pub(super) fn forward(
         args: args.clone(),
         add: server.allow_add,
         pdf: server.allow_pdf,
+        edit: server.edit,
         attach: server.attach.clone(),
     };
     send(&mut stream, &req, MAX_LINE).map_err(|_| FAILED)?;
@@ -115,6 +118,7 @@ struct Worker {
     changed: Arc<AtomicBool>,
     add: bool,
     pdf: bool,
+    edit: bool,
     attach: Option<Vec<String>>,
 }
 
@@ -125,16 +129,16 @@ impl Worker {
             args,
             add,
             pdf,
+            edit,
             attach,
         } = request;
         let attach = attachments::intersection(attach, self.attach.as_deref());
         let add = add && self.add;
+        let edit = edit && self.edit;
         let pdf = pdf && self.pdf;
-        if !tools::available(&name, add, pdf, attach.is_some())
+        if !tools::available(&name, add, pdf, attach.is_some(), edit)
             || !args.is_object()
-            || (!super::pdf::is_tool(&name)
-                && !attachments::is_tool(&name)
-                && args.as_object().is_none_or(|o| o.len() != 1))
+            || (tools::single_argument(&name) && args.as_object().is_none_or(|o| o.len() != 1))
         {
             return Err("Operação não autorizada pelo desktop ou argumentos inválidos.".into());
         }
@@ -154,12 +158,16 @@ impl Worker {
             dirs: self.dirs.clone(),
             allow_add: add,
             allow_pdf: pdf,
+            edit,
             attach,
             phase: Phase::Ready,
             lookup: |_| Err(crate::AppError::Offline),
         };
         let result = server.execute(&library, &name, &args, Some(&self.online))?;
-        if result["status"] == "added" || result["status"] == "attached" {
+        if result["status"] == "updated"
+            || result["status"] == "added"
+            || result["status"] == "attached"
+        {
             self.changed.store(true, SeqCst);
         }
         Ok(result)
@@ -197,6 +205,8 @@ impl DesktopBridge {
         online: Arc<AtomicBool>,
         mode: &str,
     ) -> io::Result<Self> {
+        let edit = mode.ends_with(",edit");
+        let mode = mode.strip_suffix(",edit").unwrap_or(mode);
         let (add, pdf) = match mode {
             "read" => (false, false),
             "read,add" => (true, false),
@@ -237,6 +247,7 @@ impl DesktopBridge {
             changed: bridge.changed.clone(),
             add,
             pdf,
+            edit,
             attach,
         };
         std::thread::Builder::new()
@@ -301,6 +312,7 @@ mod tests {
             changed: Arc::default(),
             add: false,
             pdf: false,
+            edit: false,
             attach: None,
         };
         for mask in 0..32 {
@@ -313,6 +325,7 @@ mod tests {
                 args: json!({"edition_id":id}),
                 add,
                 pdf,
+                edit: false,
                 attach: None,
             });
             if active {
@@ -336,6 +349,7 @@ mod tests {
                         args: json!({"invalid":1}),
                         add,
                         pdf,
+                        edit: false,
                         attach: None,
                     })
                     .unwrap_err();
@@ -351,6 +365,7 @@ mod tests {
                     args: json!({"query":"livro"}),
                     add: false,
                     pdf: false,
+                    edit: false,
                     attach: None,
                 })
                 .unwrap_err(),
@@ -365,6 +380,7 @@ mod tests {
             dirs: dirs.clone(),
             allow_add: true,
             allow_pdf: true,
+            edit: false,
             attach: None,
             phase: Phase::Ready,
             lookup: |_| panic!(),

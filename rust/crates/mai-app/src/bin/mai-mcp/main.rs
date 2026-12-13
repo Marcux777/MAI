@@ -2,19 +2,20 @@ use mai_app::AppDirs;
 use std::io;
 
 fn main() -> io::Result<()> {
-    let (mut allow_add, mut allow_pdf, mut attach) = (false, false, false);
+    let (mut allow_add, mut allow_pdf, mut attach, mut edit) = (false, false, false, false);
     for arg in std::env::args_os().skip(1) {
         match arg.to_str() {
             Some("--allow-add") if !allow_add => allow_add = true,
             Some("--allow-pdf") if !allow_pdf => allow_pdf = true,
             Some("--allow-attach") if !attach => attach = true,
+            Some("--allow-edit") if !edit => edit = true,
             _ => {
-                eprintln!("Uso: mai-mcp [--allow-add] [--allow-pdf] [--allow-attach]");
+                eprintln!("Uso: mai-mcp [--allow-add] [--allow-pdf] [--allow-attach] [--allow-edit]");
                 std::process::exit(2)
             }
         }
     }
     let dirs = AppDirs::from_lookup(|k| std::env::var(k).ok())
         .ok_or_else(|| io::Error::other("HOME inválido"))?;
-    mai_app::mcp::serve_stdio(dirs, allow_add, allow_pdf, attach)
+    mai_app::mcp::serve_stdio(dirs, allow_add, allow_pdf, attach, edit)
 }
