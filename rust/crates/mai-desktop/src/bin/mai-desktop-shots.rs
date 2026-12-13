@@ -66,6 +66,22 @@ fn reference_shots(app: &std::rc::Rc<App>, id: i64, out: &Path) -> Result<(), St
         .and_then(|w| w.downcast::<gtk::Entry>().ok()).ok_or("campo de título");
     app.go(Screen::Book(id));
     settle()?;
+    let notes = || gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<gtk::Window>().ok())
+        .find(|w| w.is_visible() && w.widget_name() == "notes-window").ok_or("janela de notas ausente");
+    let body = |w:&gtk::Window| find(w.upcast_ref(), "note-body")
+        .and_then(|w|w.downcast::<gtk::TextView>().ok()).ok_or("campo de nota ausente");
+    click(main,"private-notes")?;
+    let note=notes()?;
+    let text="Comparar o método com o artigo de revisão. Conferir a tabela 2 na página 14.";
+    body(&note)?.buffer().set_text(text);
+    click(note.upcast_ref(),"note-save")?;
+    let saved=notes()?;
+    let buffer=body(&saved)?.buffer();
+    if buffer.text(&buffer.start_iter(),&buffer.end_iter(),true)!=text{return Err("nota ausente".into());}
+    capture(&saved,&out.join("notas.png"))?;
+    saved.close();
+    settle()?;
+    println!("notas privadas: inclusão e reabertura PASS");
     let editor = open()?;
     capture(app.window(), &out.join("anexos.png"))?;
     capture(&editor, &out.join("editor.png"))?;

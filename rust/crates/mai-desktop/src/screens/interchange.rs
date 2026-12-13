@@ -37,7 +37,7 @@ pub(super) fn choose(app: &Rc<App>, ids: Option<Vec<i64>>) {
         "Importar referências"
     };
     let detail = if export {
-        "Escolha um formato e um nome de arquivo novo. O arquivo pode incluir resumos e URLs. As notas pessoais e os anexos ficam no acervo. Os formatos .bib geram chaves de citação para os itens sem chave."
+        "Escolha um nome novo. Os arquivos podem incluir resumos e URLs. Só o pacote privado inclui notas, estantes e PDFs. Os formatos .bib geram chaves de citação para os itens sem chave."
     } else {
         "Escolha o formato do arquivo em UTF-8. Você poderá conferir os registros antes de importar."
     };
@@ -51,6 +51,7 @@ pub(super) fn choose(app: &Rc<App>, ids: Option<Vec<i64>>) {
             FORMATS[2].1,
             FORMATS[3].1,
             FORMATS[4].1,
+            "Pacote privado…",
         ])
         .cancel_button(0)
         .modal(true)
@@ -60,72 +61,100 @@ pub(super) fn choose(app: &Rc<App>, ids: Option<Vec<i64>>) {
         let (Some(app), Ok(index)) = (weak.upgrade(), answer) else {
             return;
         };
+        if index==6 {
+            let detail=if export{
+                "As notas privadas, estantes e cópias dos PDFs selecionados sairão do acervo. Escolha um nome novo para a pasta. Compartilhe somente com quem pode ler o material."
+            }else{
+                "Escolha o RDF da pasta do pacote. A prévia incluirá notas, estantes e PDFs da subpasta files. Só confirme se confiar na origem."
+            };
+            let dialog=gtk::AlertDialog::builder().message("Transferir também dados privados?").detail(detail).buttons(["Cancelar","Incluir notas, estantes e PDFs"]).cancel_button(0).default_button(0).modal(true).build();
+            let next=app.clone();
+            dialog.choose(Some(app.window()),gio::Cancellable::NONE,move|reply|{
+                if matches!(reply,Ok(1)){pick(&next,lib,ids,title,(FileFormat::Package,"Pacote Zotero RDF",""));}
+            });
+            return;
+        }
         let Some(&(format, name, ext)) = FORMATS.get((index - 1) as usize) else {
             return;
         };
-        if !current(&app, &lib) {
-            return;
-        }
-        let file = gtk::FileDialog::builder()
-            .title(format!("{title} · {name}"))
-            .build();
-        let next = app.clone();
-        if let Some(ids) = ids {
-            file.set_initial_name(Some(&format!("referencias-mai.{ext}")));
-            file.save(Some(app.window()), gio::Cancellable::NONE, move |picked| {
-                let Ok(file) = picked else {
-                    return;
-                };
-                let Some(path) = file.path() else {
-                    next.fail("Escolha uma pasta local.".into());
-                    return;
-                };
-                if !current(&next, &lib) {
-                    return;
-                }
-                let handle = next.clone();
-                next.background(async move {
-                    let count = ids.len();
-                    let source = lib.clone();
-                    let result =
-                        gio::spawn_blocking(move || source.export_references(format, &ids, &path))
-                            .await;
-                    if !current(&handle, &lib) {
-                        return;
-                    }
-                    match result {
-                        Ok(Ok(notes)) => {
-                            let text = notes
-                                .into_iter()
-                                .map(|(i, n)| format!("{i} · {n}\n"))
-                                .collect::<String>();
-                            report(
-                                &handle,
-                                &format!("Referências exportadas em {name} · {count}"),
-                                &text,
-                                None,
-                            );
-                        }
-                        Ok(Err(e)) => handle.fail(e.message()),
-                        Err(_) => handle.fail("Erro interno na exportação.".into()),
-                    }
-                });
-            });
-        } else {
-            file.open(Some(app.window()), gio::Cancellable::NONE, move |picked| {
-                let Ok(file) = picked else {
-                    return;
-                };
-                let Some(path) = file.path() else {
-                    next.fail("Escolha um arquivo local.".into());
-                    return;
-                };
-                if current(&next, &lib) {
-                    preview(&next, format, path);
-                }
-            });
-        }
+        pick(&app,lib,ids,title,(format,name,ext));
     });
+}
+
+fn pick(
+    app: &Rc<App>,
+    lib: Arc<Library>,
+    ids: Option<Vec<i64>>,
+    title: &str,
+    (format, name, ext): (FileFormat, &'static str, &str),
+) {
+    if !current(&app, &lib) {
+        return;
+    }
+    let file = gtk::FileDialog::builder()
+        .title(format!("{title} · {name}"))
+        .build();
+    let next = app.clone();
+    if let Some(ids) = ids {
+        let suggested = if format == FileFormat::Package {
+            "pacote-mai".to_owned()
+        } else {
+            format!("referencias-mai.{ext}")
+        };
+        file.set_initial_name(Some(&suggested));
+        file.save(Some(app.window()), gio::Cancellable::NONE, move |picked| {
+            let Ok(file) = picked else {
+                return;
+            };
+            let Some(path) = file.path() else {
+                next.fail("Escolha uma pasta local.".into());
+                return;
+            };
+            if !current(&next, &lib) {
+                return;
+            }
+            let handle = next.clone();
+            next.background(async move {
+                let count = ids.len();
+                let source = lib.clone();
+                let result =
+                    gio::spawn_blocking(move || source.export_references(format, &ids, &path))
+                        .await;
+                if !current(&handle, &lib) {
+                    return;
+                }
+                match result {
+                    Ok(Ok(notes)) => {
+                        let text = notes
+                            .into_iter()
+                            .map(|(i, n)| format!("{i} · {n}\n"))
+                            .collect::<String>();
+                        report(
+                            &handle,
+                            &format!("Referências exportadas em {name} · {count}"),
+                            &text,
+                            None,
+                        );
+                    }
+                    Ok(Err(e)) => handle.fail(e.message()),
+                    Err(_) => handle.fail("Erro interno na exportação.".into()),
+                }
+            });
+        });
+    } else {
+        file.open(Some(app.window()), gio::Cancellable::NONE, move |picked| {
+            let Ok(file) = picked else {
+                return;
+            };
+            let Some(path) = file.path() else {
+                next.fail("Escolha um arquivo local.".into());
+                return;
+            };
+            if current(&next, &lib) {
+                preview(&next, format, path);
+            }
+        });
+    }
 }
 
 pub(crate) fn preview(app: &Rc<App>, format: FileFormat, path: PathBuf) {

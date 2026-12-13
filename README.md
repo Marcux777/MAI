@@ -134,6 +134,10 @@ Na **Biblioteca**, clique em **Importar referências…** e escolha CSL-JSON, RI
 
 Para exportar, use **Selecionar**, marque os itens e abra **Outros formatos…**. Escolha um arquivo novo. A exportação simples inclui metadados como resumo e URL. Notas pessoais e anexos ficam no acervo. O atalho **Exportar .bib…** mantém o exportador anterior.
 
+Para migrar estantes, notas privadas e PDFs, escolha **Pacote privado…** e confirme a inclusão desses dados. Ao exportar, informe um nome novo para a pasta. A MAI grava `referencias.rdf` por último. Se faltar esse arquivo, o pacote está incompleto. Ao importar, escolha o RDF e mantenha os PDFs sob `files/`. Confira os avisos sobre arquivos omitidos. Cada PDF pode ter até 50 MiB, com limite de 1 GiB no conjunto. As notas são guardadas como texto, inclusive a marcação original. A atualização do banco exige confirmação e backup.
+
+Na ficha, abra **Visão geral → Notas privadas** para consultar, criar, editar ou excluir notas. Uma exclusão afeta apenas a nota atual. Os pacotes já exportados e os backups permanecem intactos. A origem declarada no pacote é informativa e não comprova a autoria.
+
 Os arquivos de intercâmbio usam UTF-8, até 16 MiB e 5 mil registros. Consulte os [formatos e limites](docs/specs/intercambio.md), inclusive os tipos RIS aceitos e as restrições a macros BibTeX.
 
 ### Agentes de IA via MCP

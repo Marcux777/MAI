@@ -300,6 +300,12 @@ fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
     synopsis.set_selectable(true);
     synopsis.set_widget_name("book-synopsis");
     left.append(&synopsis);
+    let next = app.clone();
+    let edition = detail.edition_id;
+    let notes = button("Notas privadas…", &["chip"], move || super::notes::open(&next, edition));
+    notes.set_halign(gtk::Align::Start);
+    notes.set_widget_name("private-notes");
+    left.append(&notes);
     let reviews = panel("Resenhas online");
     reviews.set_widget_name("book-online-reviews");
     let links = online_review_links(detail);

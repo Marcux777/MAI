@@ -14,6 +14,7 @@ mod insights;
 mod library;
 pub(crate) mod interchange;
 mod merge;
+mod notes;
 mod organize_preview;
 pub(crate) mod organize_run;
 mod progress;
