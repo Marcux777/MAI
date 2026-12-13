@@ -39,7 +39,7 @@ use mai_desktop_core::{Screen, Snapshot};
 
 use crate::app::App;
 
-use crate::widgets::{classed, label, vbox};
+use crate::widgets::{classed, hbox, label, vbox};
 pub(crate) use quick::build as quick;
 
 /// Corpo rolável padrão, com a coluna central do protótipo.
@@ -69,6 +69,41 @@ fn waiting(text: &str) -> gtk::Widget {
     column.upcast()
 }
 
+fn error_banner(app: &Rc<App>, message: &str) -> gtk::Box {
+    let banner = classed(hbox(10), &["error"]);
+    banner.set_accessible_role(gtk::AccessibleRole::Alert);
+    banner.set_margin_start(36);
+    banner.set_margin_end(36);
+    banner.set_margin_top(12);
+    let text = label(message, &[]);
+    text.set_widget_name("error");
+    text.set_selectable(true);
+    text.set_hexpand(true);
+    banner.append(&text);
+
+    let close = gtk::Button::from_icon_name("window-close-symbolic");
+    close.set_widget_name("dismiss-error");
+    close.set_valign(gtk::Align::Center);
+    close.set_tooltip_text(Some("Fechar aviso"));
+    close.update_property(&[gtk::accessible::Property::Label("Fechar aviso")]);
+    // O GTK pode ainda apontar para o botão da tela removida. Preserve o foco ativo.
+    close.connect_map(|button| {
+        if button.root().and_then(|root| root.focus()).is_none_or(|w| !w.is_mapped()) {
+            button.grab_focus();
+        }
+    });
+    let (weak, bar) = (Rc::downgrade(app), banner.downgrade());
+    close.connect_clicked(move |_| {
+        if let (Some(app), Some(bar)) = (weak.upgrade(), bar.upgrade().filter(|b| b.is_mapped())) {
+            app.state.borrow_mut().error = None;
+            // Reconstruir a tela aqui apagaria a correção em curso no formulário.
+            bar.set_visible(false);
+        }
+    });
+    banner.append(&close);
+    banner
+}
+
 pub(crate) fn build(app: &Rc<App>) -> gtk::Widget {
     let (open, busy, snapshot, screen, error) = {
         let state = app.state.borrow();
@@ -92,13 +127,7 @@ pub(crate) fn build(app: &Rc<App>) -> gtk::Widget {
     page.set_widget_name(name);
     let outer = vbox(0);
     if let Some(message) = error {
-        let banner = classed(label(&message, &[]), &["error"]);
-        banner.set_widget_name("error");
-        banner.set_margin_start(36);
-        banner.set_margin_end(36);
-        banner.set_margin_top(12);
-        banner.set_selectable(true);
-        outer.append(&banner);
+        outer.append(&error_banner(app, &message));
     }
     outer.set_vexpand(true);
     outer.append(&page);

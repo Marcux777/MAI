@@ -135,6 +135,10 @@ popover modelbutton:hover, popover row:hover { background: @raised; }
 .banner .h2 { color: @on_leather; }
 .pill { background: @raised; color: @ink; border-radius: 4px; padding: 5px 12px; font-size: 12px; }
 .error { background: #7f1d1d; color: #ffffff; border-radius: 6px; padding: 12px 16px; }
+box.error { padding: 6px 8px 6px 16px; }
+box.error button { background: transparent; color: white; border-color: alpha(white, .55); padding: 4px; min-width: 24px; }
+box.error button:hover { background: alpha(white, .14); }
+box.error button:focus-visible { outline-color: white; }
 .notice { background: @raised; border-radius: 6px; padding: 10px 16px; }
 .statusbar { background: @raised; border-top: 1px solid @line; padding: 10px 28px; }
 .stat { background: @panel; border: 1px solid @line; border-top: 4px solid @accent; border-radius: 8px; padding: 16px 20px; }
