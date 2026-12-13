@@ -2,6 +2,8 @@
 
 Escopo de 12/12/2026. Os dois agrupamentos abaixo orientam a entrega. Cada linha descreve como reconhecer o resultado. Uma linha planejada não indica disponibilidade. Validar em acervos de teste, preservar a operação local sem conta e separar permissões para leitura, escrita e envio externo.
 
+A [rodada de QA do desktop](qa-desktop-07.md) reúne as capturas de antes e depois, os fluxos testados, os resultados e os commits de cada alteração.
+
 ## 0.7.1 · Acervo, pesquisa e leitura
 
 | ID | Entrega | Critério de aceite |
