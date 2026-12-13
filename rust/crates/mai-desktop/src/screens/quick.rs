@@ -88,11 +88,6 @@ pub(crate) fn build(app: &Rc<App>, book: &Book) -> (gtk::Widget, gtk::Widget) {
         "Identifica o livro nos catálogos online e preenche só os campos vazios."
     }));
     actions.append(&research);
-    let close_text = {
-        let app = Rc::clone(app);
-        button("Fechar", &[], move || app.close_quick())
-    };
-    actions.append(&close_text);
     words.append(&actions);
     if let Some(message) = message {
         let note = label(&message, &["muted", "small"]);
@@ -125,10 +120,6 @@ pub(crate) fn build(app: &Rc<App>, book: &Book) -> (gtk::Widget, gtk::Widget) {
     }
     facts.push(if book.has_file { "Arquivo no acervo".into() } else { "Sem arquivo no acervo".into() });
     body.append(&label(&facts.join(" · "), &[]));
-    body.append(&label(
-        "Progresso, sessões e humor ainda não estão disponíveis. Metadados salvos no seu acervo.",
-        &["muted", "small"],
-    ));
     dialog.append(&body);
     scrim.append(&dialog);
 

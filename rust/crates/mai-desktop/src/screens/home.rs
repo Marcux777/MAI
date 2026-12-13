@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use gtk4 as gtk;
 use gtk::prelude::*;
+use mai_core::reading::ReadingStatus;
 use mai_desktop_core::{self as core, Filter, Screen, Snapshot};
 
 use crate::app::App;
@@ -48,7 +49,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         return super::scrolled(&column);
     };
 
-    // Destaque e, ao lado, os números do ano (ainda sem dado), num só painel como no protótipo.
+    let statuses = Rc::clone(&app.state.borrow().reading_statuses);
     let top = classed(hbox(0), &["hero-wrap"]);
     let hero = classed(hbox(28), &["hero-main"]);
     hero.set_hexpand(true);
@@ -58,12 +59,13 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     let words = vbox(10);
     words.set_valign(gtk::Align::Center);
     words.set_hexpand(true);
-    words.append(&label("ADICIONADO RECENTEMENTE", &["eyebrow"]));
+    words.append(&label("ÚLTIMA ADIÇÃO", &["eyebrow"]));
     words.append(&label(&latest.title, &["hero-title"]));
     let about = core::byline(latest);
     if !about.is_empty() {
         words.append(&label(&about, &["muted"]));
     }
+    words.append(&label(app.status_label(latest), &["strong"]));
     let actions = hbox(10);
     actions.set_margin_top(8);
     let id = latest.id;
@@ -74,7 +76,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     actions.append(&open);
     let quick = {
         let app = Rc::clone(app);
-        button("Mais detalhes", &[], move || app.quick(id, None))
+        button("Resumo rápido", &[], move || app.quick(id, None))
     };
     quick.set_widget_name("hero-quick");
     actions.append(&quick);
@@ -83,33 +85,33 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     top.append(&hero);
     let side = classed(vbox(0), &["hero-side"]);
     side.set_homogeneous(true);
-    side.set_size_request(240, -1);
-    for name in ["Meta do ano", "Paginômetro do ano", "Sequência de leitura"] {
+    side.set_size_request(162, -1);
+    let count = |status| snapshot.books.iter()
+        .filter(|book| core::current_status(book, &statuses) == status)
+        .count();
+    for (name, total) in [
+        ("Itens no acervo", snapshot.books.len()),
+        ("Em leitura", count(ReadingStatus::Reading)),
+        ("Lidos", count(ReadingStatus::Read)),
+    ] {
         let cell = vbox(4);
+        cell.set_valign(gtk::Align::Center);
         cell.append(&label(name, &["muted", "small"]));
-        cell.append(&label("Ainda não disponível", &["strong"]));
+        cell.append(&label(&core::thousands(total as i64), &["stat-value"]));
         side.append(&cell);
     }
     top.append(&side);
     column.append(&top);
 
-    let statuses = Rc::clone(&app.state.borrow().reading_statuses);
     for shelf in core::home_shelves_with_statuses(snapshot, &statuses, app.language()) {
         column.append(&widgets::shelf(app, snapshot, &shelf));
     }
-
-    column.append(&widgets::unavailable(&[
-        "Continuar lendo",
-        "Sua fila",
-        "Recomendações pelo seu histórico",
-        "Desafios",
-    ]));
 
     let unread: Vec<i64> = core::filtered(snapshot, &Filter::ToRead, None)
         .iter()
         .map(|b| b.id)
         .collect();
-    if !unread.is_empty() {
+    if unread.len() > 1 {
         let banner = classed(hbox(12), &["banner"]);
         banner.set_widget_name("draw-banner");
         let words = vbox(4);
@@ -129,5 +131,6 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         banner.append(&random);
         column.append(&banner);
     }
+    column.append(&widgets::unavailable(&["Fila personalizada", "Sugestões pelo histórico"]));
     super::scrolled(&column)
 }

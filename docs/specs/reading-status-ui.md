@@ -24,3 +24,7 @@ As datas são opcionais. O formato aceito é `AAAA-MM-DD`, validado como data re
 Verificação: teste de transação e validação no `mai-db`, testes focados do workspace, e capturas GTK sintéticas em PT/EN que mudam o status e salvam as duas datas. Nenhum banco pessoal é usado nesses testes.
 
 O teste de contrato GTK `ui_smoke` foi atualizado, com autorização da responsável pelo projeto, para exigir que a avaliação não apareça em “Quero ler” nem em “Lendo”, e apareça em “Lido”. Essa alteração está em `verifier_paths` do VSDD e exige recalibração pelo Development Lead antes de considerar o novo contrato calibrado.
+
+## Navegação pelo acervo na série 0.7.x
+
+O Início destaca o item mais recente. As prateleiras seguintes mostram primeiro as outras leituras em andamento e depois os demais itens recentes, sem repetir o destaque. A Biblioteca continua reunindo as estantes completas e os filtros por status. Quando uma prateleira limita a prévia a 24 capas, a contagem distingue o recorte do total.
