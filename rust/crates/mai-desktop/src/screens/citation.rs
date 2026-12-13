@@ -1,6 +1,6 @@
 use crate::{
     app::App,
-    widgets::{button, hbox, label, vbox},
+    widgets::{button, close_on_escape, hbox, label, vbox},
 };
 use gtk::{gio, prelude::*};
 use gtk4 as gtk;
@@ -21,6 +21,8 @@ pub(super) fn open(app: &Rc<App>, ids: Vec<i64>) {
         .default_height(510)
         .build();
     w.set_widget_name("cite-window");
+    w.add_css_class("mai");
+    close_on_escape(&w);
     let body = vbox(12);
     body.set_margin_top(18);
     body.set_margin_bottom(18);
@@ -30,13 +32,20 @@ pub(super) fn open(app: &Rc<App>, ids: Vec<i64>) {
     let line = hbox(8);
     let styles = gtk::DropDown::from_strings(&STYLES.map(|(label, _)| label));
     styles.set_widget_name("cite-style");
+    styles.update_property(&[gtk::accessible::Property::Label("Estilo de citação")]);
     styles.set_hexpand(true);
     line.append(&styles);
+    let status = label("", &["small", "muted"]);
+    status.set_widget_name("cite-status");
+    status.set_wrap(false);
+    status.set_visible(false);
+    status.connect_label_notify(|label| label.set_visible(!label.text().is_empty()));
+    line.append(&status);
     body.append(&line);
     let desc = label(
         &format!(
-            "{} edições na ordem de seleção. Confira os dados. URLs com parâmetros, fragmentos ou @ são omitidas.",
-            ids.len()
+            "{}. Confira os dados. URLs com parâmetros, fragmentos ou @ são omitidas.",
+            mai_desktop_core::plural(ids.len(), "edição selecionada", "edições na ordem de seleção")
         ),
         &["muted"],
     );
@@ -54,7 +63,10 @@ pub(super) fn open(app: &Rc<App>, ids: Vec<i64>) {
             .build(),
     );
     let dirty = out.clone();
+    let (message, old_error) = (status.clone(), error.clone());
     styles.connect_selected_notify(move |_| {
+        message.set_text("");
+        old_error.set_visible(false);
         while let Some(c) = dirty.first_child() {
             dirty.remove(&c)
         }
@@ -68,6 +80,7 @@ pub(super) fn open(app: &Rc<App>, ids: Vec<i64>) {
         }
         w.set_sensitive(false);
         error.set_visible(false);
+        status.set_text("Gerando…");
         while let Some(c) = out.first_child() {
             out.remove(&c)
         }
@@ -80,8 +93,10 @@ pub(super) fn open(app: &Rc<App>, ids: Vec<i64>) {
             out.clone(),
         );
         let (next, expected) = (a.clone(), lib.clone());
+        let status = status.clone();
         a.background(async move {
             let result = gio::spawn_blocking(move || source.cite(&ids, style, &folder)).await;
+            status.set_text("");
             w.set_sensitive(true);
             if !w.is_visible() || !next.library().is_some_and(|v| Arc::ptr_eq(&expected, &v)) {
                 w.close();
@@ -98,21 +113,25 @@ pub(super) fn open(app: &Rc<App>, ids: Vec<i64>) {
                     return error.set_text("Falha ao gerar citação.");
                 }
             };
-            for (title, name, text) in [
-                ("Citação", "cite-text", cite),
-                ("Bibliografia", "cite-bib", bib),
+            for (title, name, text, action) in [
+                ("Citação", "cite-text", cite, "Copiar citação"),
+                ("Bibliografia", "cite-bib", bib, "Copiar bibliografia"),
             ] {
                 let heading = hbox(8);
-                let title = label(title, &["strong"]);
-                title.set_hexpand(true);
-                heading.append(&title);
+                let caption = label(title, &["strong"]);
+                caption.set_hexpand(true);
+                heading.append(&caption);
                 let value = label(&text, &[]);
                 value.set_widget_name(name);
                 value.set_selectable(true);
                 let clipboard = w.clipboard();
-                heading.append(&button("Copiar", &["chip"], move || {
-                    clipboard.set_text(&text)
-                }));
+                let status = status.clone();
+                let copy = button(action, &["chip"], move || {
+                    clipboard.set_text(&text);
+                    status.set_text(&format!("{title} copiada."));
+                });
+                copy.set_widget_name(&format!("{name}-copy"));
+                heading.append(&copy);
                 out.append(&heading);
                 out.append(&value);
             }

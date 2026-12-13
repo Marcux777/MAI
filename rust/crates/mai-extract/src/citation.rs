@@ -1,5 +1,5 @@
 //! Citeproc recebe somente estilos conhecidos e um documento sintético.
-use crate::ocr::{private_tempdir, run_command_with_timeout};
+use crate::ocr::{command_exists, private_tempdir, run_command_with_timeout};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Read, path::Path, time::Duration};
 pub const STYLES: [(&str, &str); 6] = [
@@ -54,6 +54,12 @@ pub fn render_groups(
     let expected = format!("{:x}  {name}", Sha256::digest(&bytes));
     if !include_str!("styles.sha256").lines().any(|l| l == expected) {
         return Err("Estilo local incompatível. Confira a versão pelo scripts/fetch-csl.");
+    }
+    if !command_exists("pandoc") {
+        return Err("Pandoc não encontrado. Instale o Pandoc com suporte a citeproc para gerar citações.");
+    }
+    if !command_exists("prlimit") {
+        return Err("prlimit não encontrado. Instale o pacote util-linux para gerar citações.");
     }
     let dir = private_tempdir().map_err(|_| IO)?;
     let result = run(dir.path(), &bytes, records, groups);
