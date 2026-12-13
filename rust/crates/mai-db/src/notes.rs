@@ -101,11 +101,12 @@ pub struct Note {
     pub edition: i64,
     pub body: String,
     pub origin: String,
+    pub page: Option<u32>,
 }
 
 pub fn list(c: &Connection, edition: i64) -> Result<Vec<Note>, PortError> {
     let mut query = c
-        .prepare("SELECT id,body,origin FROM reference_note WHERE edition_id=?1 ORDER BY id")
+        .prepare("SELECT id,body,origin,page FROM reference_note LEFT JOIN group_note_page ON note_id=id WHERE edition_id=?1 ORDER BY id")
         .map_err(storage)?;
     let rows = query
         .query_map([edition], |r| {
@@ -114,6 +115,7 @@ pub fn list(c: &Connection, edition: i64) -> Result<Vec<Note>, PortError> {
                 edition,
                 body: r.get(1)?,
                 origin: r.get(2)?,
+                page: r.get(3)?,
             })
         })
         .map_err(storage)?;
@@ -128,5 +130,15 @@ pub fn change_tx(c: &Connection, old: &Note, text: Option<&str>) -> Result<(), P
     if changed != 1 {
         return Err(PortError::Conflict("note".into()));
     }
+    Ok(())
+}
+
+pub fn group_note_tx(c: &Connection, edition: i64, page: u32, body: &str) -> Result<(), PortError> {
+    let id = add_tx(c, edition, body, "user")?;
+    c.execute(
+        "INSERT INTO group_note_page(note_id,page) VALUES(?1,?2)",
+        params![id, page],
+    )
+    .map_err(storage)?;
     Ok(())
 }

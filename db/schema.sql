@@ -421,3 +421,8 @@ CREATE TABLE IF NOT EXISTS citation_edge (
   PRIMARY KEY(note_id,target,kind)
 );
 CREATE INDEX IF NOT EXISTS idx_citation_target ON citation_edge(target);
+
+CREATE TABLE IF NOT EXISTS group_note_page (
+  note_id INTEGER PRIMARY KEY REFERENCES reference_note(id) ON DELETE CASCADE,
+  page INTEGER NOT NULL CHECK(page BETWEEN 1 AND 5000)
+);

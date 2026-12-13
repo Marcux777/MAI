@@ -115,6 +115,11 @@ impl Library {
                             if let Some(note) = preview.capture.as_ref().and_then(|v|v.note.as_deref()) {
                                 mai_db::notes::add_tx(conn,id,note,"user")?;
                             }
+                            if let Some(capture)=&preview.capture{
+                                for note in &capture.notes {
+                                    mai_db::notes::group_note_tx(conn,id,note.page,&note.body)?;
+                                }
+                            }
                             Ok(id)
                         })
                         .map_err(|e| match e {

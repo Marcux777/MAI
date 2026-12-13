@@ -43,13 +43,14 @@ fn present(app: &Rc<App>, lib: Arc<Library>, id: i64, notes: Vec<Note>) {
     let mut names: Vec<_> = notes
         .iter()
         .map(|n| {
+            let origin=n.page.map(|p|format!("Grupo · página {p}"));
             format!(
                 "{} · {}",
-                match n.origin.as_str() {
+                origin.as_deref().unwrap_or(match n.origin.as_str() {
                     "zotero" => "Zotero",
                     "agent" => "Agente",
                     _ => "Pessoal",
-                },
+                }),
                 n.body
                     .split_whitespace()
                     .collect::<Vec<_>>()
