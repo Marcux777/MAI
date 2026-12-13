@@ -1,0 +1,206 @@
+//! Prévia imutável, gravação por referência e saída sem substituir arquivos.
+use crate::{AppError, Library};
+use mai_core::{
+    domain::BookPatch,
+    interchange::{self, Row, LIMIT, MAX_ITEMS},
+    ports::PortError,
+};
+use mai_db::{bibliography, books};
+use mai_runtime::fs_anchored::{open_dir_anchored, open_regular_in_roots, StagedUploadFile};
+use std::{io::Read, path::Path};
+
+pub struct Preview {
+    catalog: (u64, u64),
+    rows: Vec<Row>,
+}
+
+impl Preview {
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+}
+pub struct Outcome {
+    pub position: usize,
+    pub result: Result<i64, &'static str>,
+    pub warnings: Vec<String>,
+}
+
+impl Library {
+    pub fn preview_csl(&self, path: &Path) -> Result<Preview, AppError> {
+        let dir = path.parent().ok_or(AppError::Io)?;
+        let (file, info) = open_regular_in_roots(&[dir.into()], path)
+            .map_err(|_| AppError::BookInput("Escolha um arquivo regular sem links."))?;
+        if info.size > LIMIT as u64 {
+            return Err(AppError::BookInput("Arquivo acima de 16 MiB."));
+        }
+        let mut bytes = Vec::new();
+        file.take(LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| AppError::Io)?;
+        let rows = interchange::read_csl(&bytes).map_err(AppError::BookInput)?;
+        Ok(Preview {
+            catalog: self.pool().catalog_lock().dev_ino(),
+            rows,
+        })
+    }
+
+    pub fn import_references(&self, preview: Preview) -> Result<Vec<Outcome>, AppError> {
+        let lock = self.pool().catalog_lock();
+        if lock.dev_ino() != preview.catalog || lock.verify_path_identity().is_err() {
+            return Err(AppError::BookInput("O acervo mudou. Refaça a prévia."));
+        }
+        Ok(preview
+            .rows
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let result = row.item.and_then(|item| {
+                    let f = &item.fields;
+                    let legacy = crate::catalog_entry::legacy_isbn10(&f["ISBN"]);
+                    self.pool()
+                        .write_immediate(|conn| {
+                            let id = books::register_edition_tx(
+                                conn,
+                                &f["title"],
+                                &BookPatch::default(),
+                            )?;
+                            let mut state = bibliography::read(conn, id)?;
+                            state.fields = f.clone();
+                            state.record = item.record.clone();
+                            bibliography::save_tx(conn, id, &state, f, legacy.as_deref())?;
+                            Ok(id)
+                        })
+                        .map_err(|e| match e {
+                            PortError::Conflict(k) => match k.as_str() {
+                                "doi" => "DOI em uso.",
+                                "isbn" => "ISBN em uso.",
+                                "key" => "Chave em uso.",
+                                _ if k.contains("PMID=") => "PMID em uso.",
+                                _ => "Identificador em uso.",
+                            },
+                            _ => "Falha ao gravar a referência.",
+                        })
+                });
+                Outcome {
+                    position: index + 1,
+                    result,
+                    warnings: row.warnings,
+                }
+            })
+            .collect())
+    }
+
+    pub fn export_csl(&self, ids: &[i64], dest: &Path) -> Result<Vec<(usize, String)>, AppError> {
+        if ids.is_empty() || ids.len() > MAX_ITEMS {
+            return Err(AppError::Export("selecione de 1 a 5 mil referências"));
+        }
+        let mut output = vec![b'['];
+        let mut warnings = Vec::new();
+        for (index, &id) in ids.iter().enumerate() {
+            let state = self.pool().read(|conn| bibliography::read(conn, id))?;
+            let (value, notes) = interchange::csl_item(index + 1, &state.fields, &state.record)
+                .map_err(AppError::Export)?;
+            warnings.extend(notes.into_iter().map(|msg| (index + 1, msg)));
+            if index > 0 {
+                output.push(b',');
+            }
+            serde_json::to_writer(&mut output, &value).map_err(|_| AppError::Io)?;
+            if output.len() >= LIMIT {
+                return Err(AppError::Export("saída acima de 16 MiB"));
+            }
+        }
+        output.push(b']');
+        let dir = open_dir_anchored(dest.parent().ok_or(AppError::Io)?, &[], false)
+            .map_err(|_| AppError::Io)?;
+        let name = dest
+            .file_name()
+            .and_then(|x| x.to_str())
+            .ok_or(AppError::Export("nome de arquivo inválido"))?;
+        let mut staged =
+            StagedUploadFile::create_private(dir, &format!("{}.part", uuid::Uuid::new_v4()))
+                .map_err(|_| AppError::Io)?;
+        staged
+            .write_all(&output)
+            .and_then(|()| staged.sync_all())
+            .map_err(|_| AppError::Io)?;
+        staged.publish(name).map_err(|_| {
+            AppError::Export("escolha um nome novo numa pasta com permissão de escrita")
+        })?;
+        staged.persist();
+        Ok(warnings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        os::unix::fs::{symlink, PermissionsExt},
+    };
+    #[test]
+    fn preview_round_trip_filters_extensions_and_preserves_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let dirs = crate::AppDirs {
+            home: home.clone(),
+            config: home.join("config"),
+            data: home.join("data"),
+        };
+        let lib = Library::create(&dirs, dirs.default_db()).unwrap();
+        let other = Library::create(&dirs, home.join("other.db")).unwrap();
+        let input = home.join("refs.json");
+        let output = home.join("out.json");
+        let data = serde_json::json!([
+            {"id":"externo","type":"article-journal","title":"Evidência","DOI":"10.1000/abc","citation-key":"chave","author":[{"family":"Lima","given":"José","note":"privado"},{"literal":"Rede, Brasil"}],"issued":{"date-parts":[[2024,2,29]]},"note":"privado","file":"/privado"},
+            {"title":"Repetida","type":"book","DOI":"10.1000/abc"},
+            {"title":"Incompleta"},
+            {"title":"Outro","type":"book","PMID":"123"},
+            {"title":"PMID repetido","type":"book","PMID":"123"}
+        ]);
+        fs::write(&input, data.to_string()).unwrap();
+        let preview = lib.preview_csl(&input).unwrap();
+        assert_eq!(preview.rows().len(), 5);
+        assert!(preview.rows()[0].warnings.len() >= 4);
+        assert!(other
+            .import_references(lib.preview_csl(&input).unwrap())
+            .is_err());
+        fs::write(&input, "[").unwrap();
+        assert!(lib.preview_csl(&input).is_err());
+        let report = lib.import_references(preview).unwrap();
+        let id = report[0].result.unwrap();
+        assert_eq!(report[1].result, Err("DOI em uso."));
+        assert_eq!(report[4].result, Err("PMID em uso."));
+        assert!(report[2].result.is_err() && report[3].result.is_ok() && report[4].result.is_err());
+        assert_eq!(lib.snapshot().unwrap().books.len(), 2);
+        assert!(lib.export_csl(&[id], &input).is_err());
+        assert_eq!(fs::read_to_string(&input).unwrap(), "[");
+        lib.export_csl(&[id], &output).unwrap();
+        assert_eq!(
+            fs::metadata(&output).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let text = fs::read_to_string(&output).unwrap();
+        assert!(!text.contains("privado") && !text.contains("externo"));
+        assert!(text.contains(r#""literal":"Rede, Brasil""#));
+        let saved = other
+            .import_references(other.preview_csl(&output).unwrap())
+            .unwrap()[0]
+            .result
+            .unwrap();
+        let config = other.config().clone();
+        drop(other);
+        let reopened = Library::open(&dirs, config).unwrap();
+        assert_eq!(
+            lib.bibliography(id).unwrap().fields,
+            reopened.bibliography(saved).unwrap().fields
+        );
+        for query in ["Lima", "Evidência"] {
+            assert!(reopened.search(query).unwrap().contains(&saved));
+        }
+        let link = home.join("link.json");
+        symlink(&output, &link).unwrap();
+        assert!(lib.preview_csl(&link).is_err());
+        assert!(lib.export_csl(&[id], &link).is_err());
+    }
+}

@@ -836,13 +836,22 @@ impl StagedUploadFile {
 
     /// Exclusive creation in an already validated (and owned) directory descriptor.
     pub fn create_in_dir_fd(dir_fd: OwnedFd, file_name: &str) -> Result<Self, RuntimeError> {
+        Self::create_with_mode(dir_fd, file_name, 0o644)
+    }
+
+    /// Private bibliography export, including during staging.
+    pub fn create_private(dir_fd: OwnedFd, file_name: &str) -> Result<Self, RuntimeError> {
+        Self::create_with_mode(dir_fd, file_name, 0o600)
+    }
+
+    fn create_with_mode(dir_fd: OwnedFd, file_name: &str, mode: libc::c_uint) -> Result<Self, RuntimeError> {
         let c_name = cstr(file_name)?;
         let fd = unsafe {
             libc::openat(
                 dir_fd.as_raw_fd(),
                 c_name.as_ptr(),
                 libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-                0o644,
+                mode,
             )
         };
         if fd < 0 {

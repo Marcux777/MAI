@@ -7,6 +7,7 @@ compile_error!("mai-app is Linux-only: it relies on mai-runtime (MP-1)");
 
 mod backup;
 pub mod bibliography;
+pub mod interchange;
 mod catalog_entry;
 mod config;
 mod covers;

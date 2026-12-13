@@ -1,5 +1,6 @@
 pub mod bibtex;
 pub mod bibliography;
+pub mod interchange;
 pub mod csl;
 pub mod domain;
 pub mod duplicates;
