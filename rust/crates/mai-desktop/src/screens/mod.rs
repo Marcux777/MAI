@@ -21,6 +21,7 @@ pub(crate) mod organize_run;
 mod progress;
 mod reading_dates;
 mod reader;
+mod evidence;
 mod reading_sessions;
 mod quick;
 mod review;

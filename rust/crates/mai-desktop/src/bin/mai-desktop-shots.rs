@@ -606,6 +606,22 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
         click(&reader,"reader-mark")?;
         let mark=find(reader.upcast_ref(),"reader-mark").and_then(|b|b.downcast::<gtk::Button>().ok()).ok_or("marcador ausente")?;
         if mark.label().as_deref()!=Some("Desmarcar"){return Err("falha ao marcar".into())}
+        let stack=find(reader.upcast_ref(),"reader-stack").and_then(|v|v.downcast::<gtk::Stack>().ok()).ok_or("visão ausente")?;
+        stack.set_visible_child_name("text");settle()?;
+        let selected=find(reader.upcast_ref(),"reader-text").and_then(|l|l.downcast::<gtk::Label>().ok()).ok_or("texto ausente")?;
+        selected.select_region(0,24);
+        click(&reader,"reader-highlight")?;
+        let editor=window("highlight-window")?;
+        find(editor.upcast_ref(),"highlight-field").and_then(|v|v.downcast::<gtk::DropDown>().ok()).ok_or("campo")?.set_selected(2);
+        find(editor.upcast_ref(),"highlight-comment").and_then(|v|v.downcast::<gtk::TextView>().ok()).ok_or("comentário")?.buffer().set_text("Apresentar os fundamentos da programação.");
+        click(&editor,"highlight-save")?;
+        capture(&reader,&out.join("destaque.png"))?;
+        click(&reader,"reader-matrix")?;
+        let matrix=window("matrix-window")?;
+        let quote=find(matrix.upcast_ref(),"matrix-quote").and_then(|l|l.downcast::<gtk::Label>().ok()).ok_or("sem destaque")?;
+        if quote.text()!="Introdução à Programação"{return Err(format!("trecho divergente {}",quote.text()))}
+        capture(&matrix,&out.join("fichamento.png"))?;
+        matrix.close();settle()?;
         click(&reader,"reader-ocr")?;
         capture(&reader,&out.join("ocr.png"))?;
         let text=find(reader.upcast_ref(),"reader-text").and_then(|l|l.downcast::<gtk::Label>().ok()).ok_or("texto ausente")?;

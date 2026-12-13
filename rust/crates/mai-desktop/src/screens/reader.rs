@@ -5,12 +5,25 @@ use crate::{
 use gtk::{gdk, gio, glib, prelude::*};
 use gtk4 as gtk;
 use mai_app::{
+    annotations::{Annotation, AnnotationLink},
     reader::{Document, View},
     Library,
 };
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 pub(super) fn open(app: &Rc<App>, edition: i64, id: i64, target: Option<u32>) {
+    load(app, edition, id, target, None);
+}
+pub(super) fn follow(app: &Rc<App>, note: Annotation) {
+    load(
+        app,
+        note.edition_id,
+        note.file_id,
+        Some(note.unit),
+        Some(note),
+    )
+}
+fn load(app: &Rc<App>, edition: i64, id: i64, target: Option<u32>, note: Option<Annotation>) {
     let Some(lib) = app.library() else { return };
     let a = app.clone();
     app.background(async move {
@@ -24,6 +37,9 @@ pub(super) fn open(app: &Rc<App>, edition: i64, id: i64, target: Option<u32>) {
             Ok(Err(e)) => return a.fail(e.message()),
             Err(_) => return a.fail("Falha na abertura do anexo.".into()),
         };
+        if note.is_some_and(|a| !a.verify(&doc)) {
+            return a.fail("O trecho não corresponde mais ao anexo.".into());
+        }
         let window = a
             .reader
             .upgrade()
@@ -117,7 +133,12 @@ impl Session {
         let lib = self.lib.clone();
         let doc = self.doc.clone();
         self.app.background(async move {
-            let result = gio::spawn_blocking(move || lib.read_unit(&doc, unit, mark, ocr)).await;
+            let result = gio::spawn_blocking(move || {
+                let view = lib.read_unit(&doc, unit, mark, ocr)?;
+                let notes = lib.page_notes(&doc, unit)?;
+                Ok::<_, mai_app::AppError>((view, notes))
+            })
+            .await;
             let Some(body) = u.body.upgrade() else { return };
             if body.root().is_none() {
                 return;
@@ -127,7 +148,7 @@ impl Session {
             }
             body.set_sensitive(true);
             match result {
-                Ok(Ok(view)) => u.paint(&body, unit, view),
+                Ok(Ok((view, notes))) => u.paint(&body, unit, view, notes),
                 err => {
                     let msg = match err {
                         Ok(Err(e)) => e.message(),
@@ -143,7 +164,7 @@ impl Session {
             }
         });
     }
-    fn paint(self: &Rc<Self>, body: &gtk::Box, n: u32, view: View) {
+    fn paint(self: &Rc<Self>, body: &gtk::Box, n: u32, view: View, notes: Vec<Annotation>) {
         while let Some(child) = body.first_child() {
             body.remove(&child)
         }
@@ -210,6 +231,8 @@ impl Session {
         let picture = gtk::Picture::new();
         let zoom = label("", &["muted"]);
         zoom.set_wrap(false);
+        let recognized = view.recognized.is_some();
+        let has_notes = !notes.is_empty();
         let update = Rc::new({
             let u = self.clone();
             let z = zoom.clone();
@@ -221,6 +244,9 @@ impl Session {
                 z.set_text(&format!("{value}%"));
                 let attrs = gtk::pango::AttrList::new();
                 attrs.insert(gtk::pango::AttrFloat::new_scale(value as f64 / 100.0));
+                if !recognized {
+                    super::evidence::colors(&attrs, &notes)
+                }
                 text.set_attributes(Some(&attrs));
                 if let Some(p) = picture.paintable() {
                     let width = 7 * value;
@@ -237,6 +263,7 @@ impl Session {
         }
         controls.append(&zoom);
         let stack = gtk::Stack::new();
+        stack.set_widget_name("reader-stack");
         let scroll = |child: &gtk::Widget| {
             gtk::ScrolledWindow::builder()
                 .vexpand(true)
@@ -260,7 +287,7 @@ impl Session {
                 picture.set_halign(gtk::Align::Center);
                 picture.set_valign(gtk::Align::Start);
                 stack.add_titled(&scroll(picture.upcast_ref()), Some("pdf"), "Original");
-                if view.recognized.is_none() {
+                if view.recognized.is_none() && !has_notes {
                     stack.set_visible_child_name("pdf")
                 }
             }
@@ -286,5 +313,49 @@ impl Session {
         update(0);
         body.append(&controls);
         body.append(&stack);
+        let tools = hbox(8);
+        if !recognized {
+            let u = self.clone();
+            let weak = body.downgrade();
+            let add = button("Destacar seleção…", &["chip"], move || {
+                let Some(w) = weak
+                    .upgrade()
+                    .and_then(|b| b.root())
+                    .and_downcast::<gtk::Window>()
+                else {
+                    return;
+                };
+                let Some((a, b)) = text.selection_bounds() else {
+                    return gtk::AlertDialog::builder()
+                        .message("Selecione um trecho na visão de texto.")
+                        .build()
+                        .show(Some(&w));
+                };
+                let raw = u.doc.text(n).unwrap_or_default();
+                let byte = |i: i32| {
+                    raw.char_indices()
+                        .nth(i as usize)
+                        .map_or(raw.len(), |(offset, _)| offset)
+                };
+                let start = byte(a.min(b));
+                let quote = raw[start..byte(a.max(b))].to_owned();
+                let next = u.clone();
+                super::evidence::edit(
+                    &u.app,
+                    &w,
+                    super::evidence::Target::New(u.doc.clone(), n, start, quote),
+                    move || next.show(n, None, None),
+                );
+            });
+            add.set_widget_name("reader-highlight");
+            tools.append(&add);
+        }
+        let u = self.clone();
+        let matrix = button("Fichamento…", &["chip"], move || {
+            super::evidence::matrix(&u.app, vec![u.doc.edition()], String::new(), 0)
+        });
+        matrix.set_widget_name("reader-matrix");
+        tools.append(&matrix);
+        body.append(&tools);
     }
 }

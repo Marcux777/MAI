@@ -138,6 +138,10 @@ Escolha arquivos TXT e HTML em UTF-8 diretamente no seletor da biblioteca. Eles 
 
 A ferramenta `mai_search_text` exige `mai-mcp --allow-text` e, com a janela aberta, o sufixo `,text` no desktop, por exemplo `MAI_MCP=read,text mai-desktop`. A autorização permite enviar ao modelo trechos de todos os formatos indexados, inclusive PDF, que podem permanecer no histórico. A leitura direta de páginas continua dependendo de `--allow-pdf`. A busca retorna até 20 unidades por vez, com até 400 caracteres por trecho. Use `offset` para avançar. Remova as opções e reinicie para revogar.
 
+No leitor, selecione um trecho na aba **Texto** e escolha **Destacar seleção**. Escolha uma cor e um campo de análise, como método ou resultados. Abra **Fichamento** na ficha ou selecione várias obras na biblioteca para consultar os trechos e comentários em conjunto.
+
+Para comparar fichamentos de até 50 edições, `mai_evidence_matrix` exige `--allow-annotations` e o sufixo final `,annotations` na ponte. Essa permissão inclui trechos e comentários privados, mesmo após desvincular um arquivo, e pode expô-los ao modelo e ao histórico. Exclui notas livres. Com `--allow-text --allow-annotations` e `MAI_MCP=read,text,annotations`, o agente também pode registrar destaques pelo `mai_annotate` em arquivos indexados. Com essas opções, a sessão permite gravações sem confirmação individual. A MAI confere o trecho e identifica a autoria de IA. Para revogar, remova as opções e reinicie. Backups ficam sob seu controle até você apagá-los.
+
 ### Intercâmbio de referências
 
 Na **Biblioteca**, clique em **Importar referências…** e escolha CSL-JSON, RIS, BibTeX, BibLaTeX ou Zotero RDF (metadados). Confira na prévia os títulos, recusas e avisos. Ao confirmar, um conflito de DOI, ISBN, PMID ou chave impede a gravação daquela referência. Uma entrada sem identificador pode se repetir. O relatório final indica o resultado por linha.

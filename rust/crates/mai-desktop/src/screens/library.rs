@@ -318,6 +318,11 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> gtk::La
     });
     formats.set_widget_name("export-references");
     bar.append(&formats);
+    let next = app.clone();
+    bar.append(&button("Fichamento…", &["chip"], move || {
+        let ids = next.state.borrow().selection.ids();
+        super::evidence::matrix(&next, ids, String::new(), 0);
+    }));
     header.append(&bar);
     count
 }
