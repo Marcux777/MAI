@@ -7,10 +7,10 @@ use mai_app::{AppError, Library, ShelfChoice};
 use mai_desktop_core::Filter;
 
 use crate::app::App;
-use crate::widgets::{hbox, label, vbox};
+use crate::widgets::{close_on_escape, hbox, label, vbox};
 
 pub(super) fn open(app: &Rc<App>) {
-    load(app, None, manager);
+    load(app, None, |app, choices| manager(app, choices, None));
 }
 
 pub(super) fn for_book(app: &Rc<App>, edition_id: i64) {
@@ -19,7 +19,7 @@ pub(super) fn for_book(app: &Rc<App>, edition_id: i64) {
 
 fn load(app: &Rc<App>, edition_id: Option<i64>, show: impl FnOnce(&Rc<App>, Vec<ShelfChoice>) + 'static) {
     let Some(library) = app.library() else { return };
-    let window = modal(app, if edition_id.is_some() { "Estantes deste livro" } else { "Estantes personalizadas" });
+    let window = modal(app, if edition_id.is_some() { "Estantes deste item" } else { "Estantes personalizadas" });
     window.set_child(Some(&label("Carregando estantes…", &["muted"])));
     window.present();
     let weak_window = window.downgrade();
@@ -40,6 +40,7 @@ fn modal(app: &App, title: &str) -> gtk::Window {
     let window = gtk::Window::builder().title(title).transient_for(app.window()).modal(true)
         .destroy_with_parent(true).default_width(510).build();
     window.add_css_class("mai");
+    close_on_escape(&window);
     window
 }
 
@@ -86,6 +87,11 @@ fn apply(
 fn dropdown(first: &str, choices: &[ShelfChoice], accessible: &str) -> gtk::DropDown {
     let labels: Vec<_> = std::iter::once(first).chain(choices.iter().map(|c| c.path.as_str())).collect();
     let menu = gtk::DropDown::from_strings(&labels);
+    if choices.len() > 6 {
+        menu.set_expression(Some(gtk::StringObject::this_expression("string")));
+        menu.set_enable_search(true);
+        menu.set_search_match_mode(gtk::StringFilterMatchMode::Substring);
+    }
     menu.set_hexpand(true);
     menu.update_property(&[gtk::accessible::Property::Label(accessible)]);
     menu
@@ -95,14 +101,30 @@ fn selection(menu: &gtk::DropDown, choices: &[ShelfChoice]) -> Option<i64> {
     choices.get((menu.selected() as usize).checked_sub(1)?).map(|shelf| shelf.id)
 }
 
-fn name_field(name: &'static str) -> gtk::Entry {
+fn name_field(name: &'static str, submit: &gtk::Button, error: &gtk::Label) -> gtk::Entry {
     let entry = gtk::Entry::builder().hexpand(true).max_length(120).placeholder_text("Nome da estante").build();
     entry.set_widget_name(name);
     entry.update_property(&[gtk::accessible::Property::Label("Nome da estante")]);
+    submit.set_sensitive(false);
+    let (action, message) = (submit.downgrade(), error.downgrade());
+    entry.connect_changed(move |entry| {
+        if let Some(submit) = action.upgrade() {
+            submit.set_sensitive(!entry.text().trim().is_empty());
+        }
+        if let Some(error) = message.upgrade() {
+            error.set_visible(false);
+        }
+    });
+    let action = submit.downgrade();
+    entry.connect_activate(move |_| {
+        if let Some(submit) = action.upgrade().filter(|button| button.is_sensitive()) {
+            submit.emit_clicked();
+        }
+    });
     entry
 }
 
-fn manager(app: &Rc<App>, choices: Vec<ShelfChoice>) {
+fn manager(app: &Rc<App>, choices: Vec<ShelfChoice>, return_to: Option<i64>) {
     let window = modal(app, "Estantes personalizadas");
     window.set_widget_name("shelf-manager");
     let column = padded();
@@ -111,22 +133,30 @@ fn manager(app: &Rc<App>, choices: Vec<ShelfChoice>) {
     let choices = Rc::new(choices);
 
     column.append(&label("Criar estante", &["h2"]));
-    let name = name_field("new-shelf-name");
     let parent = dropdown("Sem estante mãe", &choices, "Estante mãe");
     parent.set_widget_name("new-shelf-parent");
     let create = gtk::Button::with_label("Criar");
+    let name = name_field("new-shelf-name", &create, &error);
     create.set_widget_name("create-shelf");
     let row = hbox(8);
     row.append(&name);
     row.append(&create);
     column.append(&row);
-    column.append(&parent);
+    if !choices.is_empty() {
+        column.append(&parent);
+    }
     let (weak_app, weak_window, weak_error, options) = (Rc::downgrade(app), window.downgrade(), error.downgrade(), Rc::clone(&choices));
     create.connect_clicked(move |_| {
         let (Some(app), Some(window), Some(error)) = (weak_app.upgrade(), weak_window.upgrade(), weak_error.upgrade()) else { return };
         let parent_id = selection(&parent, &options);
         let name = name.text().to_string();
-        apply(&app, &window, &error, move |lib| lib.create_shelf(&name, parent_id), open);
+        apply(&app, &window, &error, move |lib| lib.create_shelf(&name, parent_id), move |app| {
+            if let Some(id) = return_to {
+                for_book(app, id);
+            } else {
+                open(app);
+            }
+        });
     });
 
     if !choices.is_empty() {
@@ -135,8 +165,8 @@ fn manager(app: &Rc<App>, choices: Vec<ShelfChoice>) {
         let existing = dropdown("Escolha uma estante", &choices, "Estante para editar");
         existing.set_widget_name("edit-shelf-selection");
         column.append(&existing);
-        let name = name_field("rename-shelf-name");
         let rename = gtk::Button::with_label("Renomear");
+        let name = name_field("rename-shelf-name", &rename, &error);
         rename.set_widget_name("rename-shelf");
         let delete = gtk::Button::with_label("Excluir…");
         delete.set_widget_name("delete-shelf");
@@ -146,6 +176,13 @@ fn manager(app: &Rc<App>, choices: Vec<ShelfChoice>) {
         row.append(&delete);
         row.set_sensitive(false);
         column.append(&row);
+        let (menu, action, options) = (existing.downgrade(), rename.downgrade(), choices.clone());
+        name.connect_changed(move |entry| {
+            let (Some(menu), Some(action)) = (menu.upgrade(), action.upgrade()) else { return };
+            let original = menu.selected().checked_sub(1).and_then(|i| options.get(i as usize));
+            let text = entry.text();
+            action.set_sensitive(!text.trim().is_empty() && original.is_some_and(|s| s.name != text.trim()));
+        });
         let (weak_row, weak_name, options) = (row.downgrade(), name.downgrade(), Rc::clone(&choices));
         existing.connect_selected_notify(move |menu| {
             let option = menu.selected().checked_sub(1).and_then(|index| options.get(index as usize));
@@ -196,13 +233,13 @@ fn confirm_delete(app: &Rc<App>, window: &gtk::Window, error: &gtk::Label, shelf
 
 fn membership(app: &Rc<App>, edition_id: i64, choices: Vec<ShelfChoice>) {
     if choices.is_empty() {
-        open(app);
+        manager(app, choices, Some(edition_id));
         return;
     }
-    let window = modal(app, "Estantes deste livro");
+    let window = modal(app, "Estantes deste item");
     window.set_widget_name("shelf-membership");
     let column = padded();
-    column.append(&label("Marque as estantes deste livro", &["h2"]));
+    column.append(&label("Marque as estantes deste item", &["h2"]));
     let options = vbox(4);
     let checks: Vec<_> = choices.into_iter().map(|shelf| {
         let check = gtk::CheckButton::with_label(&shelf.path);
@@ -220,6 +257,16 @@ fn membership(app: &Rc<App>, edition_id: i64, choices: Vec<ShelfChoice>) {
     save.set_widget_name("save-book-shelves");
     save.add_css_class("primary");
     save.set_halign(gtk::Align::End);
+    save.set_sensitive(false);
+    let checks = Rc::new(checks);
+    for (_, _, check) in checks.iter() {
+        let (items, action) = (Rc::downgrade(&checks), save.downgrade());
+        check.connect_toggled(move |_| {
+            if let (Some(items), Some(action)) = (items.upgrade(), action.upgrade()) {
+                action.set_sensitive(items.iter().any(|(_, old, check)| *old != check.is_active()));
+            }
+        });
+    }
     column.append(&save);
     let (weak_app, weak_window, weak_error) = (Rc::downgrade(app), window.downgrade(), error.downgrade());
     save.connect_clicked(move |_| {

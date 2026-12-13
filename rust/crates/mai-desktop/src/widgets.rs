@@ -56,7 +56,7 @@ pub fn close_on_escape(window: &gtk::Window) {
     let weak = window.downgrade();
     keys.connect_key_pressed(move |_, key, _, _| {
         if key == gdk::Key::Escape {
-            if let Some(window) = weak.upgrade() {
+            if let Some(window) = weak.upgrade().filter(|w| w.is_deletable()) {
                 window.close();
             }
             return glib::Propagation::Stop;
