@@ -144,6 +144,8 @@ No leitor, selecione um trecho na aba **Texto** e escolha **Destacar seleção**
 
 Em **Fichamento**, use **Relacionar** para indicar se a fonte cita, contesta, usa, melhora ou reproduz outra obra. Em **Referências e relações**, a ficha mostra vínculos recebidos e enviados no acervo. Excluir a evidência exclui também os vínculos dela.
 
+Em **Referências e relações → Trabalhos semelhantes**, a MAI compara título, palavras-chave e resumo no próprio computador. O modelo RI-256 aprende associações do vocabulário local. Um acervo pequeno ou com fichas incompletas pode gerar poucos resultados ou coincidências. Limites de 10.000 edições ativas e 100.000 termos. O agente usa `mai_similar` com acesso à ficha completa.
+
 Para comparar fichamentos de até 50 edições, `mai_evidence_matrix` exige `--allow-annotations` e o sufixo final `,annotations` na ponte. Essa permissão inclui trechos e comentários privados, mesmo após desvincular um arquivo, e pode expô-los ao modelo e ao histórico. Exclui notas livres. Com `--allow-text --allow-annotations` e `MAI_MCP=read,text,annotations`, o agente também pode registrar destaques pelo `mai_annotate` em arquivos indexados. Com essas opções, a sessão permite gravações sem confirmação individual. A MAI confere o trecho e identifica a autoria de IA. Para revogar, remova as opções e reinicie. Backups ficam sob seu controle até você apagá-los.
 
 ### Intercâmbio de referências

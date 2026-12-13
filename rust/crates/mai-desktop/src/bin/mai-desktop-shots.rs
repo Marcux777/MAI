@@ -628,7 +628,10 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
         click(&matrix,"matrix-link")?;click(&window("relation-window")?,"relation-save")?;
         let graph=window("graph-window")?;
         if find(graph.upcast_ref(),"graph-edge").is_none(){return Err("relação não encontrada".into())}
-        capture(&graph,&out.join("relacoes.png"))?;graph.close();settle()?;
+        capture(&graph,&out.join("relacoes.png"))?;
+        click(&graph,"similar-open")?;let related=window("similar-window")?;
+        if find(related.upcast_ref(),"similar-ready").is_none(){return Err("similaridade indisponível".into())}
+        capture(&related,&out.join("semelhantes.png"))?;related.close();graph.close();settle()?;
         click(&reader,"reader-ocr")?;
         capture(&reader,&out.join("ocr.png"))?;
         let text=find(reader.upcast_ref(),"reader-text").and_then(|l|l.downcast::<gtk::Label>().ok()).ok_or("texto ausente")?;

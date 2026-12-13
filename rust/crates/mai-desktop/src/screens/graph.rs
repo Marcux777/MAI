@@ -193,6 +193,14 @@ pub(super) fn open(app: &Rc<App>, id: i64, offset: usize) {
                 .build(),
         );
         let nav = hbox(8);
+        let (weak, next) = (w.downgrade(), a.clone());
+        let related = button("Trabalhos semelhantes…", &[], move || {
+            if let Some(parent) = weak.upgrade() {
+                similar(&next, &parent, id)
+            }
+        });
+        related.set_widget_name("similar-open");
+        nav.append(&related);
         for (name, visible, start) in [
             ("Anterior", offset > 0, offset.saturating_sub(20)),
             ("Próxima", count == 20, offset + 20),
@@ -211,5 +219,84 @@ pub(super) fn open(app: &Rc<App>, id: i64, offset: usize) {
         rows.set_focusable(true);
         rows.grab_focus();
         w.present();
+    });
+}
+
+fn similar(app: &Rc<App>, parent: &gtk::Window, id: i64) {
+    let Some(lib) = app.library() else { return };
+    let (w, body) = dialog(parent, "Trabalhos semelhantes");
+    w.set_widget_name("similar-window");
+    w.set_default_height(480);
+    let info = label("Comparando referências locais…", &["muted"]);
+    body.append(&info);
+    let rows = vbox(10);
+    body.append(
+        &gtk::ScrolledWindow::builder()
+            .vexpand(true)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&rows)
+            .build(),
+    );
+    w.present();
+    let a = app.clone();
+    let parent = parent.downgrade();
+    app.background(async move {
+        let source = lib.clone();
+        let result = gio::spawn_blocking(move || source.similar(id)).await;
+        if !w.is_visible() || !a.library().is_some_and(|v| Arc::ptr_eq(&v, &lib)) {
+            w.close();
+            return;
+        }
+        let result = match result {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => return info.set_text(&e.message()),
+            Err(_) => return info.set_text("Não foi possível comparar as obras."),
+        };
+        let describe = |fields: &[&str]| {
+            fields
+                .iter()
+                .map(|f| match *f {
+                    "title" => "título",
+                    "keyword" => "palavras-chave",
+                    _ => "resumo",
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        info.set_text(&format!(
+            "{} · Consulta por {}. A similaridade depende do acervo e não comprova uma citação.",
+            result.model,
+            describe(&result.fields)
+        ));
+        info.set_widget_name("similar-ready");
+        if result.neighbors.is_empty() {
+            rows.append(&label(
+                "Nenhuma edição atingiu a similaridade mínima de 0,25.",
+                &[],
+            ))
+        }
+        for r in result.neighbors {
+            rows.append(&label(
+                &format!("#{} · {}", r.edition_id, r.title),
+                &["strong"],
+            ));
+            let line = hbox(8);
+            let score = label(
+                &format!("Cosseno {:.2} · {}", r.score, describe(&r.fields)),
+                &["muted"],
+            );
+            score.set_hexpand(true);
+            line.append(&score);
+            let (a, parent, lib) = (a.clone(), parent.clone(), lib.clone());
+            line.append(&button("Abrir ficha", &["chip"], move || {
+                if let Some(w) = parent.upgrade() {
+                    w.close();
+                }
+                if a.library().is_some_and(|v| Arc::ptr_eq(&v, &lib)) {
+                    a.go(mai_desktop_core::Screen::Book(r.edition_id))
+                }
+            }));
+            rows.append(&line);
+        }
     });
 }
