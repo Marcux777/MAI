@@ -43,7 +43,7 @@ fn load(app: &Rc<App>, edition: i64, id: i64, target: Option<u32>, note: Option<
         let window = a
             .reader
             .upgrade()
-            .filter(|w| w.is_visible())
+            .filter(|w| w.is_visible() || a.resume_reader.is_visible())
             .unwrap_or_else(|| {
                 let w = gtk::Window::builder()
                     .title("Leitor da MAI")
@@ -108,6 +108,7 @@ fn load(app: &Rc<App>, edition: i64, id: i64, target: Option<u32>, note: Option<
         tabs.set_menu_label_text(&page, &doc.title);
         tabs.set_current_page(Some(pos));
         refresh_tabs(&tabs);
+        a.resume_reader.set_visible(false);
         window.present();
         let unit = target.unwrap_or(doc.position);
         let session = Rc::new(Session {

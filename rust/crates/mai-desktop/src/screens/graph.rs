@@ -1,6 +1,6 @@
 use crate::{
     app::App,
-    widgets::{button, hbox, label, vbox},
+    widgets::{button, close_on_escape, hbox, label, text_menu, vbox},
 };
 use gtk::{gio, prelude::*};
 use gtk4 as gtk;
@@ -14,6 +14,8 @@ fn dialog(parent: &gtk::Window, title: &str) -> (gtk::Window, gtk::Box) {
         .title(title)
         .default_width(680)
         .build();
+    w.add_css_class("mai");
+    close_on_escape(&w);
     let body = vbox(12);
     body.set_margin_top(18);
     body.set_margin_bottom(18);
@@ -31,16 +33,7 @@ pub(super) fn link(app: &Rc<App>, parent: &gtk::Window, note: Annotation) {
         .books
         .iter()
         .filter(|b| b.id != note.edition_id)
-        .map(|b| {
-            (
-                b.id,
-                format!(
-                    "#{} · {}",
-                    b.id,
-                    b.title.chars().take(62).collect::<String>()
-                ),
-            )
-        })
+        .map(|b| (b.id, format!("#{} · {}", b.id, b.title)))
         .collect();
     let (w, body) = dialog(parent, "Relacionar com outra obra");
     w.set_widget_name("relation-window");
@@ -58,12 +51,23 @@ pub(super) fn link(app: &Rc<App>, parent: &gtk::Window, note: Annotation) {
         return;
     }
     let kind = gtk::DropDown::from_strings(&KINDS);
+    kind.update_property(&[gtk::accessible::Property::Label("Tipo de relação")]);
     body.append(&kind);
-    let target =
-        gtk::DropDown::from_strings(&entries.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>());
-    target.set_enable_search(true);
+    let target = text_menu(
+        &entries.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>(),
+        true,
+    );
+    target.set_widget_name("relation-target");
+    target.update_property(&[gtk::accessible::Property::Label("Obra relacionada")]);
+    target.set_tooltip_text(Some("Pesquise por título ou número da obra"));
     body.append(&target);
     let error = label("", &["error"]);
+    error.set_visible(false);
+    error.connect_label_notify(|label| label.set_visible(!label.text().is_empty()));
+    for menu in [&kind, &target] {
+        let message = error.clone();
+        menu.connect_selected_notify(move |_| message.set_text(""));
+    }
     body.append(&error);
     let weak = w.downgrade();
     let next = app.clone();
@@ -76,6 +80,9 @@ pub(super) fn link(app: &Rc<App>, parent: &gtk::Window, note: Annotation) {
         ) else {
             return;
         };
+        if !w.is_visible() || !w.is_sensitive() {
+            return;
+        }
         if !next.library().is_some_and(|v| Arc::ptr_eq(&v, &lib)) {
             w.close();
             return;
@@ -92,18 +99,26 @@ pub(super) fn link(app: &Rc<App>, parent: &gtk::Window, note: Annotation) {
         w.set_sensitive(false);
         w.set_deletable(false);
         next.background(async move {
+            let expected = lib.clone();
             let result =
                 gio::spawn_blocking(move || lib.link_evidence(source, dest, &id, kind, false))
                     .await;
+            if !w.is_visible() || !a.library().is_some_and(|v| Arc::ptr_eq(&v, &expected)) {
+                w.close();
+                return;
+            }
             w.set_sensitive(true);
             w.set_deletable(true);
             match result {
                 Ok(Ok(())) => {
                     w.close();
-                    if let Some(parent) = p.upgrade() {
-                        parent.close()
+                    if let Some(matrix) = p.upgrade() {
+                        let parent = matrix.transient_for();
+                        matrix.close();
+                        if let Some(parent) = parent {
+                            open_in(&a, &parent, source, 0);
+                        }
                     }
-                    open(&a, source, 0)
                 }
                 Ok(Err(e)) => error.set_text(&e.message()),
                 Err(_) => error.set_text("Falha ao vincular."),
@@ -115,7 +130,25 @@ pub(super) fn link(app: &Rc<App>, parent: &gtk::Window, note: Annotation) {
     w.present();
 }
 pub(super) fn open(app: &Rc<App>, id: i64, offset: usize) {
+    open_in(app, app.window(), id, offset)
+}
+
+fn visit(app: &Rc<App>, graph: &gtk::Window, id: i64) {
+    let parent = graph.transient_for();
+    graph.close();
+    if let Some(reader) = parent.filter(|w| w != app.window()) {
+        // A janela do leitor sempre fica à frente da principal. Preserve as abas para a volta.
+        reader.set_visible(false);
+        app.resume_reader.set_tooltip_text(reader.title().as_deref());
+        app.resume_reader.set_visible(true);
+    }
+    app.go(mai_desktop_core::Screen::Book(id));
+    app.window().present();
+}
+
+fn open_in(app: &Rc<App>, parent: &gtk::Window, id: i64, offset: usize) {
     let Some(lib) = app.library() else { return };
+    let parent = parent.downgrade();
     let a = app.clone();
     app.background(async move {
         let source = lib.clone();
@@ -131,7 +164,10 @@ pub(super) fn open(app: &Rc<App>, id: i64, offset: usize) {
             Ok(Err(e)) => return a.fail(e.message()),
             Err(_) => return a.fail("Falha ao abrir relações.".into()),
         };
-        let (w, body) = dialog(a.window(), "Referências e relações locais");
+        let Some(parent) = parent.upgrade().filter(|w| w.is_visible()) else {
+            return;
+        };
+        let (w, body) = dialog(&parent, "Referências e relações locais");
         w.set_widget_name("graph-window");
         w.set_default_height(500);
         body.append(&label(&title, &["strong"]));
@@ -140,6 +176,7 @@ pub(super) fn open(app: &Rc<App>, id: i64, offset: usize) {
             &["muted"],
         ));
         let rows = vbox(12);
+        rows.set_margin_end(10);
         let count = edges.len();
         if edges.is_empty() {
             rows.append(&label("Nenhuma relação nesta página.", &[]))
@@ -174,13 +211,20 @@ pub(super) fn open(app: &Rc<App>, id: i64, offset: usize) {
             );
             info.set_hexpand(true);
             line.append(&info);
-            let (weak, a) = (w.downgrade(), a.clone());
-            let visit = button("Abrir outra ficha", &["chip"], move || {
-                if let Some(w) = weak.upgrade() {
-                    w.close();
-                    a.go(mai_desktop_core::Screen::Book(dest))
+            let (weak, a, source) = (w.downgrade(), a.clone(), lib.clone());
+            let visit = button("Abrir ficha", &["chip"], move || {
+                if let Some(w) = weak
+                    .upgrade()
+                    .filter(|_| a.library().is_some_and(|v| Arc::ptr_eq(&v, &source)))
+                {
+                    visit(&a, &w, dest);
                 }
             });
+            visit.set_widget_name("graph-visit");
+            visit.update_property(&[gtk::accessible::Property::Label(&format!(
+                "Abrir ficha de {}",
+                edge.title
+            ))]);
             line.append(&visit);
             rows.append(&line);
             rows.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -206,11 +250,11 @@ pub(super) fn open(app: &Rc<App>, id: i64, offset: usize) {
             ("Próxima", count == 20, offset + 20),
         ] {
             if visible {
-                let (weak, a) = (w.downgrade(), a.clone());
+                let (weak, a, parent) = (w.downgrade(), a.clone(), parent.clone());
                 nav.append(&button(name, &[], move || {
                     if let Some(w) = weak.upgrade() {
                         w.close();
-                        open(&a, id, start)
+                        open_in(&a, &parent, id, start)
                     }
                 }))
             }
@@ -289,11 +333,10 @@ fn similar(app: &Rc<App>, parent: &gtk::Window, id: i64) {
             line.append(&score);
             let (a, parent, lib) = (a.clone(), parent.clone(), lib.clone());
             line.append(&button("Abrir ficha", &["chip"], move || {
-                if let Some(w) = parent.upgrade() {
-                    w.close();
-                }
                 if a.library().is_some_and(|v| Arc::ptr_eq(&v, &lib)) {
-                    a.go(mai_desktop_core::Screen::Book(r.edition_id))
+                    if let Some(w) = parent.upgrade() {
+                        visit(&a, &w, r.edition_id);
+                    }
                 }
             }));
             rows.append(&line);

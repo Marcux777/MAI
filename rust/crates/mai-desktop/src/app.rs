@@ -120,6 +120,7 @@ pub struct App {
     pub(crate) environment: Environment,
     pub(crate) window: gtk::Window,
     pub(crate) reader: glib::WeakRef<gtk::Window>,
+    pub(crate) resume_reader: gtk::Button,
     pub(crate) note_editor: glib::WeakRef<gtk::Window>,
     pub(crate) state: RefCell<State>,
     css: gtk::CssProvider,
@@ -228,8 +229,15 @@ impl App {
         let content = vbox(0);
         content.set_vexpand(true);
         let status = vbox(0);
+        let resume_reader = gtk::Button::with_label("Voltar ao leitor");
+        resume_reader.set_widget_name("resume-reader");
+        resume_reader.set_visible(false);
+        resume_reader.set_halign(gtk::Align::Center);
+        resume_reader.set_margin_top(6);
+        resume_reader.set_margin_bottom(6);
         root.append(&topbar);
         root.append(&content);
+        root.append(&resume_reader);
         root.append(&status);
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(&root));
@@ -241,6 +249,7 @@ impl App {
             environment,
             window,
             reader: glib::WeakRef::new(),
+            resume_reader,
             note_editor: glib::WeakRef::new(),
             state: RefCell::new(State {
                 config,
@@ -319,6 +328,13 @@ impl App {
     }
 
     fn connect(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.resume_reader.connect_clicked(move |button| {
+            button.set_visible(false);
+            if let Some(reader) = weak.upgrade().and_then(|a| a.reader.upgrade()) {
+                reader.present();
+            }
+        });
         if (self.environment.lookup)("MAI_MCP").is_some() {
             let weak = Rc::downgrade(self);
             glib::timeout_add_local(Duration::from_millis(350), move || {
@@ -485,6 +501,13 @@ impl App {
         }
     }
 
+    fn close_reader(&self) {
+        self.resume_reader.set_visible(false);
+        if let Some(reader) = self.reader.upgrade() {
+            reader.close();
+        }
+    }
+
     /// Abre ou cria fora da thread da interface e passa a usar o resultado.
     fn acquire(
         self: &Rc<Self>,
@@ -503,7 +526,7 @@ impl App {
                 run.cancel();
             }
             state.bridge = None;
-            if let Some(reader) = self.reader.upgrade() { reader.close(); }
+            self.close_reader();
             state.library = None;
             state.snapshot = None;
             state.detail = None;
@@ -586,7 +609,7 @@ impl App {
             let mut state = self.state.borrow_mut();
             state.config.library = Some(library.config().clone());
             state.bridge = None;
-            if let Some(reader) = self.reader.upgrade() { reader.close(); }
+            self.close_reader();
             state.library = Some(Arc::new(library));
             state.chooser = Chooser::default();
             state.screen = Screen::Home;
@@ -646,7 +669,7 @@ impl App {
                     run.cancel();
                 }
                 state.bridge = None;
-                if let Some(reader) = self.reader.upgrade() { reader.close(); }
+                self.close_reader();
                 state.library = None;
                 state.snapshot = None;
                 state.detail = None;

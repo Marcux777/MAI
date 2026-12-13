@@ -978,11 +978,27 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
         let matrix = window("matrix-window")?;
         click(&matrix,"matrix-link")?;click(&window("relation-window")?,"relation-save")?;
         let graph=window("graph-window")?;
+        if graph.transient_for().as_ref() != Some(&reader) {
+            return Err("relações sem vínculo com o leitor".into());
+        }
         if find(graph.upcast_ref(),"graph-edge").is_none(){return Err("relação não encontrada".into())}
         capture(&graph,&out.join("relacoes.png"))?;
         click(&graph,"similar-open")?;let related=window("similar-window")?;
         if find(related.upcast_ref(),"similar-ready").is_none(){return Err("similaridade indisponível".into())}
-        capture(&related,&out.join("semelhantes.png"))?;related.close();graph.close();settle()?;
+        capture(&related,&out.join("semelhantes.png"))?;
+        related.close();
+        settle()?;
+        click(&graph, "graph-visit")?;
+        let back = find(app.window().upcast_ref(), "resume-reader").ok_or("retorno ausente")?;
+        if reader.is_visible() || graph.is_visible() || !back.is_mapped()
+            || find(app.window().upcast_ref(), "screen-book").is_none() {
+            return Err("leitor sobre a ficha relacionada ou sem retorno".into());
+        }
+        click(app.window(), "resume-reader")?;
+        if !reader.is_visible() || back.is_visible() || !content("reader-text")?.is_mapped() {
+            return Err("a volta à leitura não preservou a aba".into());
+        }
+        println!("PASS relação, sugestão, visita à ficha e retorno ao leitor");
         click(&reader,"reader-ocr")?;
         capture(&reader,&out.join("ocr.png"))?;
         let text = content("reader-ocr-text")?;
