@@ -19,7 +19,8 @@ fn choice(
     column.append(&label(title, &["strong", "small"]));
     let mut names = vec!["Todos"];
     names.extend(options.iter().map(String::as_str));
-    let dropdown = gtk::DropDown::from_strings(&names);
+    let dropdown = widgets::text_menu(&names, options.len() > 6);
+    dropdown.update_property(&[gtk::accessible::Property::Label(title)]);
     let selected = current
         .and_then(|c| options.iter().position(|o| *o == c))
         .map_or(0, |i| i as u32 + 1);

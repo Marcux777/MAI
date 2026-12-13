@@ -42,6 +42,42 @@ pub fn tag(text: &str, classes: &[&str]) -> gtk::Label {
     classed(tag, classes)
 }
 
+/// Nomes do acervo podem ocupar várias linhas na lista, mas o botão precisa caber na barra.
+pub fn text_menu(values: &[&str], searchable: bool) -> gtk::DropDown {
+    let menu = gtk::DropDown::from_strings(values);
+    // Definir a expressão reinstala a fábrica padrão do GTK. Personalize as linhas depois.
+    if searchable {
+        menu.set_expression(Some(gtk::StringObject::this_expression("string")));
+        menu.set_enable_search(true);
+        menu.set_search_match_mode(gtk::StringFilterMatchMode::Substring);
+    }
+    for popup in [false, true] {
+        let factory = gtk::SignalListItemFactory::new();
+        factory.connect_bind(move |_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+            let Some(value) = item.item().and_downcast::<gtk::StringObject>() else { return };
+            let name = value.string();
+            let text = label(&name, &[]);
+            if popup {
+                text.set_width_chars(44);
+                text.set_max_width_chars(48);
+            } else {
+                text.set_wrap(false);
+                text.set_max_width_chars(30);
+                text.set_ellipsize(pango::EllipsizeMode::End);
+                text.set_tooltip_text(Some(&name));
+            }
+            item.set_child(Some(&text));
+        });
+        if popup {
+            menu.set_list_factory(Some(&factory));
+        } else {
+            menu.set_factory(Some(&factory));
+        }
+    }
+    menu
+}
+
 pub fn button(text: &str, classes: &[&str], clicked: impl Fn() + 'static) -> gtk::Button {
     let button = gtk::Button::with_label(text);
     button.set_valign(gtk::Align::Center);

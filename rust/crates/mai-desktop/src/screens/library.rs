@@ -52,11 +52,8 @@ fn library_filter(app: &Rc<App>, snapshot: &Snapshot, current: &Filter) -> gtk::
     if !choices.iter().any(|(f, _)| f == current) {
         choices.push((current.clone(), "Filtro sem itens (0)".into()));
     }
-    let menu = gtk::DropDown::from_strings(&choices.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>());
+    let menu = widgets::text_menu(&choices.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>(), true);
     menu.set_widget_name("library-filter");
-    menu.set_expression(Some(gtk::StringObject::this_expression("string")));
-    menu.set_enable_search(true);
-    menu.set_search_match_mode(gtk::StringFilterMatchMode::Substring);
     menu.set_hexpand(true);
     menu.update_property(&[gtk::accessible::Property::Label("Filtrar por status, tipo, estante ou etiqueta")]);
     menu.set_tooltip_text(Some("Pesquise por status, tipo, estante ou etiqueta"));

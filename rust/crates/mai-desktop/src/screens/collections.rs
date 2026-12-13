@@ -86,12 +86,7 @@ fn apply(
 
 fn dropdown(first: &str, choices: &[ShelfChoice], accessible: &str) -> gtk::DropDown {
     let labels: Vec<_> = std::iter::once(first).chain(choices.iter().map(|c| c.path.as_str())).collect();
-    let menu = gtk::DropDown::from_strings(&labels);
-    if choices.len() > 6 {
-        menu.set_expression(Some(gtk::StringObject::this_expression("string")));
-        menu.set_enable_search(true);
-        menu.set_search_match_mode(gtk::StringFilterMatchMode::Substring);
-    }
+    let menu = crate::widgets::text_menu(&labels, choices.len() > 6);
     menu.set_hexpand(true);
     menu.update_property(&[gtk::accessible::Property::Label(accessible)]);
     menu
@@ -102,7 +97,8 @@ fn selection(menu: &gtk::DropDown, choices: &[ShelfChoice]) -> Option<i64> {
 }
 
 fn name_field(name: &'static str, submit: &gtk::Button, error: &gtk::Label) -> gtk::Entry {
-    let entry = gtk::Entry::builder().hexpand(true).max_length(120).placeholder_text("Nome da estante").build();
+    // Um nome já gravado pode ter mais de 120 caracteres. Cortá-lo ativaria “Renomear” sem edição.
+    let entry = gtk::Entry::builder().hexpand(true).placeholder_text("Nome da estante").build();
     entry.set_widget_name(name);
     entry.update_property(&[gtk::accessible::Property::Label("Nome da estante")]);
     submit.set_sensitive(false);
