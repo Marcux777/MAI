@@ -40,7 +40,7 @@ impl Field {
     fn build(key: &str, value: &str) -> (gtk::Widget, Self) {
         if key == "type" {
             let names = CSL_TYPES.map(|t| format!("{} ({t})", type_label(t)));
-            let select = gtk::DropDown::from_strings(&names.each_ref().map(String::as_str));
+            let select = crate::widgets::text_menu(&names.each_ref().map(String::as_str), true);
             select.set_selected(CSL_TYPES.iter().position(|t| *t == value).unwrap_or(0) as u32);
             return (select.clone().upcast(), Self::Kind(select));
         }
@@ -92,9 +92,10 @@ fn present(app: &Rc<App>, library: Arc<mai_app::Library>, card: Card) {
         .modal(true)
         .destroy_with_parent(true)
         .default_width(690)
-        .default_height(710)
+        .default_height(650)
         .build();
     window.set_widget_name("reference-window");
+    window.add_css_class("mai");
     let frame = vbox(14);
     frame.set_margin_top(16);
     frame.set_margin_bottom(16);
@@ -168,22 +169,44 @@ fn present(app: &Rc<App>, library: Arc<mai_app::Library>, card: Card) {
     let actions = hbox(8);
     actions.set_halign(gtk::Align::End);
     let weak = window.downgrade();
-    actions.append(&button("Cancelar", &[], move || {
+    let cancel = button("Cancelar", &[], move || {
         if let Some(w) = weak.upgrade() {
             w.close()
         }
-    }));
-    let weak = window.downgrade();
-    let app = Rc::downgrade(app);
-    let save = button("Salvar referência", &["primary"], move || {
-        let (Some(window), Some(app)) = (weak.upgrade(), app.upgrade()) else {
-            return;
+    });
+    cancel.set_widget_name("reference-cancel");
+    actions.append(&cancel);
+    let save = gtk::Button::with_label("Salvar referência");
+    save.add_css_class("primary");
+    let controls = Rc::new(controls);
+    let card = Rc::new(card);
+    let draft = super::draft::Draft::new(&window, &save, false, {
+        let (fields, card) = (controls.clone(), card.clone());
+        move || {
+            fields
+                .iter()
+                .any(|(key, widget)| card.fields[*key] != widget.value())
+        }
+    });
+    for (_, field) in controls.iter() {
+        match field {
+            Field::Text(entry) => entry.connect_changed(draft.listener()),
+            Field::Names(buffer) => buffer.connect_changed(draft.listener()),
+            Field::Kind(select) => select.connect_selected_notify(draft.listener()),
         };
+    }
+    let app = Rc::downgrade(app);
+    save.connect_clicked(move |_| {
+        let Some(app) = app.upgrade() else { return };
+        if !draft.begin() {
+            return;
+        }
         if !app
             .library()
             .is_some_and(|current| Arc::ptr_eq(&current, &library))
         {
-            feedback.set_text("O acervo mudou. Reabra a ficha.");
+            draft.finish(false);
+            feedback.set_text("O acervo mudou. Copie suas alterações antes de fechar.");
             feedback.set_visible(true);
             return;
         }
@@ -194,28 +217,27 @@ fn present(app: &Rc<App>, library: Arc<mai_app::Library>, card: Card) {
                 (card.fields[*key] != text).then(|| (key.to_string(), text))
             })
             .collect();
-        if patch.is_empty() {
-            window.close();
-            return;
-        }
         let (id, revision, lib) = (card.edition_id, card.revision.clone(), library.clone());
-        window.set_sensitive(false);
-        window.set_deletable(false);
-        let (next, error) = (Rc::clone(&app), feedback.clone());
+        let (next, error, draft) = (Rc::clone(&app), feedback.clone(), draft.clone());
+        let source = lib.clone();
         app.background(async move {
             let result =
                 gio::spawn_blocking(move || lib.edit_bibliography(id, &revision, &patch)).await;
-            window.set_sensitive(true);
-            window.set_deletable(true);
             let message = match result {
                 Ok(Ok(_)) => {
-                    window.close();
-                    next.refresh();
+                    draft.finish(true);
+                    if next
+                        .library()
+                        .is_some_and(|current| Arc::ptr_eq(&current, &source))
+                    {
+                        next.refresh();
+                    }
                     return;
                 }
                 Ok(Err(e)) => e.message(),
                 Err(_) => "Falha interna ao salvar a referência.".into(),
             };
+            draft.finish(false);
             error.set_text(&message);
             error.set_visible(true);
         });

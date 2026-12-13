@@ -361,7 +361,8 @@ impl App {
         });
         self.window.add_controller(drop);
         let weak = Rc::downgrade(self);
-        self.window.connect_close_request(move |_| match weak.upgrade() {
+        self.window.connect_close_request(move |window| match weak.upgrade() {
+            Some(_) if screens::draft::blocks_close(window) => glib::Propagation::Stop,
             // A janela de notas é modal. Fechar o pai destruiria também um rascunho ou uma confirmação.
             Some(app) if app.note_editor.upgrade().is_some_and(|w| w.is_visible()) => {
                 glib::Propagation::Stop

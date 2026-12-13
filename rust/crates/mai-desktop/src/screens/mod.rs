@@ -9,6 +9,7 @@ mod collections;
 pub(crate) mod cover;
 mod data;
 mod discover;
+pub(crate) mod draft;
 mod fulltext;
 mod home;
 mod insights;

@@ -55,6 +55,7 @@ fn load(app: &Rc<App>, edition: i64, id: i64, target: Option<u32>, note: Option<
                 w.add_css_class("mai");
                 w.add_css_class("reader");
                 w.set_widget_name("reader-window");
+                super::draft::protect_parent(&w);
                 let tabs = gtk::Notebook::builder().scrollable(true).build();
                 w.set_child(Some(&tabs));
                 a.reader.set(Some(&w));

@@ -71,6 +71,7 @@ pub(super) fn edit(app: &Rc<App>, parent: &gtk::Window, target: Target, done: im
     let color = gtk::DropDown::from_strings(&["Amarelo", "Verde", "Azul", "Rosa"]);
     let field = gtk::DropDown::from_strings(&FIELDS);
     color.update_property(&[gtk::accessible::Property::Label("Cor do destaque")]);
+    color.set_widget_name("highlight-color");
     field.update_property(&[gtk::accessible::Property::Label("Campo de análise")]);
     field.set_widget_name("highlight-field");
     let comment = gtk::TextView::builder()
@@ -117,16 +118,39 @@ pub(super) fn edit(app: &Rc<App>, parent: &gtk::Window, target: Target, done: im
             .build(),
     );
     let error = label("", &["error"]);
+    error.set_widget_name("highlight-error");
     error.set_visible(false);
     error.connect_label_notify(|label| label.set_visible(!label.text().is_empty()));
     body.append(&error);
-    let weak = w.downgrade();
+    let save = gtk::Button::with_label("Salvar destaque");
+    save.add_css_class("primary");
+    let buffer = comment.buffer();
+    let fresh = matches!(&target, Target::New(..));
+    let draft = super::draft::Draft::new(&w, &save, fresh, {
+        let (color, field, buffer) = (color.clone(), field.clone(), buffer.clone());
+        let original = (
+            color.selected(),
+            field.selected(),
+            buffer.text(&buffer.start_iter(), &buffer.end_iter(), true),
+        );
+        move || {
+            color.selected() != original.0
+                || (fresh && field.selected() != original.1)
+                || buffer.text(&buffer.start_iter(), &buffer.end_iter(), true) != original.2
+        }
+    });
+    color.connect_selected_notify(draft.listener());
+    field.connect_selected_notify(draft.listener());
+    buffer.connect_changed(draft.listener());
     let a = app.clone();
     let done = Rc::new(done);
-    let save = button("Salvar", &["primary"], move || {
-        let Some(w) = weak.upgrade() else { return };
+    save.connect_clicked(move |_| {
+        if !draft.begin() {
+            return;
+        }
         if !a.library().is_some_and(|l| Arc::ptr_eq(&l, &lib)) {
-            w.close();
+            draft.finish(false);
+            error.set_text("O acervo mudou. Copie suas alterações antes de fechar.");
             return;
         }
         let buffer = comment.buffer();
@@ -136,8 +160,7 @@ pub(super) fn edit(app: &Rc<App>, parent: &gtk::Window, target: Target, done: im
         let color = COLORS[color.selected() as usize];
         let field = FIELDS[field.selected() as usize];
         let (lib, target, done, error) = (lib.clone(), target.clone(), done.clone(), error.clone());
-        w.set_sensitive(false);
-        w.set_deletable(false);
+        let (draft, next, source) = (draft.clone(), a.clone(), lib.clone());
         a.background(async move {
             let result = gio::spawn_blocking(move || match target {
                 Target::New(doc, unit, start_byte, quote) => lib
@@ -157,16 +180,19 @@ pub(super) fn edit(app: &Rc<App>, parent: &gtk::Window, target: Target, done: im
                 Target::Existing(old) => lib.revise_annotation(&old, Some((color, &note))),
             })
             .await;
-            w.set_sensitive(true);
-            w.set_deletable(true);
-            match result {
+            let message = match result {
                 Ok(Ok(())) => {
-                    w.close();
-                    done()
+                    draft.finish(true);
+                    if next.library().is_some_and(|l| Arc::ptr_eq(&l, &source)) {
+                        done();
+                    }
+                    return;
                 }
-                Ok(Err(e)) => error.set_text(&e.message()),
-                Err(_) => error.set_text("Falha ao salvar."),
-            }
+                Ok(Err(e)) => e.message(),
+                Err(_) => "Falha ao salvar.".into(),
+            };
+            draft.finish(false);
+            error.set_text(&message);
         });
     });
     save.set_widget_name("highlight-save");
@@ -219,6 +245,7 @@ pub(super) fn matrix_in(
             .default_height(580)
             .build();
         w.set_widget_name("matrix-window");
+        super::draft::protect_parent(&w);
         w.add_css_class("mai");
         close_on_escape(&w);
         let body = frame();
@@ -310,14 +337,16 @@ pub(super) fn matrix_in(
                 reopen.clone(),
                 term.clone(),
             );
-            actions.append(&button("Editar", &["chip"], move || {
+            let edit_highlight = button("Editar", &["chip"], move || {
                 if let Some(w) = weak.upgrade() {
                     let (go, t) = (go.clone(), t.clone());
                     edit(&next, &w, Target::Existing(old.clone()), move || {
                         go(t.clone(), offset)
                     })
                 }
-            }));
+            });
+            edit_highlight.set_widget_name("matrix-edit");
+            actions.append(&edit_highlight);
             let (next, weak, go, t, lib) = (
                 a.clone(),
                 w.downgrade(),

@@ -44,8 +44,34 @@ fn find(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
     None
 }
 
+fn discard_question(editor: &gtk::Window) -> Result<gtk::Window, String> {
+    let prompts: Vec<_> = gtk::Window::list_toplevels().into_iter()
+        .filter_map(|w| w.downcast::<gtk::Window>().ok())
+        .filter(|w| w.is_visible() && w.transient_for().as_ref() == Some(editor))
+        .collect();
+    if prompts.len() != 1 || !editor.is_visible() || editor.is_sensitive() {
+        return Err("a saída precisa de uma única confirmação e o editor bloqueado".into());
+    }
+    Ok(prompts[0].clone())
+}
+
+fn discard_changes(root: &gtk::Widget) -> bool {
+    if let Some(b) = root.downcast_ref::<gtk::Button>() {
+        if b.label().as_deref() == Some("Descartar alterações") {
+            b.emit_clicked();
+            return true;
+        }
+    }
+    let mut child = root.first_child();
+    while let Some(w) = child {
+        if discard_changes(&w) { return true; }
+        child = w.next_sibling();
+    }
+    false
+}
+
 /// Exercita o editor com uma biblioteca descartável, inclusive erro, persistência e cancelamento.
-fn reference_shots(app: &std::rc::Rc<App>, id: i64, out: &Path) -> Result<(), String> {
+fn reference_shots(app: &std::rc::Rc<App>, id: i64, out: &Path, root: &Path) -> Result<(), String> {
     let settle = || if app.pump_until_settled(Duration::from_millis(350)) { Ok(()) } else { Err("janela ocupada") };
     let click = |root: &gtk::Widget, name: &str| -> Result<(), String> {
         find(root,name).and_then(|w| w.downcast::<gtk::Button>().ok())
@@ -114,23 +140,77 @@ fn reference_shots(app: &std::rc::Rc<App>, id: i64, out: &Path) -> Result<(), St
     let editor = open()?;
     capture(app.window(), &out.join("anexos.png"))?;
     capture(&editor, &out.join("editor.png"))?;
+    let action = |w: &gtk::Window| find(w.upcast_ref(), "reference-save")
+        .and_then(|v| v.downcast::<gtk::Button>().ok()).ok_or("salvar referência ausente");
+    if action(&editor)?.is_sensitive() { return Err("salvar sem alterações".into()); }
+    let abstract_text = find(editor.upcast_ref(), "ref-abstract")
+        .and_then(|v| v.downcast::<gtk::TextView>().ok()).ok_or("resumo ausente")?.buffer();
+    let original = abstract_text.text(&abstract_text.start_iter(), &abstract_text.end_iter(), true);
+    abstract_text.set_text("Rascunho do resumo");
+    if !action(&editor)?.is_sensitive() { return Err("resumo ignorado".into()); }
+    abstract_text.set_text(&original);
+    if action(&editor)?.is_sensitive() { return Err("restaurar manualmente deixou rascunho".into()); }
     title(&editor)?.set_text("");
-    click(editor.upcast_ref(), "reference-save")?;
-    if !find(editor.upcast_ref(), "reference-error").is_some_and(|w|w.is_visible()) {
+    action(&editor)?.emit_clicked();
+    action(&editor)?.emit_clicked();
+    editor.close();
+    app.window().close();
+    settle()?;
+    if !app.window().is_visible() || !editor.is_visible() || !title(&editor)?.text().is_empty()
+        || !find(editor.upcast_ref(), "reference-error").is_some_and(|w|w.is_visible()) {
         return Err("título ausente sem mensagem".into());
     }
     title(&editor)?.set_text("Título de revisão");
+    abstract_text.set_text("Ainda em revisão");
+    click(editor.upcast_ref(), "reference-cancel")?;
+    editor.close();
+    app.window().close();
+    action(&editor)?.emit_clicked();
+    settle()?;
+    // O GTK conclui choose_finish no próximo ciclo da fila de eventos.
+    let question = discard_question(&editor)?;
+    question.close();
+    settle()?;
+    drop(question);
+    if !editor.is_sensitive() || title(&editor)?.text() != "Título de revisão"
+        || abstract_text.text(&abstract_text.start_iter(), &abstract_text.end_iter(), true) != "Ainda em revisão" {
+        return Err("cancelar a saída perdeu campos".into());
+    }
     click(editor.upcast_ref(), "reference-save")?;
-    if editor.is_visible() { return Err("não salvou a edição".into()); }
+    if editor.is_visible() || !app.window().is_visible() { return Err("não salvou a edição ou fechou o acervo".into()); }
     let reopened = open()?;
     if title(&reopened)?.text() != "Título de revisão" { return Err("não persistiu".into()); }
     title(&reopened)?.set_text("Descartar");
     reopened.close();
     settle()?;
+    if !discard_changes(discard_question(&reopened)?.upcast_ref()) { return Err("descarte ausente".into()); }
+    settle()?;
+    if reopened.is_visible() { return Err("descarte não fechou o editor".into()); }
     let last = open()?;
     if title(&last)?.text() != "Título de revisão" { return Err("cancelamento gravou".into()); }
     last.close();
-    println!("editor: validação, gravação, reabertura e cancelamento PASS");
+    settle()?;
+    if last.is_visible() { return Err("saída sem mudanças bloqueada".into()); }
+    let old = open()?;
+    title(&old)?.set_text("Rascunho isolado");
+    let home = root.join("second");
+    std::fs::DirBuilder::new().mode(0o700).create(&home).map_err(|e|e.to_string())?;
+    let dirs = AppDirs { config: home.join("config"), data: home.join("data"), home };
+    app.use_library(mai_app::Library::create(&dirs, dirs.default_db()).map_err(|e|e.message())?);
+    settle()?;
+    click(old.upcast_ref(), "reference-save")?;
+    if !old.is_visible() || title(&old)?.text() != "Rascunho isolado"
+        || !find(old.upcast_ref(), "reference-error").is_some_and(|w|w.is_visible()) {
+        return Err("troca de biblioteca descartou o rascunho".into());
+    }
+    old.close();
+    settle()?;
+    if !discard_changes(discard_question(&old)?.upcast_ref()) { return Err("descarte ausente".into()); }
+    settle()?;
+    app.window().close();
+    settle()?;
+    if app.window().is_visible() { return Err("fechamento da janela principal ainda bloqueado".into()); }
+    println!("editor: validação, rascunho, gravação, reabertura, cancelamento e troca de acervo PASS");
     Ok(())
 }
 
@@ -213,7 +293,7 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     }
     if std::env::args().nth(2).as_deref() == Some("--reference") {
         resize(1120, 1060);
-        return reference_shots(&app, featured, out);
+        return reference_shots(&app, featured, out, &root);
     }
     let screens = [
         ("01-inicio", Screen::Home),
@@ -676,9 +756,37 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
         }
         click(&reader,"reader-highlight")?;
         let editor=window("highlight-window")?;
-        find(editor.upcast_ref(),"highlight-field").and_then(|v|v.downcast::<gtk::DropDown>().ok()).ok_or("campo")?.set_selected(2);
-        find(editor.upcast_ref(),"highlight-comment").and_then(|v|v.downcast::<gtk::TextView>().ok()).ok_or("comentário")?.buffer().set_text("Apresentar os fundamentos da programação.");
-        click(&editor,"highlight-save")?;
+        let menu = |w: &gtk::Window, id: &str| find(w.upcast_ref(), id)
+            .and_then(|v| v.downcast::<gtk::DropDown>().ok()).ok_or("menu de destaque ausente");
+        let comment = |w: &gtk::Window| find(w.upcast_ref(), "highlight-comment")
+            .and_then(|v| v.downcast::<gtk::TextView>().ok()).map(|v|v.buffer()).ok_or("comentário");
+        let save = |w: &gtk::Window| find(w.upcast_ref(), "highlight-save")
+            .and_then(|v| v.downcast::<gtk::Button>().ok()).ok_or("salvar destaque");
+        let field = menu(&editor, "highlight-field")?;
+        if !save(&editor)?.is_sensitive() || !field.is_sensitive() {
+            return Err("novo destaque deve permitir salvar a seleção e escolher o campo".into());
+        }
+        field.set_selected(2);
+        editor.close();
+        editor.close();
+        reader.close();
+        app.window().close();
+        settle()?;
+        let question = discard_question(&editor)?;
+        question.close();
+        settle()?;
+        drop(question);
+        if !editor.is_sensitive() || field.selected() != 2 || !reader.is_visible() || !app.window().is_visible() {
+            return Err("o cancelamento perdeu o campo ou fechou o leitor".into());
+        }
+        let original = "Apresentar os fundamentos da programação.";
+        comment(&editor)?.set_text(original);
+        save(&editor)?.emit_clicked();
+        save(&editor)?.emit_clicked();
+        editor.close();
+        reader.close();
+        settle()?;
+        if editor.is_visible() || !reader.is_visible() { return Err("saída durante a gravação".into()); }
         let marked = content("reader-text")?.buffer();
         if marked.iter_at_offset(23).tags().len() <= marked.iter_at_offset(24).tags().len() {
             return Err("o destaque não termina na fronteira UTF-8 do trecho".into());
@@ -692,6 +800,65 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
         let quote=find(matrix.upcast_ref(),"matrix-quote").and_then(|l|l.downcast::<gtk::Label>().ok()).ok_or("sem destaque")?;
         if quote.text()!="Introdução à Programação"{return Err(format!("trecho divergente {}",quote.text()))}
         capture(&matrix,&out.join("fichamento.png"))?;
+        click(&matrix, "matrix-edit")?;
+        let edit = window("highlight-window")?;
+        let color = menu(&edit, "highlight-color")?;
+        if save(&edit)?.is_sensitive() || menu(&edit, "highlight-field")?.is_sensitive() {
+            return Err("destaque existente sem alteração permite salvar ou mudar o campo".into());
+        }
+        let initial = color.selected();
+        color.set_selected(2);
+        if !save(&edit)?.is_sensitive() { return Err("alteração só da cor ignorada".into()); }
+        color.set_selected(initial);
+        if save(&edit)?.is_sensitive() { return Err("cor restaurada deixou um rascunho".into()); }
+        let note = comment(&edit)?;
+        let invalid = "x".repeat(4_001);
+        note.set_text(&invalid);
+        click(&edit, "highlight-save")?;
+        if !edit.is_sensitive() || !find(edit.upcast_ref(), "highlight-error").is_some_and(|w| w.is_visible())
+            || note.text(&note.start_iter(), &note.end_iter(), true).as_str() != invalid {
+            return Err("erro de validação não preservou o comentário".into());
+        }
+        note.set_text("Descartar esta edição");
+        for _ in 0..2 {
+            edit.close();
+            matrix.close();
+            reader.close();
+            app.window().close();
+        }
+        settle()?;
+        if !discard_changes(discard_question(&edit)?.upcast_ref()) { return Err("descarte ausente".into()); }
+        settle()?;
+        if edit.is_visible() || !matrix.is_visible() || !reader.is_visible() || !app.window().is_visible() {
+            return Err("descarte fechou outra janela".into());
+        }
+        click(&matrix, "matrix-edit")?;
+        let edit = window("highlight-window")?;
+        let note = comment(&edit)?;
+        if note.text(&note.start_iter(), &note.end_iter(), true) != original {
+            return Err("descarte gravou o comentário".into());
+        }
+        let revised = "Comparar com o segundo capítulo.";
+        note.set_text(revised);
+        menu(&edit, "highlight-color")?.set_selected(2);
+        click(&edit, "highlight-save")?;
+        let matrix = window("matrix-window")?;
+        click(&matrix, "matrix-edit")?;
+        let edit = window("highlight-window")?;
+        let note = comment(&edit)?;
+        if note.text(&note.start_iter(), &note.end_iter(), true) != revised
+            || menu(&edit, "highlight-color")?.selected() != 2 {
+            return Err("mudança de comentário ou cor não persistiu".into());
+        }
+        edit.close();
+        settle()?;
+        if edit.is_visible() || !matrix.is_visible() { return Err("saída sem alteração".into()); }
+        matrix.close();
+        settle()?;
+        if matrix.is_visible() || !reader.is_visible() { return Err("fechamento do fichamento bloqueado".into()); }
+        println!("PASS rascunho, validação, descarte, edição e reabertura de destaque");
+        click(&reader, "reader-matrix")?;
+        let matrix = window("matrix-window")?;
         click(&matrix,"matrix-link")?;click(&window("relation-window")?,"relation-save")?;
         let graph=window("graph-window")?;
         if find(graph.upcast_ref(),"graph-edge").is_none(){return Err("relação não encontrada".into())}
@@ -712,7 +879,10 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
         if !content("reader-text")?.is_mapped() || content("reader-ocr-text")?.is_mapped() {
             return Err("não voltou ao texto de origem".into());
         }
-        reader.close();println!("PASS leitor, marcador, renderização e OCR");return Ok(())
+        reader.close();
+        settle()?;
+        if reader.is_visible() || !app.window().is_visible() { return Err("fechamento do leitor bloqueado".into()); }
+        println!("PASS leitor, marcador, renderização e OCR");return Ok(())
     }
     expand("text-filters")?;
     field("text-year")?.set_text("ano inválido");
