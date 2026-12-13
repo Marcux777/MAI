@@ -58,6 +58,10 @@ const LIGHT: &str = "
 const BASE: &str = "
 window.mai { background-color: @bg; background-image: radial-gradient(ellipse at 50% 0%, @glow, @bg 70%); color: @ink; font-family: Inter, Cantarell, sans-serif; font-size: 14px; }
 window.mai scrolledwindow, window.mai viewport, window.mai gridview, window.mai stack { background: transparent; }
+window.reader notebook, window.reader notebook > header, window.reader notebook > header tab,
+window.reader textview, window.reader textview text { background: @panel; color: @ink; }
+window.reader notebook > header tab:checked { box-shadow: inset 0 -3px @gilt; }
+window.reader stackswitcher > button { padding: 6px 10px; }
 .topbar { background: @bg; border-bottom: 3px double @strong_line; padding: 9px 16px; }
 .brand { font-family: 'EB Garamond', 'Libre Baskerville', 'Noto Serif', Georgia, serif; font-size: 24px; font-weight: 700; letter-spacing: 3px; }
 .logo { border: 1px solid @gilt; border-radius: 6px; min-width: 34px; min-height: 34px; }

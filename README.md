@@ -134,7 +134,9 @@ A fila personalizada, as metas anuais, as conquistas, o humor, a resenha por lei
 
 Na ficha, **Mover para a lixeira** retira a edição da biblioteca ativa. Na biblioteca, **Organizar → Lixeira** permite restaurá-la ou confirmar a exclusão definitiva dos dados da edição no banco atual. Nenhuma das opções apaga arquivos no disco. Backups anteriores podem restaurar os dados até que você os apague.
 
-Use **Ler na MAI** na ficha para abrir o primeiro anexo compatível. Em **Arquivo e metadados**, escolha qual anexo ler ou use **Abrir no sistema**. A opção **Ler** na busca também abre o anexo no leitor da MAI. O sumário usa a primeira linha de cada página, documento EPUB ou bloco. A posição e os marcadores ficam no banco até a remoção ou substituição do anexo. Backups anteriores permanecem. Para PDFs, instale Poppler e `prlimit` (util-linux). A opção **OCR** usa Tesseract com os dados de português ou inglês em uma página por vez. O texto reconhecido aparece para seleção e não é salvo automaticamente.
+Use **Ler na MAI** na ficha para abrir o primeiro anexo compatível. Em **Arquivo e metadados**, escolha qual anexo ler ou use **Abrir no sistema**. A opção **Ler** na busca também abre o anexo no leitor da MAI. O sumário permite buscar pela primeira linha de cada página, documento EPUB ou bloco. A posição e os marcadores ficam no banco até a remoção ou substituição do anexo. Backups anteriores permanecem.
+
+Para PDFs, instale Poppler e `prlimit` (util-linux). Escolha **Texto** ou **Original**. O leitor mantém a escolha ao navegar ou marcar a página. A opção **OCR** usa Tesseract com os dados de português ou inglês em uma página por vez. O resultado aparece em **Texto por OCR** e não é salvo automaticamente. Copie o que precisar antes de mudar de página, criar ou remover um marcador ou fechar a aba.
 
 Na biblioteca, abra **Buscar nos anexos** e confirme **Atualizar índice**. O texto fica no banco local e nos backups. Confira os erros e as páginas ou blocos sem texto. **Limpar índice** remove o conteúdo pesquisável do banco atual, inclusive o dos itens na lixeira. Os arquivos, as pesquisas salvas e os backups anteriores permanecem.
 

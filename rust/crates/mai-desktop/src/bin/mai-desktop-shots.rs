@@ -655,21 +655,40 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
         click(&w,"text-read")?;
         let reader=window("reader-window")?;
         capture(&reader,&out.join("original.png"))?;
+        let reader_control = |id: &str| find(reader.upcast_ref(), id).ok_or_else(|| format!("leitor sem {id}"));
+        let stack = || reader_control("reader-stack")?.downcast::<gtk::Stack>().map_err(|_| "visão ausente".to_string());
+        let content = |id: &str| reader_control(id)?.downcast::<gtk::TextView>().map_err(|_| "texto ausente".to_string());
+        if stack()?.visible_child_name().as_deref() != Some("pdf") || reader_control("reader-highlight")?.is_visible() {
+            return Err("destaque não deve aparecer no PDF original".into());
+        }
+        stack()?.set_visible_child_name("text");
+        settle()?;
         click(&reader,"reader-mark")?;
         let mark=find(reader.upcast_ref(),"reader-mark").and_then(|b|b.downcast::<gtk::Button>().ok()).ok_or("marcador ausente")?;
         if mark.label().as_deref()!=Some("Desmarcar"){return Err("falha ao marcar".into())}
-        let stack=find(reader.upcast_ref(),"reader-stack").and_then(|v|v.downcast::<gtk::Stack>().ok()).ok_or("visão ausente")?;
-        stack.set_visible_child_name("text");settle()?;
-        let selected=find(reader.upcast_ref(),"reader-text").and_then(|l|l.downcast::<gtk::Label>().ok()).ok_or("texto ausente")?;
-        selected.select_region(0,24);
+        if stack()?.visible_child_name().as_deref() != Some("text") || reader_control("reader-highlight")?.is_sensitive() {
+            return Err("marcar trocou de aba ou liberou destaque sem seleção".into());
+        }
+        let selected = content("reader-text")?.buffer();
+        selected.select_range(&selected.start_iter(), &selected.iter_at_offset(24));
+        if !reader_control("reader-highlight")?.is_sensitive() {
+            return Err("seleção não habilitou o destaque".into());
+        }
         click(&reader,"reader-highlight")?;
         let editor=window("highlight-window")?;
         find(editor.upcast_ref(),"highlight-field").and_then(|v|v.downcast::<gtk::DropDown>().ok()).ok_or("campo")?.set_selected(2);
         find(editor.upcast_ref(),"highlight-comment").and_then(|v|v.downcast::<gtk::TextView>().ok()).ok_or("comentário")?.buffer().set_text("Apresentar os fundamentos da programação.");
         click(&editor,"highlight-save")?;
+        let marked = content("reader-text")?.buffer();
+        if marked.iter_at_offset(23).tags().len() <= marked.iter_at_offset(24).tags().len() {
+            return Err("o destaque não termina na fronteira UTF-8 do trecho".into());
+        }
         capture(&reader,&out.join("destaque.png"))?;
         click(&reader,"reader-matrix")?;
         let matrix=window("matrix-window")?;
+        if matrix.transient_for().as_ref() != Some(&reader) {
+            return Err("fichamento sem vínculo com o leitor".into());
+        }
         let quote=find(matrix.upcast_ref(),"matrix-quote").and_then(|l|l.downcast::<gtk::Label>().ok()).ok_or("sem destaque")?;
         if quote.text()!="Introdução à Programação"{return Err(format!("trecho divergente {}",quote.text()))}
         capture(&matrix,&out.join("fichamento.png"))?;
@@ -682,8 +701,17 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
         capture(&related,&out.join("semelhantes.png"))?;related.close();graph.close();settle()?;
         click(&reader,"reader-ocr")?;
         capture(&reader,&out.join("ocr.png"))?;
-        let text=find(reader.upcast_ref(),"reader-text").and_then(|l|l.downcast::<gtk::Label>().ok()).ok_or("texto ausente")?;
-        if !text.is_mapped() || !text.text().contains("Programação"){return Err("OCR ausente".into())}
+        let text = content("reader-ocr-text")?;
+        let buffer = text.buffer();
+        if !text.is_mapped() || !buffer.text(&buffer.start_iter(), &buffer.end_iter(), true).contains("Programação")
+            || reader_control("reader-highlight")?.is_visible() {
+            return Err("OCR ausente ou confundido com texto de origem".into());
+        }
+        stack()?.set_visible_child_name("text");
+        settle()?;
+        if !content("reader-text")?.is_mapped() || content("reader-ocr-text")?.is_mapped() {
+            return Err("não voltou ao texto de origem".into());
+        }
         reader.close();println!("PASS leitor, marcador, renderização e OCR");return Ok(())
     }
     expand("text-filters")?;

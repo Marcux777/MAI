@@ -1,5 +1,5 @@
 //! Renderização de uma página verificada. Sem arquivos duráveis nem acesso à rede.
-use crate::ocr::{private_tempdir, run_command_with_timeout};
+use crate::ocr::{command_exists, private_tempdir, run_command_with_timeout};
 use std::{
     fs::File,
     os::fd::{AsFd, AsRawFd},
@@ -19,6 +19,15 @@ pub fn render(
         return Err("Página ou idioma inválido.");
     }
     let copy = crate::pdf_text::snapshot(file, sha)?;
+    if language.is_some() && !command_exists("tesseract") {
+        return Err("Tesseract não encontrado. Para usar o OCR, instale o Tesseract e os dados do idioma escolhido.");
+    }
+    if !command_exists("pdftoppm") {
+        return Err("O leitor de PDF precisa do pdftoppm, incluído no Poppler.");
+    }
+    if !command_exists("prlimit") {
+        return Err("O leitor de PDF precisa do prlimit, incluído no util-linux.");
+    }
     let dir = private_tempdir().map_err(|_| "Não foi possível preparar a pasta privada.")?;
     let prefix = dir.path().join("pagina");
     let path = prefix.with_extension("png");

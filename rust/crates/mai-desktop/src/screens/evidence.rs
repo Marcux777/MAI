@@ -1,6 +1,6 @@
 use crate::{
     app::App,
-    widgets::{button, hbox, label, vbox},
+    widgets::{button, close_on_escape, hbox, label, vbox},
 };
 use gtk::{gio, pango, prelude::*};
 use gtk4 as gtk;
@@ -9,22 +9,36 @@ use mai_app::{
     reader::Document,
 };
 use std::{rc::Rc, sync::Arc};
-pub(super) fn colors(attrs: &pango::AttrList, notes: &[Annotation]) {
+pub(super) fn colors(buffer: &gtk::TextBuffer, raw: &str, notes: &[Annotation]) {
+    // page_notes verifica as fronteiras UTF-8. O GTK usa caracteres. Conte cada intervalo só uma vez.
+    let mut points = std::collections::BTreeMap::new();
     for a in notes {
-        let (r, g, b) = match a.color.as_str() {
-            "blue" => (131, 192, 255),
-            "green" => (127, 218, 160),
-            "pink" => (255, 167, 198),
-            _ => (255, 216, 102),
+        points.insert(a.start_byte, 0);
+        points.insert(a.start_byte + a.quote.len(), 0);
+    }
+    let (mut previous, mut count) = (0, 0);
+    for (&byte, offset) in &mut points {
+        count += raw[previous..byte].chars().count() as i32;
+        *offset = count;
+        previous = byte;
+    }
+    for a in notes {
+        let background = match a.color.as_str() {
+            "blue" => "#83c0ff",
+            "green" => "#7fdaa0",
+            "pink" => "#ffa7c6",
+            _ => "#ffd866",
         };
-        for mut attr in [
-            pango::AttrColor::new_background(r * 257, g * 257, b * 257),
-            pango::AttrColor::new_foreground(0, 0, 0),
-        ] {
-            attr.set_start_index(a.start_byte as u32);
-            attr.set_end_index((a.start_byte + a.quote.len()) as u32);
-            attrs.insert(attr)
-        }
+        let color = gtk::TextTag::builder()
+            .background(background)
+            .foreground("black")
+            .build();
+        buffer.tag_table().add(&color);
+        buffer.apply_tag(
+            &color,
+            &buffer.iter_at_offset(points[&a.start_byte]),
+            &buffer.iter_at_offset(points[&(a.start_byte + a.quote.len())]),
+        );
     }
 }
 #[derive(Clone)]
@@ -51,14 +65,22 @@ pub(super) fn edit(app: &Rc<App>, parent: &gtk::Window, target: Target, done: im
         .default_height(380)
         .build();
     w.set_widget_name("highlight-window");
+    w.add_css_class("mai");
     let body = frame();
     let bar = hbox(8);
     let color = gtk::DropDown::from_strings(&["Amarelo", "Verde", "Azul", "Rosa"]);
     let field = gtk::DropDown::from_strings(&FIELDS);
+    color.update_property(&[gtk::accessible::Property::Label("Cor do destaque")]);
+    field.update_property(&[gtk::accessible::Property::Label("Campo de análise")]);
     field.set_widget_name("highlight-field");
     let comment = gtk::TextView::builder()
         .wrap_mode(gtk::WrapMode::WordChar)
+        .left_margin(10)
+        .right_margin(10)
+        .top_margin(10)
+        .bottom_margin(10)
         .build();
+    comment.update_property(&[gtk::accessible::Property::Label("Comentário privado")]);
     comment.set_widget_name("highlight-comment");
     let quote = match &target {
         Target::New(_, _, _, q) => q,
@@ -95,6 +117,8 @@ pub(super) fn edit(app: &Rc<App>, parent: &gtk::Window, target: Target, done: im
             .build(),
     );
     let error = label("", &["error"]);
+    error.set_visible(false);
+    error.connect_label_notify(|label| label.set_visible(!label.text().is_empty()));
     body.append(&error);
     let weak = w.downgrade();
     let a = app.clone();
@@ -158,7 +182,18 @@ fn author(who: &str) -> &'static str {
     }
 }
 pub(super) fn matrix(app: &Rc<App>, ids: Vec<i64>, term: String, offset: usize) {
+    matrix_in(app, app.window(), ids, term, offset)
+}
+
+pub(super) fn matrix_in(
+    app: &Rc<App>,
+    parent: &gtk::Window,
+    ids: Vec<i64>,
+    term: String,
+    offset: usize,
+) {
     let Some(lib) = app.library() else { return };
+    let parent = parent.downgrade();
     let a = app.clone();
     let (sources, filter) = (ids.clone(), term.clone());
     app.background(async move {
@@ -172,15 +207,20 @@ pub(super) fn matrix(app: &Rc<App>, ids: Vec<i64>, term: String, offset: usize) 
             Ok(Err(e)) => return a.fail(e.message()),
             Err(_) => return a.fail("Falha ao consultar as evidências.".into()),
         };
+        let Some(parent) = parent.upgrade().filter(|w| w.is_visible()) else {
+            return;
+        };
         let w = gtk::Window::builder()
             .title("Fichamento · Matriz de evidências")
-            .transient_for(a.window())
+            .transient_for(&parent)
             .modal(true)
             .destroy_with_parent(true)
             .default_width(800)
             .default_height(580)
             .build();
         w.set_widget_name("matrix-window");
+        w.add_css_class("mai");
+        close_on_escape(&w);
         let body = frame();
         let bar = hbox(8);
         let search = gtk::Entry::builder()
@@ -193,13 +233,16 @@ pub(super) fn matrix(app: &Rc<App>, ids: Vec<i64>, term: String, offset: usize) 
             let a = a.clone();
             let weak = w.downgrade();
             move |term: String, offset| {
-                if let Some(w) = weak.upgrade() {
+                if let Some(w) = weak.upgrade().filter(|w| w.is_visible()) {
                     w.close();
-                    matrix(&a, ids.clone(), term, offset)
+                    matrix_in(&a, &parent, ids.clone(), term, offset)
                 }
             }
         });
         let go = reopen.clone();
+        let submit = reopen.clone();
+        search.update_property(&[gtk::accessible::Property::Label("Pesquisar no fichamento")]);
+        search.connect_activate(move |entry| submit(entry.text().into(), 0));
         bar.append(&button("Buscar", &[], move || go(search.text().into(), 0)));
         for (name, enabled, pos) in [
             ("Anterior", offset > 0, offset.saturating_sub(20)),
@@ -232,12 +275,14 @@ pub(super) fn matrix(app: &Rc<App>, ids: Vec<i64>, term: String, offset: usize) 
             quote.set_widget_name("matrix-quote");
             quote.set_selectable(true);
             rows.append(&quote);
-            let note = label(
-                &format!("Comentário de {} · {}", author(&item.analyst), item.comment),
-                &["muted"],
-            );
-            note.set_selectable(true);
-            rows.append(&note);
+            if !item.comment.is_empty() {
+                let note = label(
+                    &format!("Comentário de {} · {}", author(&item.analyst), item.comment),
+                    &["muted"],
+                );
+                note.set_selectable(true);
+                rows.append(&note);
+            }
             let actions = hbox(8);
             let (next, weak, source) = (a.clone(), w.downgrade(), item.clone());
             let link = button("Relacionar…", &["chip"], move || {
