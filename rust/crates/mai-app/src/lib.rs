@@ -14,6 +14,7 @@ mod covers;
 mod enrich;
 mod error;
 mod files;
+pub mod fulltext;
 mod import;
 mod library;
 pub mod mcp;

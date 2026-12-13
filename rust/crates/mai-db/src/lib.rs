@@ -6,6 +6,7 @@ pub mod catalog_lock;
 pub mod collections;
 pub mod csl;
 pub mod fts;
+pub mod fulltext;
 pub mod identify;
 pub mod organize;
 pub mod pool;

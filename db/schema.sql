@@ -344,3 +344,29 @@ CREATE TABLE IF NOT EXISTS reference_note (
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_reference_note_edition ON reference_note(edition_id);
+
+-- Índice local de anexos, preenchido apenas por ação explícita.
+CREATE TABLE IF NOT EXISTS text_index (
+  file_id INTEGER PRIMARY KEY REFERENCES file(id) ON DELETE CASCADE,
+  stamp TEXT NOT NULL,
+  first_page INTEGER NOT NULL,
+  units INTEGER NOT NULL,
+  blank INTEGER NOT NULL
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS page_fts USING fts5(
+  body, file_id UNINDEXED, unit UNINDEXED,
+  tokenize = 'unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER IF NOT EXISTS trg_drop_pages AFTER DELETE ON text_index BEGIN
+  DELETE FROM page_fts WHERE rowid>=OLD.first_page AND rowid<OLD.first_page+OLD.units AND file_id=OLD.file_id;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_invalidate_pages AFTER UPDATE OF edition_id,sha256,drm,ext,path ON file
+WHEN NEW.edition_id IS NOT OLD.edition_id OR NEW.sha256 IS NOT OLD.sha256
+  OR NEW.drm IS NOT OLD.drm OR NEW.ext IS NOT OLD.ext OR NEW.path IS NOT OLD.path
+BEGIN
+  DELETE FROM text_index WHERE file_id=OLD.id;
+END;
+CREATE TABLE IF NOT EXISTS saved_query (
+  name TEXT PRIMARY KEY,
+  filters TEXT NOT NULL CHECK(json_valid(filters))
+);
