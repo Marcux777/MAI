@@ -882,7 +882,7 @@ impl App {
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&filter);
         let dialog = gtk::FileDialog::builder()
-            .title("Adicionar livros (os originais não são movidos)")
+            .title("Adicionar arquivos (os originais ficam no lugar)")
             .filters(&filters)
             .build();
         let weak = Rc::downgrade(self);
@@ -985,21 +985,28 @@ impl App {
         let bar = classed(vbox(6), &["statusbar"]);
         bar.set_widget_name("import-status");
         let head = hbox(12);
-        let count = |wanted: fn(&ImportStatus) -> bool| {
-            imports.results.iter().filter(|r| wanted(&r.status)).count()
-        };
-        let summary = format!(
-            "{} adicionados · {} já estavam · {} com falha",
-            count(|s| *s == ImportStatus::Added),
-            count(|s| *s == ImportStatus::AlreadyThere),
-            count(|s| matches!(s, ImportStatus::Failed(_)))
-        );
-        let text = if pending > 0 {
-            format!("Importando {} de {} · {summary}", imports.done + 1, imports.done + pending)
-        } else {
-            format!("Importação concluída: {summary}")
-        };
-        let line = label(&text, &["strong"]);
+        let (mut added, mut existing, mut failed) = (0, 0, 0);
+        for result in &imports.results {
+            match result.status {
+                ImportStatus::Added => added += 1,
+                ImportStatus::AlreadyThere => existing += 1,
+                ImportStatus::Failed(_) => failed += 1,
+            }
+        }
+        let mut parts = Vec::new();
+        if pending > 0 {
+            parts.push(format!("Importando {} de {}", imports.done + 1, imports.done + pending));
+        }
+        for (n, one, many) in [
+            (added, "arquivo adicionado", "arquivos adicionados"),
+            (existing, "arquivo já estava no acervo", "arquivos já estavam no acervo"),
+            (failed, "falha na importação", "falhas na importação"),
+        ] {
+            if n > 0 {
+                parts.push(core::plural(n, one, many));
+            }
+        }
+        let line = label(&parts.join(" · "), &["strong"]);
         line.set_hexpand(true);
         head.append(&line);
         if pending == 0 {
