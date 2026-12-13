@@ -1,4 +1,4 @@
-use super::{evidence, bibliography, attachments, pdf, Server};
+use super::{organization, evidence, bibliography, attachments, pdf, Server};
 use crate::{AppError, DesktopConfig, Library, Privacy, RegisterOutcome};
 use serde_json::{json, Value};
 
@@ -7,24 +7,25 @@ const GET: &str = "mai_get";
 const ADD: &str = "mai_add_article";
 
 pub fn single_argument(name: &str) -> bool {
-    !pdf::is_tool(name) && !attachments::is_tool(name) && name != bibliography::EDIT && name != TEXT && !evidence::available(name,true)
+    !pdf::is_tool(name) && !attachments::is_tool(name) && name != bibliography::EDIT && name != TEXT && !evidence::available(name,true) && !organization::available(name)
 }
 
-pub fn available(name: &str, allow_add: bool, allow_pdf: bool, attach: bool, edit: bool, allow_text: bool, annotations: bool) -> bool {
+pub fn available(name: &str, allow_add: bool, allow_pdf: bool, attach: bool, edit: bool, allow_text: bool, annotations: bool, organize: bool) -> bool {
     matches!(name, SEARCH | GET) || (allow_add && name == ADD) || (allow_pdf && pdf::is_tool(name))
+        || (organize && organization::available(name))
         || (annotations && evidence::available(name,allow_text))
         || (allow_text && name == TEXT)
         || (edit && bibliography::is_tool(name))
         || (attach && allow_pdf && allow_add && attachments::is_tool(name))
 }
 
-pub fn list(allow_add: bool, allow_pdf: bool, attach: bool, edit: bool, allow_text: bool, annotations: bool) -> Vec<Value> {
+pub fn list(allow_add: bool, allow_pdf: bool, attach: bool, edit: bool, allow_text: bool, annotations: bool, organize: bool) -> Vec<Value> {
     let string = json!({"type":"string","minLength":1,"maxLength":400});
     let mut tools: Vec<Value> = [
         (SEARCH,"Busca local por título, autor, editora, DOI ou arXiv. Até 20 resultados.","query",string.clone()),
         (GET,"Consulta os metadados bibliográficos de uma edição local.","edition_id",json!({"type":"integer","minimum":1})),
         (ADD,"A pedido do usuário, cadastra uma referência por DOI ou arXiv. Consulta Crossref/DataCite se nova. Não baixa PDF.","identifier",string),
-    ].into_iter().filter(|(name,..)|available(name,allow_add,allow_pdf,attach,edit,allow_text,annotations)).map(|(name,description,key,schema)|json!({
+    ].into_iter().filter(|(name,..)|available(name,allow_add,allow_pdf,attach,edit,allow_text,annotations,organize)).map(|(name,description,key,schema)|json!({
         "name":name,"description":description,
         "annotations":{"readOnlyHint":name!=ADD,"destructiveHint":false,"idempotentHint":true,"openWorldHint":name==ADD},
         "inputSchema":{"type":"object","properties":{(key):schema},"required":[key],"additionalProperties":false}
@@ -35,6 +36,7 @@ pub fn list(allow_add: bool, allow_pdf: bool, attach: bool, edit: bool, allow_te
     if attach && allow_pdf && allow_add {
         tools.extend(attachments::definitions());
     }
+    if organize { tools.extend(organization::definitions()); }
     if annotations { tools.extend(evidence::definitions(allow_text)); }
     if allow_text { tools.push(text_definition()); }
     if edit { tools.extend(bibliography::definitions()); }
@@ -59,7 +61,7 @@ fn text(value: &Value) -> Result<&str, String> {
 
 impl Server {
     pub(super) fn call(&self, name: &str, args: &Value) -> Result<Value, String> {
-        if !available(name, self.allow_add, self.allow_pdf, self.attach.is_some(), self.edit, self.text, self.annotations) {
+        if !available(name, self.allow_add, self.allow_pdf, self.attach.is_some(), self.edit, self.text, self.annotations, self.organize) {
             return Err("Ferramenta indisponível.".into());
         }
         let config = DesktopConfig::load(&self.dirs.config_file())
@@ -87,6 +89,7 @@ impl Server {
             if !library.active(id).map_err(message)? { return Err("Edição indisponível.".into()); }
         }
         match name {
+            _ if self.organize && organization::available(name) => organization::call(library,name,args),
             _ if self.annotations && evidence::available(name,self.text) => evidence::call(library,name,args),
             TEXT if self.text => search_text(library, args),
             SEARCH => {

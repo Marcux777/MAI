@@ -33,6 +33,8 @@ struct Request {
     text: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     annotations: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    organize: bool,
     attach: Option<Vec<String>>,
 }
 
@@ -108,6 +110,7 @@ pub(super) fn forward(
         edit: server.edit,
         text: server.text,
         annotations: server.annotations,
+        organize: server.organize,
         attach: server.attach.clone(),
     };
     send(&mut stream, &req, MAX_LINE).map_err(|_| FAILED)?;
@@ -127,6 +130,7 @@ struct Worker {
     edit: bool,
     text: bool,
     annotations: bool,
+    organize: bool,
     attach: Option<Vec<String>>,
 }
 
@@ -140,6 +144,7 @@ impl Worker {
             edit,
             text,
             annotations,
+            organize,
             attach,
         } = request;
         let attach = attachments::intersection(attach, self.attach.as_deref());
@@ -147,8 +152,9 @@ impl Worker {
         let edit = edit && self.edit;
         let text = text && self.text;
         let annotations = annotations && self.annotations;
+        let organize = organize && self.organize;
         let pdf = pdf && self.pdf;
-        if !tools::available(&name, add, pdf, attach.is_some(), edit, text, annotations)
+        if !tools::available(&name, add, pdf, attach.is_some(), edit, text, annotations, organize)
             || !args.is_object()
             || (tools::single_argument(&name) && args.as_object().is_none_or(|o| o.len() != 1))
         {
@@ -173,6 +179,7 @@ impl Worker {
             edit,
             text,
             annotations,
+            organize,
             attach,
             phase: Phase::Ready,
             lookup: |_| Err(crate::AppError::Offline),
@@ -219,6 +226,8 @@ impl DesktopBridge {
         online: Arc<AtomicBool>,
         mode: &str,
     ) -> io::Result<Self> {
+        let organize = mode.ends_with(",organize");
+        let mode = mode.strip_suffix(",organize").unwrap_or(mode);
         let annotations = mode.ends_with(",annotations");
         let mode = mode.strip_suffix(",annotations").unwrap_or(mode);
         let text = mode.ends_with(",text");
@@ -268,6 +277,7 @@ impl DesktopBridge {
             edit,
             text,
             annotations,
+            organize,
             attach,
         };
         std::thread::Builder::new()
@@ -335,6 +345,7 @@ mod tests {
             edit: false,
             text: false,
             annotations: false,
+            organize: false,
             attach: None,
         };
         for mask in 0..32 {
@@ -350,6 +361,7 @@ mod tests {
                 edit: false,
                 text: false,
                 annotations: false,
+                organize: false,
                 attach: None,
             });
             if active {
@@ -376,6 +388,7 @@ mod tests {
                         edit: false,
                         text: false,
                         annotations: false,
+                        organize: false,
                         attach: None,
                     })
                     .unwrap_err();
@@ -394,6 +407,7 @@ mod tests {
                     edit: false,
                     text: false,
                     annotations: false,
+                    organize: false,
                     attach: None,
                 })
                 .unwrap_err(),
@@ -411,6 +425,7 @@ mod tests {
             edit: false,
             text: false,
             annotations: false,
+            organize: false,
             attach: None,
             phase: Phase::Ready,
             lookup: |_| panic!(),

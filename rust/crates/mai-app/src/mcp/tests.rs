@@ -20,6 +20,7 @@ fn isolated() -> (tempfile::TempDir, Server) {
             edit: false,
             text: false,
             annotations: false,
+            organize: false,
             attach: None,
             lookup: |_| panic!("consulta externa inesperada"),
         },
@@ -333,7 +334,7 @@ fn attachment_capabilities_and_inbox_are_narrow() {
         s.allow_add = mask & 1 != 0;
         s.allow_pdf = mask & 2 != 0;
         s.attach = (mask & 4 != 0).then(Vec::new);
-        let listed = tools::list(s.allow_add, s.allow_pdf, s.attach.is_some(), s.edit, s.text, s.annotations);
+        let listed = tools::list(s.allow_add, s.allow_pdf, s.attach.is_some(), s.edit, s.text, s.annotations, s.organize);
         assert_eq!(
             listed
                 .iter()
@@ -443,7 +444,7 @@ fn editing_requires_both_grants_and_a_current_revision() {
         let revision = lib.bibliography(id).unwrap().revision;
         let patch = json!({"edition_id":id,"revision":revision,"changes":{"title":"Edição atualizada","abstract":"Privado"}});
         assert_eq!(
-            tools::list(false, false, false, s.edit, s.text, s.annotations)
+            tools::list(false, false, false, s.edit, s.text, s.annotations, s.organize)
                 .iter()
                 .filter(|t| bibliography::is_tool(t["name"].as_str().unwrap()))
                 .count(),
@@ -500,7 +501,7 @@ fn indexed_text_is_separate_from_pdf_and_requires_both_grants() {
         s.allow_pdf = !s.text;
         let mode = if mask & 2 != 0 { "read,text" } else { "read,pdf" };
         let _bridge = DesktopBridge::start(&s.dirs, &lib, Arc::default(), mode).unwrap();
-        assert_eq!(tools::list(false,s.allow_pdf,false,false, s.text, s.annotations).iter().any(|v|v["name"]==tool), s.text);
+        assert_eq!(tools::list(false,s.allow_pdf,false,false, s.text, s.annotations, s.organize).iter().any(|v|v["name"]==tool), s.text);
         let result = s.call(tool, &args);
         if mask != 3 { assert!(result.is_err()); continue; }
         let r = result.unwrap();
@@ -566,4 +567,35 @@ fn trash_hides_direct_calls_and_index_on_live_bridge() {
     lib.restore_entry(&lib.trash().unwrap()[0]).unwrap();
     assert_eq!(s.call("mai_search_text",&search).unwrap()["total"],1);
     assert!(s.call("mai_read_pdf",&args).is_ok());
+}
+
+#[test]
+fn organizing_requires_both_permissions_and_never_deletes_a_book(){
+    use std::sync::Arc;
+    let (_tmp,mut s)=isolated();
+    let lib=Arc::new(Library::create(&s.dirs,s.dirs.default_db()).unwrap());
+    DesktopConfig{dark:None,library:Some(lib.config().clone())}.save(&s.dirs.config_file()).unwrap();
+    let path=s.dirs.home.join("artigo.txt");
+    std::fs::write(&path,"Conteúdo").unwrap();
+    lib.import_selected_file(&path,&crate::local_extractor(),&[]);
+    let id=lib.snapshot().unwrap().books[0].id;
+    for mask in 0..4{
+        s.organize=mask&1!=0;
+        let mode=if mask&2!=0{"read,organize"}else{"read"};
+        let _bridge=DesktopBridge::start(&s.dirs,&lib,Arc::default(),mode).unwrap();
+        let create=s.call("mai_create_collection",&json!({"name":"Pesquisa"}));
+        let list=||s.call("mai_collections",&json!({"edition_id":id}));
+        if mask!=3 {assert!(create.is_err()&&list().is_err());continue}
+        let root=create.unwrap()["collection_id"].clone();
+        let sub=s.call("mai_create_collection",&json!({"name":"Métodos","parent_id":root})).unwrap();
+        for present in [true,false]{
+            s.call("mai_set_membership",&json!({"edition_id":id,"collection_id":sub["collection_id"],"present":present})).unwrap();
+            let choices=list().unwrap();
+            let child=choices["collections"].as_array().unwrap().iter().find(|v|v["id"]==sub["collection_id"]).unwrap();
+            assert_eq!(child["contains"],present);
+        }
+        assert!(lib.detail(id).is_ok());
+        lib.discard(id).unwrap();
+        assert!(list().is_err());
+    }
 }

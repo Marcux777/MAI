@@ -2,7 +2,7 @@ use mai_app::AppDirs;
 use std::io;
 
 fn main() -> io::Result<()> {
-    let (mut allow_add, mut allow_pdf, mut attach, mut edit, mut text, mut annotations) = (false, false, false, false, false, false);
+    let (mut allow_add, mut allow_pdf, mut attach, mut edit, mut text, mut annotations, mut organize) = (false, false, false, false, false, false, false);
     for arg in std::env::args_os().skip(1) {
         match arg.to_str() {
             Some("--allow-add") if !allow_add => allow_add = true,
@@ -11,13 +11,14 @@ fn main() -> io::Result<()> {
             Some("--allow-edit") if !edit => edit = true,
             Some("--allow-text") if !text => text = true,
             Some("--allow-annotations") if !annotations => annotations = true,
+            Some("--allow-organize") if !organize => organize = true,
             _ => {
-                eprintln!("Uso: mai-mcp [--allow-add] [--allow-pdf] [--allow-attach] [--allow-edit] [--allow-text] [--allow-annotations]");
+                eprintln!("Uso: mai-mcp [--allow-add] [--allow-pdf] [--allow-attach] [--allow-edit] [--allow-text] [--allow-annotations] [--allow-organize]");
                 std::process::exit(2)
             }
         }
     }
     let dirs = AppDirs::from_lookup(|k| std::env::var(k).ok())
         .ok_or_else(|| io::Error::other("HOME inválido"))?;
-    mai_app::mcp::serve_stdio(dirs, allow_add, allow_pdf, attach, edit, text, annotations)
+    mai_app::mcp::serve_stdio(dirs, allow_add, allow_pdf, attach, edit, text, annotations, organize)
 }

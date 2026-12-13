@@ -48,3 +48,7 @@ O desktop só atende depois de reconciliar. Conferir configuração e identidade
 ### A7 e B1 · Fichamento
 
 A opção --allow-annotations e o último sufixo ,annotations na ponte autorizam mai_evidence_matrix. Para mai_annotate é necessário autorizar também a busca integral nas duas pontas. Ver [contrato de evidências](anotacoes.md). O agente só registra trechos literais de unidades indexadas, após conferir arquivo e índice. Não edita nem exclui destaques.
+
+### A8 · Coleções
+
+Use --allow-organize e acrescente ,organize depois de todos os outros sufixos autorizados no desktop. A sessão permite consultar nomes e vínculos de estantes, criar estantes e alterar a participação de uma edição com mai_collections, mai_create_collection e mai_set_membership. O cliente pode enviar nomes e vínculos ao modelo e ao histórico. Não há confirmação individual para cada mudança. Sem permissão de excluir estantes ou edições. Remova as opções e reinicie para revogar.
