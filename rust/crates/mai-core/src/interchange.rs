@@ -221,3 +221,50 @@ mod tests {
         assert!(!warnings.join(" ").contains("privado"));
     }
 }
+
+mod ris;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Csl,
+    Ris,
+}
+
+impl Format {
+    pub fn parse(self, bytes: &[u8]) -> Result<Vec<Row>, &'static str> {
+        if bytes.len() > LIMIT {
+            return Err("Arquivo acima de 16 MiB.");
+        }
+        match self {
+            Self::Csl => read_csl(bytes),
+            Self::Ris => {
+                ris::parse(std::str::from_utf8(bytes).map_err(|_| "Use arquivo RIS em UTF-8.")?)
+            }
+        }
+    }
+
+    pub fn encode(
+        self,
+        index: usize,
+        fields: &Fields,
+        source: &Value,
+        output: &mut Vec<u8>,
+    ) -> Result<Vec<String>, &'static str> {
+        let (value, mut warnings) = csl_item(index + 1, fields, source)?;
+        match self {
+            Self::Csl => {
+                output.push(if index == 0 { b'[' } else { b',' });
+                serde_json::to_writer(&mut *output, &value).map_err(|_| "Erro de serialização.")?;
+            }
+            Self::Ris => output.extend_from_slice(ris::write(fields, &mut warnings).as_bytes()),
+        }
+        if output.len() >= LIMIT {
+            return Err("Saída acima de 16 MiB.");
+        }
+        Ok(warnings)
+    }
+    pub fn finish(self, output: &mut Vec<u8>) {
+        if self == Self::Csl {
+            output.push(b']');
+        }
+    }
+}

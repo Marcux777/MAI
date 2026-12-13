@@ -10,3 +10,9 @@ A4a implementa no serviço Library a entrada e saída CSL-JSON. A4b acrescenta R
 
 Cada registro recebe posição a partir de 1, avisos e resultado (ID criado ou motivo da rejeição integral). Um conflito em qualquer chave rejeita a referência inteira, inclusive quando a colisão ocorre no próprio lote. Continuar com a próxima. O id CSL recebido vale só no documento de entrada. Informar sua substituição por um número sequencial na saída. Preservar citation-key quando informada. Vínculo da prévia com a identidade do banco, consumo único ao confirmar. Exportar somente para arquivo novo, com modo 0600 desde a criação e publicação sem substituir arquivos existentes.
 Aceitar e exportar somente a lista FIELDS de A3, com citation_key representada por citation-key. Descartar e contabilizar os campos desconhecidos, inclusive extensões aninhadas. Nomes usam literal ou family e given. Datas aceitam apenas o primeiro conjunto de date-parts com aviso em caso de intervalo.
+
+## A4b · RIS
+
+Ler registros delimitados por TY e ER, inclusive CRLF, autores repetidos e linhas de continuação. Falha de delimitação recusa o lote. Reunir SP e EP, reconhecer data parcial e avisar sobre campos não mapeados. Nunca interpretar notas ou links como instruções. Emitir somente campos mapeados. Separar autores e evitar que linhas internas do resumo gerem etiquetas adicionais. Referência para compatibilidade de tipos e etiquetas, [tradutor RIS do Zotero](https://github.com/zotero/translators/blob/master/RIS.js).
+
+O perfil de entrada aceita JOUR, BOOK, CHAP, CONF, THES, RPRT, ELEC, DATA, NEWS, MGZN, PAT, COMP, GEN e as variantes EJOUR, EBOOK, CPAPER e ECHAP. Rejeitar só a referência de tipo desconhecido. Na saída, usar o primeiro código do mapa TYPES para cada tipo CSL. Na falta de equivalente, usar GEN com aviso de perda. Não há garantia de equivalência entre os demais tipos do Zotero e este perfil.

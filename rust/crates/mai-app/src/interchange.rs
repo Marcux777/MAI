@@ -2,7 +2,7 @@
 use crate::{AppError, Library};
 use mai_core::{
     domain::BookPatch,
-    interchange::{self, Row, LIMIT, MAX_ITEMS},
+    interchange::{Format, Row, LIMIT, MAX_ITEMS},
     ports::PortError,
 };
 use mai_db::{bibliography, books};
@@ -26,7 +26,7 @@ pub struct Outcome {
 }
 
 impl Library {
-    pub fn preview_csl(&self, path: &Path) -> Result<Preview, AppError> {
+    pub fn preview_references(&self, format: Format, path: &Path) -> Result<Preview, AppError> {
         let dir = path.parent().ok_or(AppError::Io)?;
         let (file, info) = open_regular_in_roots(&[dir.into()], path)
             .map_err(|_| AppError::BookInput("Escolha um arquivo regular sem links."))?;
@@ -37,7 +37,7 @@ impl Library {
         file.take(LIMIT as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| AppError::Io)?;
-        let rows = interchange::read_csl(&bytes).map_err(AppError::BookInput)?;
+        let rows = format.parse(&bytes).map_err(AppError::BookInput)?;
         Ok(Preview {
             catalog: self.pool().catalog_lock().dev_ino(),
             rows,
@@ -90,26 +90,25 @@ impl Library {
             .collect())
     }
 
-    pub fn export_csl(&self, ids: &[i64], dest: &Path) -> Result<Vec<(usize, String)>, AppError> {
+    pub fn export_references(
+        &self,
+        format: Format,
+        ids: &[i64],
+        dest: &Path,
+    ) -> Result<Vec<(usize, String)>, AppError> {
         if ids.is_empty() || ids.len() > MAX_ITEMS {
             return Err(AppError::Export("selecione de 1 a 5 mil referências"));
         }
-        let mut output = vec![b'['];
+        let mut output = Vec::new();
         let mut warnings = Vec::new();
         for (index, &id) in ids.iter().enumerate() {
             let state = self.pool().read(|conn| bibliography::read(conn, id))?;
-            let (value, notes) = interchange::csl_item(index + 1, &state.fields, &state.record)
+            let notes = format
+                .encode(index, &state.fields, &state.record, &mut output)
                 .map_err(AppError::Export)?;
             warnings.extend(notes.into_iter().map(|msg| (index + 1, msg)));
-            if index > 0 {
-                output.push(b',');
-            }
-            serde_json::to_writer(&mut output, &value).map_err(|_| AppError::Io)?;
-            if output.len() >= LIMIT {
-                return Err(AppError::Export("saída acima de 16 MiB"));
-            }
         }
-        output.push(b']');
+        format.finish(&mut output);
         let dir = open_dir_anchored(dest.parent().ok_or(AppError::Io)?, &[], false)
             .map_err(|_| AppError::Io)?;
         let name = dest
@@ -159,23 +158,23 @@ mod tests {
             {"title":"PMID repetido","type":"book","PMID":"123"}
         ]);
         fs::write(&input, data.to_string()).unwrap();
-        let preview = lib.preview_csl(&input).unwrap();
+        let preview = lib.preview_references(Format::Csl, &input).unwrap();
         assert_eq!(preview.rows().len(), 5);
         assert!(preview.rows()[0].warnings.len() >= 4);
         assert!(other
-            .import_references(lib.preview_csl(&input).unwrap())
+            .import_references(lib.preview_references(Format::Csl, &input).unwrap())
             .is_err());
         fs::write(&input, "[").unwrap();
-        assert!(lib.preview_csl(&input).is_err());
+        assert!(lib.preview_references(Format::Csl, &input).is_err());
         let report = lib.import_references(preview).unwrap();
         let id = report[0].result.unwrap();
         assert_eq!(report[1].result, Err("DOI em uso."));
         assert_eq!(report[4].result, Err("PMID em uso."));
         assert!(report[2].result.is_err() && report[3].result.is_ok() && report[4].result.is_err());
         assert_eq!(lib.snapshot().unwrap().books.len(), 2);
-        assert!(lib.export_csl(&[id], &input).is_err());
+        assert!(lib.export_references(Format::Csl, &[id], &input).is_err());
         assert_eq!(fs::read_to_string(&input).unwrap(), "[");
-        lib.export_csl(&[id], &output).unwrap();
+        lib.export_references(Format::Csl, &[id], &output).unwrap();
         assert_eq!(
             fs::metadata(&output).unwrap().permissions().mode() & 0o777,
             0o600
@@ -184,7 +183,7 @@ mod tests {
         assert!(!text.contains("privado") && !text.contains("externo"));
         assert!(text.contains(r#""literal":"Rede, Brasil""#));
         let saved = other
-            .import_references(other.preview_csl(&output).unwrap())
+            .import_references(other.preview_references(Format::Csl, &output).unwrap())
             .unwrap()[0]
             .result
             .unwrap();
@@ -198,9 +197,16 @@ mod tests {
         for query in ["Lima", "Evidência"] {
             assert!(reopened.search(query).unwrap().contains(&saved));
         }
+        let ris = home.join("teste.ris");
+        lib.export_references(Format::Ris, &[id], &ris).unwrap();
+        let imported = lib.preview_references(Format::Ris, &ris).unwrap();
+        assert_eq!(
+            imported.rows()[0].item.as_ref().unwrap().fields["DOI"],
+            "10.1000/abc"
+        );
         let link = home.join("link.json");
         symlink(&output, &link).unwrap();
-        assert!(lib.preview_csl(&link).is_err());
-        assert!(lib.export_csl(&[id], &link).is_err());
+        assert!(lib.preview_references(Format::Csl, &link).is_err());
+        assert!(lib.export_references(Format::Csl, &[id], &link).is_err());
     }
 }
