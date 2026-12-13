@@ -18,6 +18,7 @@ pub mod fulltext;
 pub mod reader;
 pub mod annotations;
 pub mod trash;
+pub mod graph;
 pub mod text_query;
 mod import;
 mod library;

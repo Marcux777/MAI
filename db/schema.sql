@@ -411,3 +411,13 @@ CREATE TABLE IF NOT EXISTS trash (
 );
 CREATE VIEW IF NOT EXISTS active_edition AS
 SELECT * FROM edition WHERE id NOT IN (SELECT edition_id FROM trash);
+
+-- A origem da relação é a edição da evidência.
+CREATE TABLE IF NOT EXISTS citation_edge (
+  note_id TEXT NOT NULL REFERENCES annotation(id) ON DELETE CASCADE,
+  target INTEGER NOT NULL REFERENCES edition(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('cita','contesta','usa','melhora','reproduz')),
+  origin TEXT NOT NULL CHECK(origin IN ('user','agent')),
+  PRIMARY KEY(note_id,target,kind)
+);
+CREATE INDEX IF NOT EXISTS idx_citation_target ON citation_edge(target);

@@ -15,6 +15,7 @@ pub mod reading;
 pub mod reader;
 pub mod annotations;
 pub mod trash;
+pub mod graph;
 pub mod session;
 pub mod repo;
 pub mod schema;
