@@ -625,7 +625,10 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
         let quote=find(matrix.upcast_ref(),"matrix-quote").and_then(|l|l.downcast::<gtk::Label>().ok()).ok_or("sem destaque")?;
         if quote.text()!="Introdução à Programação"{return Err(format!("trecho divergente {}",quote.text()))}
         capture(&matrix,&out.join("fichamento.png"))?;
-        matrix.close();settle()?;
+        click(&matrix,"matrix-link")?;click(&window("relation-window")?,"relation-save")?;
+        let graph=window("graph-window")?;
+        if find(graph.upcast_ref(),"graph-edge").is_none(){return Err("relação não encontrada".into())}
+        capture(&graph,&out.join("relacoes.png"))?;graph.close();settle()?;
         click(&reader,"reader-ocr")?;
         capture(&reader,&out.join("ocr.png"))?;
         let text=find(reader.upcast_ref(),"reader-text").and_then(|l|l.downcast::<gtk::Label>().ok()).ok_or("texto ausente")?;

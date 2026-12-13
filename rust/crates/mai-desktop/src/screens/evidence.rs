@@ -239,6 +239,14 @@ pub(super) fn matrix(app: &Rc<App>, ids: Vec<i64>, term: String, offset: usize) 
             note.set_selectable(true);
             rows.append(&note);
             let actions = hbox(8);
+            let (next, weak, source) = (a.clone(), w.downgrade(), item.clone());
+            let link = button("Relacionar…", &["chip"], move || {
+                if let Some(w) = weak.upgrade() {
+                    super::graph::link(&next, &w, source.clone())
+                }
+            });
+            link.set_widget_name("matrix-link");
+            actions.append(&link);
             if item.linked {
                 let (a, weak, old) = (a.clone(), w.downgrade(), item.clone());
                 actions.append(&button("Conferir e abrir", &["chip"], move || {

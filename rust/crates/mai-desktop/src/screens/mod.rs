@@ -23,6 +23,7 @@ mod reading_dates;
 mod reader;
 mod evidence;
 mod trash;
+mod graph;
 mod reading_sessions;
 mod quick;
 mod review;

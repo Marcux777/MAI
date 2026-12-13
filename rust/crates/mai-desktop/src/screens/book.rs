@@ -315,6 +315,8 @@ fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
     left.append(&notes);
     let next = app.clone();
     left.append(&button("Fichamento…", &["chip"], move || super::evidence::matrix(&next, vec![edition], String::new(), 0)));
+    let next = app.clone();
+    left.append(&button("Referências e relações…", &["chip"], move || super::graph::open(&next, edition, 0)));
     let reviews = panel("Resenhas online");
     reviews.set_widget_name("book-online-reviews");
     let links = online_review_links(detail);
