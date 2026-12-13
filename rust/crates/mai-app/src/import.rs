@@ -85,6 +85,19 @@ impl SearchGate for EveryProvider {
 }
 
 
+// A cópia gerenciada recebe um UUID. O título deve vir do nome escolhido na origem.
+struct TextTitle<'a>(&'a Path);
+
+impl FileExtractor for TextTitle<'_> {
+    fn extract(&self, _: &str) -> Result<mai_core::domain::ExtractedMetadata, PortError> {
+        Ok(mai_core::domain::ExtractedMetadata {
+            title: self.0.file_stem().and_then(|s| s.to_str()).map(str::to_owned),
+            authors: Vec::new(), identifiers: Vec::new(), language: None,
+            year: None, pages: None, format: None, drm: false,
+        })
+    }
+}
+
 impl Library {
     /// Antes da primeira importação: repara organizações interrompidas e trava a pasta de importação.
     /// Um erro bloqueia a importação e é tentado de novo na próxima.
@@ -110,6 +123,22 @@ impl Library {
         extractor: &dyn FileExtractor,
         providers: &[&dyn MetadataProvider],
     ) -> ImportResult {
+        if !mai_runtime::watcher::is_supported_ebook_path(source) {
+            return ImportResult {
+                source: source.to_path_buf(),
+                status: ImportStatus::Failed("Formato não suportado.".into()),
+            };
+        }
+        self.import_selected_file(source, extractor, providers)
+    }
+
+    /// Seleção explícita pelo usuário. Inclui TXT e HTML sem consulta a provedores.
+    pub fn import_selected_file(
+        &self,
+        source: &Path,
+        extractor: &dyn FileExtractor,
+        providers: &[&dyn MetadataProvider],
+    ) -> ImportResult {
         let status = self
             .copy_and_ingest(source, extractor, providers)
             .unwrap_or_else(ImportStatus::Failed);
@@ -130,7 +159,8 @@ impl Library {
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
-        if !SUPPORTED_EXTENSIONS.contains(&extension.as_str()) {
+        let local_text = matches!(extension.as_str(), "txt" | "html" | "htm");
+        if !local_text && !SUPPORTED_EXTENSIONS.contains(&extension.as_str()) {
             return Err("Formato não suportado.".into());
         }
         let not_regular = || "Não é um arquivo comum (links não são aceitos).".to_string();
@@ -174,6 +204,9 @@ impl Library {
         staged.publish(&final_name).map_err(|e| failed(e.sanitized_code()))?;
 
         let target = self.config.uploads_dir.join(&final_name);
+        let title = TextTitle(source);
+        let extractor = if local_text { &title as &dyn FileExtractor } else { extractor };
+        let providers = if local_text { &[][..] } else { providers };
         let outcome = ingest_file_searching_blocking(
             self.pool(),
             &self.roots,
@@ -216,4 +249,21 @@ mod tests {
         assert_eq!(names(Some(" ")), names(None));
         assert_eq!(names(Some("chave")), ["crossref", "datacite", "openlibrary", "google_books", "bookbrainz", "openalex"]);
     }
+}
+
+#[test]
+fn local_text_files_stay_out_of_automatic_online_jobs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap();
+    let dirs = crate::AppDirs { home: home.clone(), config: home.join("config"), data: home.join("data") };
+    let library = Library::create(&dirs, dirs.default_db()).unwrap();
+    for (ext, data) in [("html", "<p>Um texto</p>"), ("txt", "Outra referência")] {
+        let path = home.join(format!("documento.{ext}"));
+        std::fs::write(&path, data).unwrap();
+        assert!(!mai_runtime::watcher::is_supported_ebook_path(&path));
+        assert_eq!(library.import_selected_file(&path, &local_extractor(), &[]).status, ImportStatus::Added);
+    }
+    assert_eq!(library.snapshot().unwrap().books.len(), 2);
+    assert!(library.snapshot().unwrap().books.iter().all(|b| b.title == "documento"));
+    assert!(library.pending_metadata().unwrap().is_empty());
 }

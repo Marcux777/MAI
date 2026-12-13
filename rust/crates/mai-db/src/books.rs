@@ -38,7 +38,7 @@ pub fn list_books_conn(
     conn: &Connection,
     filter: &BookFilter,
 ) -> Result<(i64, Vec<BookRow>), PortError> {
-    let mut joins = String::from("FROM edition e JOIN work w ON w.id = e.work_id");
+    let mut joins = String::from("FROM active_edition e JOIN work w ON w.id = e.work_id");
     let mut wheres: Vec<String> = Vec::new();
     let mut bind_vals: Vec<SqlValue> = Vec::new();
 
@@ -377,7 +377,7 @@ pub fn get_detail_conn(
                     COALESCE(e.subtitle, ''), e.publisher, e.pub_year, e.pages,
                     e.format, COALESCE(e.language, w.language), w.description,
                     e.rating, COALESCE(e.read_status, 'unread')
-             FROM edition e
+             FROM active_edition e
              JOIN work w ON w.id = e.work_id
              WHERE e.id = ?1",
             params![edition_id],
@@ -437,8 +437,8 @@ pub fn get_detail_conn(
     let files = {
         let mut stmt = conn
             .prepare(
-                "SELECT id, path, ext, size_bytes, sha256, mime, COALESCE(drm, 0), added_at, last_seen
-                 FROM file WHERE edition_id = ?1 ORDER BY id ASC",
+                "SELECT id, path, ext, size_bytes, sha256, mime, COALESCE(drm, 0), added_at, last_seen, o.kind, o.host
+                 FROM file LEFT JOIN file_origin o ON o.file_id = file.id WHERE edition_id = ?1 ORDER BY id ASC",
             )
             .map_err(|e| PortError::Storage(e.to_string()))?;
         let res = stmt
@@ -453,6 +453,8 @@ pub fn get_detail_conn(
                     drm: r.get::<_, i64>(6)? != 0,
                     added_at: normalize_timestamp_opt(r.get(7)?),
                     last_seen: normalize_timestamp_opt(r.get(8)?),
+                    origin: r.get(9)?,
+                    download_host: r.get::<_, Option<String>>(10)?.filter(|host| mai_core::plugin::valid_host(host)),
                 })
             })
             .map_err(|e| PortError::Storage(e.to_string()))?
@@ -1047,7 +1049,8 @@ pub fn delete_editions_tx(
         };
 
         let mut stmt = conn
-            .prepare("SELECT path FROM file WHERE edition_id = ?1")
+            .prepare("SELECT path FROM file WHERE edition_id = ?1
+                      AND NOT EXISTS (SELECT 1 FROM file_origin WHERE file_id = file.id AND kind = 'linked')")
             .map_err(|e| PortError::Storage(e.to_string()))?;
         let file_paths = stmt
             .query_map(params![edition_id], |r| r.get::<_, String>(0))
@@ -1091,7 +1094,7 @@ pub fn list_pending_reviews_conn(
     let cmp_op = if inclusive_max { "<=" } else { "<" };
     let count_sql = format!(
         "SELECT COUNT(*) FROM identify_result
-         WHERE auto_accepted = 0 AND top_score >= ?1 AND top_score {cmp_op} ?2"
+         WHERE edition_id NOT IN (SELECT edition_id FROM trash) AND auto_accepted = 0 AND top_score >= ?1 AND top_score {cmp_op} ?2"
     );
     let total: i64 = conn
         .query_row(&count_sql, params![min_score, max_score], |r| r.get(0))
@@ -1101,7 +1104,7 @@ pub fn list_pending_reviews_conn(
         "SELECT ir.edition_id, COALESCE(w.title, e.title, ''), e.title,
                 CAST(ROUND(ir.top_score * 1000.0) AS INTEGER), ir.candidates_json
          FROM identify_result ir
-         JOIN edition e ON e.id = ir.edition_id
+         JOIN active_edition e ON e.id = ir.edition_id
          LEFT JOIN work w ON w.id = e.work_id
          WHERE ir.auto_accepted = 0 AND ir.top_score >= ?1 AND ir.top_score {cmp_op} ?2
          ORDER BY ir.created_at ASC, ir.edition_id ASC
@@ -1420,7 +1423,7 @@ pub fn check_mergeable_conn(conn: &Connection, keep_id: i64, drop_id: i64) -> Re
         return Err(PortError::InvalidInput(MERGE_SAME_EDITION.into()));
     }
     let work_of = |id: i64| -> Result<i64, PortError> {
-        conn.query_row("SELECT work_id FROM edition WHERE id = ?1", params![id], |r| r.get(0))
+        conn.query_row("SELECT work_id FROM active_edition WHERE id = ?1", params![id], |r| r.get(0))
             .optional()
             .map_err(storage)?
             .ok_or_else(|| PortError::NotFound(format!("Edição {id} não encontrada")))
@@ -1598,6 +1601,9 @@ pub fn merge_editions_tx(conn: &Connection, keep_id: i64, drop_id: i64) -> Resul
     conn.execute("UPDATE organize_op SET edition_id = ?1 WHERE edition_id = ?2", params![keep_id, drop_id])
         .map_err(storage)?;
 
+    crate::graph::merge(conn,keep_id,drop_id)?;
+    conn.execute("UPDATE annotation SET edition_id = ?1, revision=revision+1 WHERE edition_id = ?2", params![keep_id, drop_id]).map_err(storage)?;
+    conn.execute("UPDATE reference_note SET edition_id = ?1 WHERE edition_id = ?2", params![keep_id, drop_id]).map_err(storage)?;
     conn.execute("DELETE FROM edition WHERE id = ?1", params![drop_id]).map_err(storage)?;
     // Com B apagado, A ganha a chave de citação se recebeu o registro dele.
     crate::csl::ensure_key_from_record_tx(conn, keep_id)?;

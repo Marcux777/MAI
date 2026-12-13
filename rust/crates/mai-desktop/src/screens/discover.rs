@@ -19,7 +19,8 @@ fn choice(
     column.append(&label(title, &["strong", "small"]));
     let mut names = vec!["Todos"];
     names.extend(options.iter().map(String::as_str));
-    let dropdown = gtk::DropDown::from_strings(&names);
+    let dropdown = widgets::text_menu(&names, options.len() > 6);
+    dropdown.update_property(&[gtk::accessible::Property::Label(title)]);
     let selected = current
         .and_then(|c| options.iter().position(|o| *o == c))
         .map_or(0, |i| i as u32 + 1);
@@ -46,7 +47,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     let words = vbox(4);
     words.set_hexpand(true);
     words.append(&label("Qual a próxima leitura?", &["h1"]));
-    words.append(&label("Sugestões entre os livros não lidos do seu acervo.", &["muted"]));
+    words.append(&label("Escolha entre os itens que você ainda não leu.", &["muted"]));
     head.append(&words);
     let random = {
         let (app, ids) = (Rc::clone(app), found.clone());
@@ -55,13 +56,6 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     random.set_sensitive(!found.is_empty());
     head.append(&random);
     box_.append(&head);
-    // Humor: o lugar do protótipo, ainda sem dado.
-    let mood = hbox(10);
-    mood.append(&widgets::tag("Humor", &["strong", "small"]));
-    mood.append(&widgets::tag("Ainda não disponível", &["badge"]));
-    mood.set_widget_name("unavailable");
-    mood.set_margin_top(10);
-    box_.append(&mood);
     // Tamanho, etiqueta e idioma numa linha, que quebra em janela estreita.
     let filters = widgets::flow(24);
     let size_group = vbox(6);
@@ -85,19 +79,28 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     filters.append(&choice(app, "Idioma", core::languages(snapshot), want.language.clone(), |d, v| {
         d.language = v
     }));
+    if want != core::Discover::default() {
+        let next = app.clone();
+        let reset = button("Limpar filtros", &["link"], move || {
+            next.state.borrow_mut().discover = core::Discover::default();
+            next.render();
+        });
+        reset.set_halign(gtk::Align::Start);
+        filters.append(&reset);
+    }
     box_.append(&filters);
     column.append(&box_);
 
     if found.is_empty() {
         column.append(&classed(
-            label("Nenhum livro não lido combina com esses filtros.", &["muted"]),
+            label("Nenhuma sugestão para esses filtros.", &["muted"]),
             &["panel"],
         ));
     } else {
         let subtitle = if found.len() > core::SHELF_LIMIT {
-            format!("{} combinam; mostrando {}", found.len(), core::SHELF_LIMIT)
+            format!("{} de {} itens", core::SHELF_LIMIT, found.len())
         } else {
-            core::plural(found.len(), "livro combina", "livros combinam")
+            core::plural(found.len(), "item combina", "itens combinam")
         };
         let result = Shelf {
             title: "Combina com você agora".into(),
@@ -106,14 +109,6 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         };
         column.append(&widgets::shelf(app, snapshot, &result));
     }
-    column.append(&label("Autores e séries que você acompanha", &["h2"]));
-    column.append(&widgets::soon_grid(
-        &[
-            ("Acompanhar autor ou série", "Quantos você tem na estante e quantos faltam."),
-            ("Lançamentos", "Novos livros de quem você acompanha, quando estiver online."),
-            ("Lista personalizada", "Livros que ainda não estão no seu acervo."),
-        ],
-        3,
-    ));
+    column.append(&widgets::unavailable(&["Filtro por humor", "Acompanhar autores e séries"]));
     super::scrolled(&column)
 }

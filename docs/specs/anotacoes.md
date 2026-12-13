@@ -1,0 +1,15 @@
+# A7 e B1 · Anotações e evidências
+
+Notas privadas livres continuam na ficha da edição. Cada destaque nasce de uma seleção do texto extraído no leitor e inclui edição, anexo, hash, unidade, trecho literal, ocorrência, cor e comentário opcional. Um destaque é também uma nota ligada à página. Validar a origem antes de criar, conferir seleção e unidade e recusar sobreposição no mesmo campo. Mostrar cores na visão de texto, permitir editar cor e comentário, localizar por termo e voltar à página. Não marcar texto transitório do OCR. Não modificar PDF ou original.
+
+Preservar destaques privados na edição se o arquivo sair do acervo. Não redirecionar o link a outro conteúdo. O link só vale após verificar o hash, unidade e trecho no arquivo atual. A mesclagem transfere as anotações para a edição mantida. A exclusão definitiva da edição remove suas anotações. Usuário pode remover destaques individualmente. Backups anteriores permanecem. Usar revisão para detectar mudanças simultâneas. Guardar origem do registro e da última alteração, diferenciando pessoa e agente.
+
+Fichamento de uma ou várias fontes com problema, objetivo, método, algoritmos, dados, métricas, resultados, limitações, lacunas e relevância. Associar o campo de análise ao destaque. Matriz de evidências gerada por consulta, com título, edição, unidade, trecho, comentário, autoria e campo. Exibir como texto inerte, com seleção de edições e limites de volume. Sem envio automático.
+
+MCP desabilitado por padrão. Exigir --allow-annotations e sufixo ,annotations na ponte para consultar destaques e evidências. Para registrar destaque exigir também --allow-text e o sufixo ,text, e validar o trecho no arquivo autorizado. Sem edição ou exclusão por agente e sem acesso a notas livres. O aviso informa que comentários privados e trechos podem chegar ao modelo e histórico. Nada de caminhos nas respostas. Validar permissões cruzadas e conflitos em acervos sintéticos.
+
+Cada destaque recebe UUID e versão monotônica. A posição inicial é contada em bytes UTF-8 e o fim é exclusivo. Conferir fronteiras válidas e igualdade literal. Até 2 mil bytes por trecho, 4 mil por comentário. Consultas paginadas por 20 resultados em até 50 edições por chamada. Não retornar hash local ou caminho como metadado de ferramenta. As anotações preservadas após desvinculação continuam privadas e disponíveis na matriz com indicação da falta de vínculo. A exclusão do destaque não altera backups existentes.
+
+Uma anotação registra um único campo de análise, com autor de criação e responsável pelo comentário atual. Um trecho pode sustentar campos diferentes. Guardar autoria por campo mesmo se o usuário mudar apenas a cor. Cópias de segurança ficam sob controle do usuário, até que ele as apague no local escolhido. Não há purga automática.
+A permissão de sessão permite gravações sem diálogo adicional. O cliente deve instruir o agente a agir apenas a pedido do usuário.
+A matriz mostra o registro histórico. catalog_linked indica somente a associação no banco. source_verification retorna not_checked. O leitor confere o arquivo atual antes de abrir o vínculo.

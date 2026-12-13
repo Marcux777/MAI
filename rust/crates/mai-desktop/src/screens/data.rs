@@ -25,20 +25,6 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         "Sua biblioteca fica no seu computador. Sem conta e sem servidor.",
     ));
 
-    // Aparência: título à esquerda, escolha Claro | Escuro à direita.
-    let look = classed(hbox(16), &["panel"]);
-    let words = vbox(4);
-    words.set_hexpand(true);
-    words.append(&label("Aparência", &["h2"]));
-    words.append(&label("Cores de biblioteca antiga nos dois modos.", &["muted", "small"]));
-    look.append(&words);
-    let handle = Rc::clone(app);
-    look.append(&widgets::segmented(
-        &[("Claro", !app.dark()), ("Escuro", app.dark())],
-        move |i| handle.set_dark(i == 1),
-    ));
-    column.append(&look);
-
     // Internet: o que sai do computador e a chave para desligar.
     let online = app.online_lookups();
     let net = classed(hbox(16), &["panel"]);
@@ -95,7 +81,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     let actions = hbox(10);
     let change = {
         let app = Rc::clone(app);
-        button("Trocar de acervo ou ajustar pastas", &[], move || app.choose_again())
+        button("Trocar de acervo ou ajustar pastas", &[], move || app.choose_again(None))
     };
     actions.append(&change);
     if let Some(folder) = snapshot.db_path.parent().map(std::path::Path::to_path_buf) {
@@ -107,16 +93,14 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     keep.set_widget_name("safekeeping");
     keep.append(&action(app, "backup-now", "Fazer cópia de segurança…", super::safekeeping::backup));
     keep.append(&action(app, "restore-backup", "Restaurar de uma cópia…", super::safekeeping::restore));
-    keep.append(&action(app, "export-json", "Exportar tudo (JSON)…", |app| {
-        super::safekeeping::export(app, mai_app::ExportFormat::Json)
-    }));
-    keep.append(&action(app, "export-csv", "Exportar CSV (Goodreads)…", |app| {
-        super::safekeeping::export(app, mai_app::ExportFormat::GoodreadsCsv)
-    }));
+    keep.append(&widgets::action_menu(app, "Exportar acervo", &[
+        ("export-json", "JSON…", |a| super::safekeeping::export(a, mai_app::ExportFormat::Json)),
+        ("export-csv", "CSV para Goodreads…", |a| super::safekeeping::export(a, mai_app::ExportFormat::GoodreadsCsv)),
+    ]));
     library.append(&keep);
     library.append(&label(
-        "A cópia de segurança é conferida depois de gravada. Restaurar cria um acervo novo a partir da cópia; \
-         o atual não é alterado. Os arquivos exportados só podem ser lidos pela sua conta.",
+        "A MAI confere a cópia depois de gravá-la. Restaurar cria outro acervo e preserva o atual. \
+         Só sua conta pode ler os arquivos exportados.",
         &["muted", "small"],
     ));
     column.append(&library);
@@ -124,16 +108,16 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     // Duas colunas: o que já funciona hoje.
     let import = panel("Importar arquivos");
     let identified = format!(
-        "EPUB, PDF e MOBI são copiados para a pasta de importação e identificados nas fontes abertas ({}). \
-         Os originais não são movidos.",
+        "A MAI copia EPUB, PDF, MOBI e AZW e consulta fontes abertas ({}). \
+         Para HTML e TXT, usa apenas os dados locais. Os originais ficam no lugar.",
         core::enrich::texts(app.language()).sources
     );
     import.append(&label(
         if online {
             identified.as_str()
         } else {
-            "EPUB, PDF e MOBI são copiados para a pasta de importação e catalogados com os dados do próprio \
-             arquivo (consultas online desligadas). Os originais não são movidos."
+            "A MAI copia EPUB, PDF, MOBI, AZW, HTML e TXT e usa os dados do próprio arquivo. \
+             Os originais ficam no lugar."
         },
         &["muted"],
     ));
@@ -165,9 +149,14 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     column.append(&widgets::columns(20, &[import.upcast_ref(), tasks.upcast_ref()]));
 
     let organize = panel("Organizador de arquivos");
-    organize.append(&label("Veja os nomes e destinos sugeridos para os ebooks do acervo, sem mover nada.", &["muted"]));
+    let (hint, caption) = if app.library().is_some_and(|lib| lib.config().library_dirs.is_empty()) {
+        ("Indique uma pasta de destino para ver a prévia da organização.", "Configurar pastas deste acervo…")
+    } else {
+        ("Confira os nomes e destinos sugeridos antes de mover os arquivos.", "Ver prévia")
+    };
+    organize.append(&label(hint, &["muted"]));
     let handle = Rc::clone(app);
-    let preview = button("Ver prévia", &["primary"], move || super::organize_preview::open(&handle));
+    let preview = button(caption, &["primary"], move || super::organize_preview::open(&handle));
     preview.set_widget_name("open-organize-preview");
     preview.set_halign(gtk::Align::Start);
     organize.append(&preview);
@@ -175,15 +164,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     column.append(&organize);
     column.append(&review_panel(app));
 
-    column.append(&label("Próximas etapas", &["h2"]));
-    column.append(&widgets::soon_grid(
-        &[
-            ("Trazer seu histórico", "CSV do Goodreads ou do Skoob."),
-            ("Quando estiver online", "Lançamentos, recomendações e capas do Open Library."),
-            ("Lembretes", "Aviso quando um livro em leitura ficar parado."),
-        ],
-        3,
-    ));
+    column.append(&widgets::unavailable(&["Importação de histórico em CSV", "Lembretes de leitura"]));
     super::scrolled(&column)
 }
 
@@ -213,13 +194,22 @@ fn update_option(app: &Rc<App>) -> gtk::Box {
     note.set_widget_name("check-updates-note");
     words.append(&note);
     panel.append(&words);
+    if !channel {
+        let status = widgets::tag(match app.language() {
+            mai_core::reading::UiLanguage::Pt => "Indisponível",
+            mai_core::reading::UiLanguage::En => "Unavailable",
+        }, &["pill"]);
+        status.set_widget_name("check-updates");
+        status.set_valign(gtk::Align::Center);
+        panel.append(&status);
+        return panel;
+    }
     let handle = Rc::clone(app);
     let choice = widgets::segmented(
         &[(texts.on, on && !broken), (texts.off, !on || broken)],
         move |i| handle.set_check_updates(i == 0),
     );
     choice.set_widget_name("check-updates");
-    choice.set_sensitive(channel);
     panel.append(&choice);
     panel
 }
@@ -265,11 +255,13 @@ fn review_panel(app: &Rc<App>) -> gtk::Box {
     let count = app.state.borrow().review_pending;
     let panel = panel(texts.title);
     panel.set_widget_name("review-panel");
-    if count == 0 {
+    if count == Some(0) {
         panel.append(&label(texts.empty, &["muted"]));
+        return panel;
     }
     let handle = Rc::clone(app);
-    let open = button(&review_words::pending_label(app.language(), count), &["primary"], move || super::review::open(&handle));
+    let caption = count.map(|n| review_words::pending_label(app.language(), n)).unwrap_or_else(|| texts.open.into());
+    let open = button(&caption, &["primary"], move || super::review::open(&handle));
     open.set_widget_name("open-review");
     open.set_halign(gtk::Align::Start);
     panel.append(&open);

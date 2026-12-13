@@ -8,13 +8,13 @@ use crate::time::now_utc_sqlite;
 
 pub fn list_collections_conn(conn: &Connection) -> Result<CollectionsSummary, PortError> {
     let total_editions: i64 = conn
-        .query_row("SELECT COUNT(*) FROM edition", [], |r| r.get(0))
+        .query_row("SELECT COUNT(*) FROM active_edition", [], |r| r.get(0))
         .map_err(|e| PortError::Storage(e.to_string()))?;
 
     let unfiled_count: i64 = conn
         .query_row(
             "SELECT COUNT(e.id)
-             FROM edition e
+             FROM active_edition e
              LEFT JOIN collection_item ci ON ci.edition_id = e.id
              WHERE ci.edition_id IS NULL",
             [],
@@ -23,7 +23,7 @@ pub fn list_collections_conn(conn: &Connection) -> Result<CollectionsSummary, Po
         .map_err(|e| PortError::Storage(e.to_string()))?;
 
     let mut count_stmt = conn
-        .prepare("SELECT collection_id, COUNT(edition_id) FROM collection_item GROUP BY collection_id")
+        .prepare("SELECT collection_id, COUNT(edition_id) FROM collection_item WHERE edition_id NOT IN (SELECT edition_id FROM trash) GROUP BY collection_id")
         .map_err(|e| PortError::Storage(e.to_string()))?;
     let mut counts: HashMap<i64, i64> = HashMap::new();
     let count_rows = count_stmt

@@ -93,6 +93,13 @@ CREATE TABLE IF NOT EXISTS file (
   last_seen   TEXT
 );
 
+-- Ausência de linha preserva o tratamento de importações anteriores.
+CREATE TABLE IF NOT EXISTS file_origin (
+  file_id INTEGER PRIMARY KEY REFERENCES file(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('linked','copy','inbox','download')),
+  host TEXT CHECK (host IS NULL OR (kind = 'download' AND length(host) <= 253))
+);
+
 -- Cache bruto dos provedores
 CREATE TABLE IF NOT EXISTS provider_hit (
   id          INTEGER PRIMARY KEY,
@@ -327,3 +334,95 @@ CREATE INDEX IF NOT EXISTS idx_match_event_edition ON match_event(edition_id);
 CREATE INDEX IF NOT EXISTS idx_org_manifest_status ON organize_manifest(status);
 CREATE INDEX IF NOT EXISTS idx_org_op_manifest ON organize_op(manifest_id);
 CREATE INDEX IF NOT EXISTS idx_org_op_status ON organize_op(status);
+
+-- Notas privadas da edição. Um corpo importado pode conter marcação e nunca é executado.
+CREATE TABLE IF NOT EXISTS reference_note (
+  id INTEGER PRIMARY KEY,
+  edition_id INTEGER NOT NULL REFERENCES edition(id) ON DELETE CASCADE,
+  body TEXT NOT NULL CHECK(length(body) BETWEEN 1 AND 65536),
+  origin TEXT NOT NULL CHECK(origin IN ('zotero','user','agent')),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_reference_note_edition ON reference_note(edition_id);
+
+-- Índice local de anexos, preenchido apenas por ação explícita.
+CREATE TABLE IF NOT EXISTS text_index (
+  file_id INTEGER PRIMARY KEY REFERENCES file(id) ON DELETE CASCADE,
+  stamp TEXT NOT NULL,
+  first_page INTEGER NOT NULL,
+  units INTEGER NOT NULL,
+  blank INTEGER NOT NULL
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS page_fts USING fts5(
+  body, file_id UNINDEXED, unit UNINDEXED,
+  tokenize = 'unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER IF NOT EXISTS trg_drop_pages AFTER DELETE ON text_index BEGIN
+  DELETE FROM page_fts WHERE rowid>=OLD.first_page AND rowid<OLD.first_page+OLD.units AND file_id=OLD.file_id;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_invalidate_pages AFTER UPDATE OF edition_id,sha256,drm,ext,path ON file
+WHEN NEW.edition_id IS NOT OLD.edition_id OR NEW.sha256 IS NOT OLD.sha256
+  OR NEW.drm IS NOT OLD.drm OR NEW.ext IS NOT OLD.ext OR NEW.path IS NOT OLD.path
+BEGIN
+  DELETE FROM text_index WHERE file_id=OLD.id;
+END;
+CREATE TABLE IF NOT EXISTS saved_query (
+  name TEXT PRIMARY KEY,
+  filters TEXT NOT NULL CHECK(json_valid(filters))
+);
+
+CREATE TABLE IF NOT EXISTS reader_state (
+  file_id INTEGER PRIMARY KEY REFERENCES file(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL CHECK(position BETWEEN 1 AND 5000)
+);
+CREATE TABLE IF NOT EXISTS reader_mark (
+  file_id INTEGER NOT NULL REFERENCES reader_state(file_id) ON DELETE CASCADE,
+  unit INTEGER NOT NULL CHECK(unit BETWEEN 1 AND 5000),
+  PRIMARY KEY(file_id,unit)
+);
+CREATE TRIGGER IF NOT EXISTS trg_reader_identity AFTER UPDATE OF edition_id,sha256,drm,ext ON file
+WHEN NEW.edition_id IS NOT OLD.edition_id OR NEW.sha256 IS NOT OLD.sha256
+  OR NEW.drm IS NOT OLD.drm OR NEW.ext IS NOT OLD.ext
+BEGIN
+  DELETE FROM reader_state WHERE file_id=OLD.id;
+END;
+
+CREATE TABLE IF NOT EXISTS annotation (
+  id TEXT PRIMARY KEY NOT NULL,
+  edition_id INTEGER NOT NULL REFERENCES edition(id) ON DELETE CASCADE,
+  file_id INTEGER NOT NULL,
+  sha TEXT NOT NULL,
+  unit INTEGER NOT NULL CHECK(unit BETWEEN 1 AND 5000),
+  start_byte INTEGER NOT NULL CHECK(start_byte>=0),
+  quote TEXT NOT NULL CHECK(length(quote) BETWEEN 1 AND 2000),
+  color TEXT NOT NULL CHECK(color IN ('yellow','blue','green','pink')),
+  field TEXT NOT NULL,
+  comment TEXT NOT NULL CHECK(length(comment)<=4000),
+  creator TEXT NOT NULL CHECK(creator IN ('user','agent')),
+  analyst TEXT NOT NULL CHECK(analyst IN ('user','agent')),
+  revision INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_annotation_edition ON annotation(edition_id,file_id,unit,start_byte);
+
+CREATE TABLE IF NOT EXISTS trash (
+  edition_id INTEGER PRIMARY KEY REFERENCES edition(id) ON DELETE CASCADE,
+  ticket TEXT NOT NULL UNIQUE,
+  removed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE VIEW IF NOT EXISTS active_edition AS
+SELECT * FROM edition WHERE id NOT IN (SELECT edition_id FROM trash);
+
+-- A origem da relação é a edição da evidência.
+CREATE TABLE IF NOT EXISTS citation_edge (
+  note_id TEXT NOT NULL REFERENCES annotation(id) ON DELETE CASCADE,
+  target INTEGER NOT NULL REFERENCES edition(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('cita','contesta','usa','melhora','reproduz')),
+  origin TEXT NOT NULL CHECK(origin IN ('user','agent')),
+  PRIMARY KEY(note_id,target,kind)
+);
+CREATE INDEX IF NOT EXISTS idx_citation_target ON citation_edge(target);
+
+CREATE TABLE IF NOT EXISTS group_note_page (
+  note_id INTEGER PRIMARY KEY REFERENCES reference_note(id) ON DELETE CASCADE,
+  page INTEGER NOT NULL CHECK(page BETWEEN 1 AND 5000)
+);

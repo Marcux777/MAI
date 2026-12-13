@@ -14,6 +14,7 @@ pub fn csl_pending_conn(conn: &Connection) -> Result<Vec<i64>, PortError> {
         .prepare(
             "SELECT e.id FROM edition e
              WHERE e.csl_json IS NULL
+               AND NOT EXISTS (SELECT 1 FROM file f WHERE f.edition_id=e.id AND lower(f.ext) IN ('txt','html','htm'))
                AND EXISTS (SELECT 1 FROM identifier i WHERE i.edition_id = e.id AND UPPER(i.scheme) IN ('DOI', 'ARXIV'))
              ORDER BY e.created_at DESC, e.id DESC",
         )

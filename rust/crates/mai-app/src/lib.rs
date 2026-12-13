@@ -6,14 +6,23 @@
 compile_error!("mai-app is Linux-only: it relies on mai-runtime (MP-1)");
 
 mod backup;
+pub mod bibliography;
+pub mod interchange;
 mod catalog_entry;
 mod config;
 mod covers;
 mod enrich;
 mod error;
 mod files;
+pub mod fulltext;
+pub mod reader;
+pub mod annotations;
+pub mod trash;
+pub mod graph;
+pub mod text_query;
 mod import;
 mod library;
+pub mod mcp;
 mod organize;
 mod organize_preview;
 mod progress;
@@ -34,7 +43,7 @@ pub use covers::{
 };
 pub use enrich::EnrichSession;
 pub use error::AppError;
-pub use files::{image_dimensions, FileRefusal, MAX_COVER_BYTES, MAX_COVER_SIDE};
+pub use files::{image_dimensions, pdf_ids, FileRefusal, MAX_COVER_BYTES, MAX_COVER_SIDE};
 pub use import::{local_extractor, online_providers, ImportResult, ImportStatus};
 pub use library::{candidates, suggest_folders, Candidate, Library, UpgradePlan};
 pub use mai_core::ids::WorkId;
@@ -53,6 +62,7 @@ pub use review::{
 };
 pub use shelves::ShelfChoice;
 pub use work_import::{
-    find_open_pdf, lookup_work, open_download, parse_work, AttachOutcome, PdfFetcher, PdfSource,
+    find_europe_pmc_pdf, find_open_pdf, lookup_work, open_download, parse_work, AttachOutcome, PdfFetcher, PdfSource,
     RegisterOutcome, WorkMatch,
 };
+pub mod citation;

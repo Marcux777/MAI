@@ -40,7 +40,7 @@ const PENDING: &str = "(ir.edition_id IS NULL
 pub fn pending_editions_conn(conn: &Connection) -> Result<Vec<i64>, PortError> {
     let sql = format!(
         "SELECT e.id FROM edition e LEFT JOIN identify_result ir ON ir.edition_id = e.id
-         WHERE {PENDING} ORDER BY e.created_at DESC, e.id DESC"
+         WHERE {PENDING} AND NOT EXISTS (SELECT 1 FROM file f WHERE f.edition_id=e.id AND lower(f.ext) IN ('txt','html','htm')) ORDER BY e.created_at DESC, e.id DESC"
     );
     let mut stmt = conn.prepare(&sql).map_err(storage)?;
     let ids = stmt.query_map(params![REVIEW_MIN_SCORE], |r| r.get(0)).map_err(storage)?;

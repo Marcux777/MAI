@@ -89,7 +89,7 @@ fn harden_helper(cmd: &mut Command, inherit_fd: Option<i32>) {
 pub struct SourcePinUnavailable;
 
 /// C5: private (0700) directory for the rendered page images, whatever the umask.
-fn private_tempdir() -> std::io::Result<TempDir> {
+pub(crate) fn private_tempdir() -> std::io::Result<TempDir> {
     use std::os::unix::fs::PermissionsExt;
     tempfile::Builder::new()
         .prefix("mai-ocr-")

@@ -213,6 +213,10 @@ fn ingest(
         .map_err(|e| PortError::Storage(e.to_string()))
     })?;
 
+    // Um arquivo desvinculado conserva o hash. Não o envie aos catálogos durante uma nova varredura.
+    if matches!(existing, Some((_, None, _))) {
+        return Err(RuntimeError::AlreadyExists);
+    }
     if let Some((fid, Some(eid), existing_path)) = existing {
         let all_roots: Vec<PathBuf> = roots
             .source_roots
@@ -222,7 +226,12 @@ fn ingest(
             .collect();
         let retained_path = match open_regular_in_roots(&all_roots, Path::new(&existing_path)) {
             Ok(_) => existing_path.as_str(),
-            Err(RuntimeError::NotFound) => path_str,
+            Err(RuntimeError::NotFound) => {
+                if mai_db::organize::SqliteOrganizeStore::new(pool).touches_original(&existing_path, &existing_path)? {
+                    return Err(RuntimeError::NotFound);
+                }
+                path_str
+            },
             Err(error) => return Err(error),
         };
         let now = now_utc_sqlite();

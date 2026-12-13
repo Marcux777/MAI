@@ -105,6 +105,8 @@ pub struct Library {
     pub(crate) import: Mutex<ImportSession>,
     /// Uma troca de capa por vez (arquivo e banco andam juntos).
     pub(crate) cover_lock: Mutex<()>,
+    pub(crate) index_lock: Mutex<()>,
+    pub(crate) visibility: std::sync::RwLock<()>,
     /// A reconciliação das organizações interrompidas já rodou neste acervo aberto (P2.1).
     pub(crate) reconciled: AtomicBool,
 }
@@ -150,6 +152,8 @@ impl Library {
             op_lock: OperationLock::new(),
             import: Mutex::new(ImportSession::default()),
             cover_lock: Mutex::new(()),
+            index_lock: Mutex::new(()),
+            visibility: std::sync::RwLock::new(()),
             reconciled: AtomicBool::new(false),
         }
     }

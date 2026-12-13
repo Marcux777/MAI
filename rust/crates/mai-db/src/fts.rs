@@ -56,7 +56,7 @@ impl FtsIndexer {
         limit: usize,
     ) -> Result<Vec<i64>, PortError> {
         let mut stmt = conn
-            .prepare("SELECT DISTINCT rowid FROM search WHERE search MATCH ?1 LIMIT ?2")
+            .prepare("SELECT DISTINCT rowid FROM search WHERE search MATCH ?1 AND rowid NOT IN (SELECT edition_id FROM trash) LIMIT ?2")
             .map_err(|e| PortError::Storage(format!("FTS search prepare failed: {e}")))?;
         let rows = stmt
             .query_map(params![query, limit as i64], |row| row.get::<_, i64>(0))

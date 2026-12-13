@@ -117,7 +117,9 @@ Em **Configurações**:
 A ficha permite editar o status atual da edição, e a biblioteca oferece filtros e estantes para os cinco estados.
 O status segue o registro de leitura mais recente. Os nomes dos estados seguem o idioma do sistema: inglês com `LANG=en_…`, português nos demais casos.
 
-Em **Adicionar livro**, preencha o título e os dados que souber para cadastrar um livro físico ou emprestado.
+Na **Biblioteca**, a lista **Filtro** encontra status, tipos, estantes e etiquetas pelo nome. **Grade** mostra os itens em uma só lista de capas e **Prateleiras** os agrupa. **Selecionar** abre a grade com caixas de marcação. Os itens marcados continuam na seleção ao trocar de filtro. **Marcar todos** acrescenta os resultados atuais, **Limpar** desmarca tudo e **Concluir seleção** sai desse modo.
+
+Em **Biblioteca → Adicionar → Livro**, preencha o título e os dados que souber para cadastrar um livro físico ou emprestado.
 A busca por título, autor ou ISBN em Open Library e Google Books é opcional. Escolha um resultado e confira
 os dados da edição antes de salvar. **Importar ebook** continua disponível no mesmo diálogo.
 
@@ -125,8 +127,93 @@ O progresso por página ou porcentagem e o registro manual de sessões ficam na 
 
 Para medir o tempo, escolha **Iniciar cronômetro** em **Leitura**. Use **Pausar** e **Retomar** quando precisar. Confira a data e a página inicial, informe a página atual e escolha **Salvar sessão**. O tempo das pausas fica de fora. **Descartar sessão** fecha o cronômetro sem gravar.
 
-Ainda não disponíveis (aparecem assim nas telas): histórico de releituras, fila, metas, desafios, humor,
-resenhas, leitor interno, importar CSV e aplicar a organização pela interface.
+Em **Desafios**, acompanhe quantos itens de cada estante foram lidos. **Ver estante** abre a lista na Biblioteca.
+A fila personalizada, as metas anuais, as conquistas, o humor, a resenha por leitura e a importação de histórico em CSV continuam pendentes.
+
+### Documentos de texto
+
+Na ficha, **Mover para a lixeira** retira a edição da biblioteca ativa. Na biblioteca, **Organizar → Lixeira** permite restaurá-la ou confirmar a exclusão definitiva dos dados da edição no banco atual. Nenhuma das opções apaga arquivos no disco. Backups anteriores podem restaurar os dados até que você os apague.
+
+Use **Ler na MAI** na ficha para abrir o primeiro anexo compatível. Em **Arquivo e metadados**, escolha qual anexo ler ou use **Abrir no sistema**. A opção **Ler** na busca também abre o anexo no leitor da MAI. O sumário permite buscar pela primeira linha de cada página, documento EPUB ou bloco. A posição e os marcadores ficam no banco até a remoção ou substituição do anexo. Backups anteriores permanecem.
+
+Para PDFs, instale Poppler e `prlimit` (util-linux). Escolha **Texto** ou **Original**. O leitor mantém a escolha ao navegar ou marcar a página. A opção **OCR** usa Tesseract com os dados de português ou inglês em uma página por vez. O resultado aparece em **Texto por OCR** e não é salvo automaticamente. Copie o que precisar antes de mudar de página, criar ou remover um marcador ou fechar a aba.
+
+Na biblioteca, abra **Buscar nos anexos** e confirme **Atualizar índice**. O texto fica no banco local e nos backups. Confira os erros e as páginas ou blocos sem texto. **Limpar índice** remove o conteúdo pesquisável do banco atual, inclusive o dos itens na lixeira. Os arquivos, as pesquisas salvas e os backups anteriores permanecem.
+
+Digite uma palavra ou frase e pressione Enter. Abra **Filtros** para restringir por título, autor, ano, página ou bloco, tipo e estante. Em **Pesquisas salvas**, escolha um nome para guardar a consulta com seus filtros. Selecione uma pesquisa e clique em **Abrir** para repeti-la com o índice atual.
+
+Escolha arquivos TXT e HTML em UTF-8 diretamente no seletor da biblioteca. Eles ficam fora do monitor de pastas e das consultas automáticas a catálogos. A extração local de HTML e EPUB ignora scripts, estilos e cabeçalhos. Como a MAI lê o texto do arquivo sem renderizar CSS, o índice e os trechos compartilhados podem incluir texto oculto no navegador. Confira a origem antes de indexar ou permitir acesso por agentes.
+
+A ferramenta `mai_search_text` exige `mai-mcp --allow-text` e, com a janela aberta, o sufixo `,text` no desktop, por exemplo `MAI_MCP=read,text mai-desktop`. A autorização permite enviar ao modelo trechos de todos os formatos indexados, inclusive PDF, que podem permanecer no histórico. A leitura direta de páginas continua dependendo de `--allow-pdf`. A busca retorna até 20 unidades por vez, com até 400 caracteres por trecho. Use `offset` para avançar. Remova as opções e reinicie para revogar.
+
+No leitor, selecione um trecho na aba **Texto** e escolha **Destacar seleção**. Escolha uma cor e um campo de análise, como método ou resultados. Abra **Fichamento** na ficha ou selecione várias obras na biblioteca para consultar os trechos e comentários em conjunto.
+
+Em **Fichamento**, use **Relacionar** para indicar se a fonte cita, contesta, usa, melhora ou reproduz outra obra. Em **Referências e relações**, a ficha mostra vínculos recebidos e enviados no acervo. Excluir a evidência exclui também os vínculos dela.
+
+Em **Referências e relações → Trabalhos semelhantes**, a MAI compara título, palavras-chave e resumo no próprio computador. O modelo RI-256 aprende associações do vocabulário local. Um acervo pequeno ou com fichas incompletas pode gerar poucos resultados ou coincidências. Limites de 10.000 edições ativas e 100.000 termos. Com acesso à ficha completa, o agente usa `mai_similar` a partir de uma edição ou `mai_semantic_search` a partir de um tema. Uma consulta só com termos desconhecidos retorna uma lista vazia.
+
+Para citar, instale Pandoc com citeproc e prlimit. Execute `scripts/fetch-csl` uma vez com internet para obter os seis [estilos CSL](https://github.com/citation-style-language/styles/tree/3e7cf0b65bafe78080e78beba9050a7b7acf7d6e) em `$XDG_DATA_HOME/MAI/csl` (por padrão `~/.local/share/MAI/csl`). Em **Biblioteca → Selecionar**, marque até 50 obras na ordem desejada. Escolha **Citar**, selecione o estilo e clique em **Gerar**. Copie a citação ou a bibliografia em texto simples. URLs com parâmetros, fragmentos ou @ são omitidas nas citações. Confira a autoria na ficha. Para separar sobrenome e prenome, use “Costa, Maria”. Para exportar uma entrada pelo agente, use `mai_bibtex` com `--allow-bibliography` e `MAI_MCP=read,bibliography`. A ficha completa pode chegar ao modelo e ao histórico. Essa opção só autoriza leitura.
+
+Para comparar fichamentos de até 50 edições, `mai_evidence_matrix` exige `--allow-annotations` e o sufixo final `,annotations` na ponte. Essa permissão inclui trechos e comentários privados, mesmo após desvincular um arquivo, e pode expô-los ao modelo e ao histórico. Exclui notas livres. Com `--allow-text --allow-annotations` e `MAI_MCP=read,text,annotations`, o agente também pode registrar destaques pelo `mai_annotate` em arquivos indexados. Com essas opções, a sessão permite gravações sem confirmação individual. A MAI confere o trecho e identifica a autoria de IA. Para revogar, remova as opções e reinicie. Backups ficam sob seu controle até você apagá-los.
+
+### Intercâmbio de referências
+
+Na **Biblioteca**, clique em **Adicionar → Importar referências…** e escolha CSL-JSON, RIS, BibTeX, BibLaTeX ou Zotero RDF (metadados). Confira na prévia os títulos, recusas e avisos. Ao confirmar, um conflito de DOI, ISBN, PMID ou chave impede a gravação daquela referência. Uma entrada sem identificador pode se repetir. O relatório final indica o resultado por linha.
+
+Para exportar, use **Selecionar**, marque os itens e abra **Exportar → Outros formatos…**. Escolha um arquivo novo. A exportação simples inclui metadados como resumo e URL. Notas pessoais e anexos ficam no acervo. O atalho **Exportar .bib…** mantém o exportador anterior.
+
+Para migrar estantes, notas privadas e PDFs, escolha **Pacote privado…** e confirme a inclusão desses dados. Ao exportar, informe um nome novo para a pasta. A MAI grava `referencias.rdf` por último. Se faltar esse arquivo, o pacote está incompleto. Ao importar, escolha o RDF e mantenha os PDFs sob `files/`. Confira os avisos sobre arquivos omitidos. Cada PDF pode ter até 50 MiB, com limite de 1 GiB no conjunto. As notas são guardadas como texto, inclusive a marcação original. A atualização do banco exige confirmação e backup.
+
+Na ficha, abra **Visão geral → Notas privadas** para consultar, criar, editar ou excluir notas. Uma exclusão afeta apenas a nota atual. Os pacotes já exportados e os backups permanecem intactos. A origem declarada no pacote é informativa e não comprova a autoria.
+
+Os arquivos de intercâmbio usam UTF-8, até 16 MiB e 5 mil registros. Consulte os [formatos e limites](docs/specs/intercambio.md), inclusive os tipos RIS aceitos e as restrições a macros BibTeX.
+
+### Agentes de IA via MCP
+
+O servidor local `mai-mcp` usa o acervo escolhido na interface. Com a janela fechada, abre o banco a cada chamada e libera a trava ao terminar. Para usar os dois ao mesmo tempo, inicie o desktop com `MAI_MCP=read,pdf,add mai-desktop`. O desktop atende no acervo aberto e mantém a trava. A ponte local confia nos processos da mesma conta Linux. Sem a variável, a ponte fica desligada.
+
+Use `read` para consultar fichas, `read,pdf` para incluir leitura dos anexos ou `read,add` para permitir cadastro sem leitura dos anexos. PDF e cadastro precisam estar permitidos também no cliente. Depois de trocar de acervo, aguarde a abertura terminar.
+
+Compile com `cargo build --locked --offline --manifest-path rust/Cargo.toml -p mai-app --bin mai-mcp`. No projeto MAI do T3, adicione um servidor MCP local chamado `mai`, com transporte stdio e o caminho absoluto de `rust/target/debug/mai-mcp` como comando. Sem argumentos, o agente só consulta. Para permitir cadastro, passe `--allow-add` como argumento. Reinicie a sessão do agente para carregar as ferramentas.
+
+| Exemplo de pedido | Ferramenta |
+| --- | --- |
+| “Procure artigos de LeCun na MAI.” | `mai_search` com `query` |
+| “Mostre a ficha da edição 42.” | `mai_get` com `edition_id` |
+| “Guarde o artigo arXiv:1706.03762 na MAI.” | `mai_add_article` com `identifier` |
+
+Para autorizar notas livres de IA, habilite `--allow-notes` no servidor e, com a janela aberta, use `MAI_MCP=read,notes mai-desktop`. A ferramenta `mai_create_note` mostra o acervo, a edição e o texto em uma janela do Zenity. Confira e confirme em até um minuto. Recusar, deixar o prazo vencer ou não ter o Zenity disponível impede a gravação. A permissão permite acrescentar notas de até 4.000 bytes e mantém as notas anteriores privadas. O texto pode permanecer em backups e no histórico do modelo. Remova as opções e reinicie para revogar.
+
+A pesquisa local devolve até 20 resultados. O cadastro guarda a referência sem PDF. Se já existir, devolve o ID sem consultar a rede. Para novas referências, a MAI envia o DOI a Crossref ou DataCite conforme a preferência de consultas online. O cliente pode compartilhar os metadados retornados com o modelo. Habilite o cadastro apenas em projetos confiáveis, pois ele vale para todas as chamadas da sessão. Veja o [contrato MCP](docs/specs/mcp.md).
+
+#### Leitura e comparação de PDFs
+
+Passe `--allow-pdf` para permitir leitura de anexos. Essa opção funciona com ou sem `--allow-add`. Para revogar o acesso, retire a opção e encerre as sessões antigas. A extração roda localmente com `pdftotext` (Poppler). O T3 pode enviar o texto retornado ao modelo e mantê-lo no histórico. Habilite a opção apenas para acervos que você pode compartilhar.
+
+- “Leia as páginas 2 a 4 do PDF da edição 42.” Use `mai_read_pdf` com `edition_id=42`, `start_page=2` e `page_count=3`. O padrão é uma página, o máximo é cinco. Para continuar uma página longa, repita a página com `offset` igual a `next_offset`.
+- “Compare como os artigos 42 e 57 definem aprendizagem ativa e cite as páginas.” Use `mai_search_pdf` em cada edição com `query`. A busca literal ignora diferenças de caixa e espaços, mantém os acentos e retorna o primeiro trecho por página. Use `page_count` para limitar a busca (padrão e máximo de 50). Continue em `next_page` quando houver. Leia o contexto com `mai_read_pdf` antes de comparar.
+
+As páginas são contadas desde a primeira folha do arquivo, inclusive a capa. Com vários anexos, escolha um `file_id` da lista `pdf_file_ids` de `mai_get`. A leitura exige um PDF anexado de até 64 MiB, sem DRM e com o hash da importação. O cadastro por DOI não baixa o PDF. Páginas sem texto extraível aparecem em `pages_without_text`. Não há OCR nessa ferramenta.
+
+#### Editar uma referência
+
+Na ficha, abra **Arquivo e metadados → Editar referência**. Os campos estão agrupados por obra, autoria, publicação e identificadores. Se outra pessoa ou um agente salvar primeiro, copie seu rascunho e reabra a ficha para comparar as mudanças.
+
+Para autorizar leitura ampliada e edição por agentes, use `mai-mcp --allow-edit`. Com o desktop aberto, acrescente `,edit` ao modo da ponte, por exemplo `MAI_MCP=read,edit mai-desktop`. Essa autorização permite enviar ao modelo uma ficha por chamada, inclusive resumo e URL, que podem ficar no histórico. Para revogar, remova as opções e reinicie os processos.
+
+Use `mai_get_bibliography` com `edition_id`. Passe o mesmo ID, a `revision` recebida e somente os campos alterados em `changes` para `mai_edit_bibliography`. Um texto vazio limpa o campo opcional. Em conflito, leia de novo e confira a alteração com o usuário.
+
+#### Vínculo e origem de um PDF
+
+Em **Arquivo e metadados**, use **Anexar PDF** para copiar ou **Vincular PDF** para manter o original em uma das **Outras pastas com livros** do acervo. O organizador ignora originais vinculados. A ficha identifica a procedência dos novos PDFs. A atualização do catálogo exige confirmação e cria um backup. O MCP só informa as origens com permissão de leitura de PDFs.
+
+#### Anexar pelo MCP
+
+Inicie `mai-mcp --allow-add --allow-pdf --allow-attach`. Se a janela ficar aberta, use `MAI_MCP=read,pdf,add,attach mai-desktop`. Cada processo com essa permissão pode copiar PDFs para o acervo selecionado. O agente não pode substituir ou desvincular arquivos. A cópia do acervo não expira. Desvincular pela ficha mantém o PDF em disco.
+
+- Para `mai_attach_pdf`, crie a pasta `$XDG_DATA_HOME/MAI/entrada-mcp` (por padrão `~/.local/share/MAI/entrada-mcp`) com modo 0700. Coloque nela apenas PDFs que o projeto pode acessar. Informe `edition_id` e `filename`, como `revisao.pdf`. A cópia permanece na entrada até você removê-la.
+- Para `mai_download_pdf`, passe `edition_id` e `identifier` da mesma ficha. A MAI online consulta o arXiv pelo ID. Para autorizar o envio de DOI ao OpenAlex, inclua `api.openalex.org` em `MAI_MCP_PDF_HOSTS`. Inclua também o domínio exato de cada repositório autorizado, separado por vírgula, nas duas pontas. Esses sites recebem seu IP. O servidor informa o domínio quando o pedido exige outra autorização.
+- Para buscar um DOI no Europe PMC, selecione a opção no cadastro ou envie `source="europe_pmc"` em `mai_download_pdf`. No MCP, autorize `www.ebi.ac.uk,pmc-oa-opendata.s3.amazonaws.com` nas duas pontas. O primeiro recebe o DOI. O segundo recebe o PMCID e serve o PDF aberto da versão 1, que pode não ser a mais recente. Ambos veem seu IP. Essa opção não se aplica ao arXiv.
 
 ### Linha de comando e API
 
@@ -145,8 +232,8 @@ rust/target/release/mai-api                      # API em http://127.0.0.1:8000
 
 ### Estantes personalizadas
 
-Use **Gerenciar estantes** na Biblioteca para criar, renomear ou excluir estantes, inclusive dentro de outra estante.
-Na ficha, **Estantes deste livro** permite escolher várias. Excluir uma estante remove as subestantes e os vínculos,
+Use **Organizar → Gerenciar estantes** na Biblioteca para criar, renomear ou excluir estantes, inclusive dentro de outra estante.
+Na ficha, **Escolher estantes** permite marcar várias. A opção fica em **Planejamento** para itens em **Quero ler** e em **Visão geral** para os demais. Excluir uma estante remove as subestantes e os vínculos,
 enquanto as edições e os arquivos permanecem no acervo.
 
 ## OCR (PDF escaneado)
@@ -172,4 +259,17 @@ Os testes precisam de `pdftotext` (pacote `poppler-utils`); o teste de tela prec
 Para detalhes de implementação veja `db/schema.sql` (DDL completo) e o workspace `rust/`.
 
 - Pré-visualize a organização com `mai-organize preview --root <destino>` ou `POST /organize/preview`, aplique com `mai-organize apply <manifesto>` / `POST /organize/apply/{id}` e reverta com `mai-organize rollback <manifesto>` / `POST /organize/rollback/{id}`.
-- Na tela Dados do desktop, **Organizador de arquivos → Ver prévia** compara os caminhos atuais com os sugeridos numa pasta de organização já configurada. A prévia do desktop só consulta o acervo. Aplicar e desfazer continuam disponíveis pela CLI e pela API.
+- Em **Configurações** no desktop, **Organizador de arquivos → Ver prévia** compara os caminhos atuais com os sugeridos numa pasta de organização já configurada. A prévia só consulta o acervo. A aplicação pede confirmação. Para reverter, use **Desfazer** em **Organizações feitas**.
+
+### Capturar no navegador
+
+Carregue a pasta [integrations/chromium](integrations/chromium) como extensão sem compactação em um perfil Chromium. Abra uma página, clique na MAI e confira as URLs e os títulos. Para uma lista, desmarque a página e marque os resultados desejados. Os seletores cobrem modelos de páginas de Scholar, ScienceDirect, Springer, IEEE, ACM, arXiv, SciELO e PubMed. Listas podem fornecer apenas título e endereço. Alterações no site podem impedir a descoberta.
+
+Se a página publicar referências com título e DOI, você pode selecioná-las na lista. Para salvar o resumo, selecione só a página atual, confira o texto e marque **Incluir resumo na ficha**. O limite é de 12 KiB.
+
+Para a página atual, você pode revisar uma cópia textual de até 60 KiB e escolher um PDF local autorizado de até 12 MiB. A extensão remove parâmetros e fragmentos das URLs, o que pode alterar o destino em alguns sites. Não envia o conteúdo à MAI pela rede. Salve o arquivo, abra **Biblioteca → Adicionar → Importar referências → Captura do navegador** e confira a prévia. A cópia vira uma nota privada. O arquivo `.maiweb` pode conter conteúdo privado e continua em Downloads até você excluí-lo.
+
+### Editores e acesso móvel
+
+- [Word, LibreOffice e Google Docs](integrations/editors/README.md) usam marcadores editáveis e a saída local de `mai-cite`.
+- [Bibliotecas de grupo](docs/grupos.md) sincronizam referências, PDFs e notas entre navegadores por meio do servidor opcional `mai-sync`. A transferência com o catálogo pessoal é explícita.
