@@ -195,6 +195,10 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     let search_text = button("Busca nos anexos…", &["chip"], move || super::fulltext::open(&next));
     search_text.set_widget_name("search-text");
     order_controls.append(&search_text);
+    let next = app.clone();
+    let trash = button("Lixeira", &["chip"], move || super::trash::open(&next));
+    trash.set_widget_name("trash-open");
+    order_controls.append(&trash);
     header.append(&order_controls);
 
     let chips = widgets::flow(8);

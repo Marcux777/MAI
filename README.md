@@ -130,6 +130,8 @@ resenhas, leitor interno, importar CSV e aplicar a organização pela interface.
 
 ### Documentos de texto
 
+Na ficha, **Mover para a lixeira** retira a edição da biblioteca ativa. Na biblioteca, **Lixeira** permite restaurá-la ou confirmar a exclusão definitiva dos dados da edição no banco atual. Nenhuma das opções apaga arquivos no disco. Backups anteriores podem restaurar os dados até que você os apague.
+
 Use **Ler na MAI** na ficha ou **Ler** na busca para abrir anexos em abas. O sumário usa a primeira linha de cada página, documento EPUB ou bloco. A posição e os marcadores ficam no banco até a remoção ou substituição do anexo. Backups anteriores permanecem. Para PDFs, instale Poppler e `prlimit` (util-linux). A opção **OCR** usa Tesseract com os dados de português ou inglês em uma página por vez. O texto reconhecido aparece para seleção e não é salvo automaticamente.
 
 Na biblioteca, abra **Busca nos anexos** e confirme **Atualizar índice**. O texto fica no banco local e nos backups. Confira as falhas e as unidades sem texto. Use **Limpar índice** para remover o conteúdo pesquisável do banco atual. Os arquivos e backups anteriores permanecem. Salve os filtros com um nome e use **Abrir** para repetir a busca após atualizar o índice.

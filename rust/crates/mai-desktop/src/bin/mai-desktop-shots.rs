@@ -167,6 +167,10 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     let library = mai_app::fixtures::synthetic_library(&dirs).map_err(|e| e.message())?;
     let featured = library.snapshot().map_err(|e| e.message())?.books[0].id;
     app.use_library(library);
+    if std::env::args().nth(2).as_deref() == Some("--trash") {
+        resize(1120,900);
+        return trash_shots(&app,featured,out);
+    }
     if std::env::args().nth(2).as_deref() == Some("--exchange") {
         resize(1120, 900);
         return exchange_shots(&app, &root, out);
@@ -642,4 +646,26 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
     click(&w,"text-clear")?;click(&window("text-confirm")?,"text-accept")?;
     click(&w,"text-submit")?;if hit().is_some(){return Err("índice não foi limpo".into())}
     w.close();println!("PASS índice, pesquisa salva, resultado e limpeza");Ok(())
+}
+
+fn trash_shots(app:&std::rc::Rc<App>,id:i64,out:&Path)->Result<(),String>{
+    let settle=||if app.pump_until_settled(Duration::from_millis(500)){Ok(())}else{Err("janela ocupada")};
+    let window=|name:&str|gtk::Window::list_toplevels().into_iter().filter_map(|w|w.downcast::<gtk::Window>().ok()).find(|w|w.is_visible()&&w.widget_name()==name).ok_or_else(||format!("janela ausente: {name}"));
+    let click=|w:&gtk::Window,id:&str|->Result<(),String>{
+        find(w.upcast_ref(),id).and_then(|b|b.downcast::<gtk::Button>().ok()).ok_or_else(||format!("sem botão {id}"))?.emit_clicked();
+        settle()?; Ok(())
+    };
+    for purge in [false,true]{
+        app.go(Screen::Book(id));settle()?;
+        click(app.window(),"trash-discard")?;
+        click(&window("trash-confirm")?,"trash-accept")?;
+        click(app.window(),"trash-open")?;
+        let bin=window("trash-window")?;
+        if !purge{capture(&bin,&out.join("lixeira.png"))?;click(&bin,"trash-restore")?}
+        else{click(&bin,"trash-purge")?;let dialog=window("trash-confirm")?;capture(&dialog,&out.join("excluir.png"))?;click(&dialog,"trash-accept")?}
+    }
+    click(app.window(),"trash-open")?;
+    let bin=window("trash-window")?;
+    if find(bin.upcast_ref(),"trash-restore").is_some() || app.error_message().is_some(){return Err("erro na lixeira".into())}
+    bin.close();println!("PASS lixeira, restauração e exclusão confirmada");Ok(())
 }

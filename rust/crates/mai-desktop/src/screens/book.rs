@@ -25,7 +25,14 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         button("← Biblioteca", &["link"], move || app.go(Screen::Library))
     };
     back.set_halign(gtk::Align::Start);
-    column.append(&back);
+    let navigation = hbox(12);
+    back.set_hexpand(true);
+    navigation.append(&back);
+    let next=app.clone();
+    let discard=button("Mover para a lixeira…", &["chip"], move || super::trash::discard(&next,id));
+    discard.set_widget_name("trash-discard");
+    navigation.append(&discard);
+    column.append(&navigation);
     let (detail, tab, similar) = {
         let state = app.state.borrow();
         (
