@@ -123,12 +123,14 @@ fn confirm_upgrade(app: &Rc<App>, config: LibraryConfig, plan: UpgradePlan) {
     let confirm = gtk::AlertDialog::builder()
         .message("Atualizar a estrutura deste acervo?")
         .detail(format!(
-            "{}\n{} livros · {} mudanças de estrutura.\n\nAntes de qualquer mudança, a MAI grava e confere uma \
+            "{}\n{} {} · {} {} de estrutura.\n\nAntes de qualquer mudança, a MAI grava e confere uma \
              cópia de segurança em:\n{}\n\nSe algo falhar, o acervo fica como está. Depois de atualizado, não \
              abra este acervo com uma versão anterior da MAI.",
             config.db_path.display(),
             plan.books,
+            if plan.books == 1 { "item" } else { "itens" },
             plan.changes,
+            if plan.changes == 1 { "mudança" } else { "mudanças" },
             backups.display()
         ))
         .modal(true)

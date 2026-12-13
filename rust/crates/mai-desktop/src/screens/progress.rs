@@ -82,7 +82,8 @@ fn editor(app: &Rc<App>, reading: Reading, total: Option<i32>) -> gtk::Box {
         &["strong"],
     ));
     let total_text = match total.filter(|pages| *pages > 0) {
-        Some(pages) => format!("{}: {pages} {}", text(lang, "Total", "Total"), text(lang, "páginas", "pages")),
+        Some(1) => text(lang, "Total: 1 página", "Total: 1 page").into(),
+        Some(pages) => format!("Total: {pages} {}", text(lang, "páginas", "pages")),
         None => text(lang, "Total de páginas não informado", "Page total unavailable").into(),
     };
     let total_label = label(&total_text, &["muted"]);
@@ -103,6 +104,7 @@ fn editor(app: &Rc<App>, reading: Reading, total: Option<i32>) -> gtk::Box {
         (_, Some(p)) => format!(
             "{p}%{}",
             page_from_percentage(Some(p), total)
+                .filter(|n| *n > 0)
                 .map(|n| format!(
                     " · {} {n}",
                     text(lang, "página aproximada", "approximate page")
@@ -114,13 +116,14 @@ fn editor(app: &Rc<App>, reading: Reading, total: Option<i32>) -> gtk::Box {
     column.append(&label(&description, &["muted"]));
     let bar = gtk::ProgressBar::new();
     bar.set_fraction(f64::from(percent.unwrap_or(0)) / 100.0);
-    bar.set_show_text(true);
-    let bar_text = match (percent, reading.current_page) {
-        (Some(p), _) => format!("{p}%"),
-        (None, Some(_)) => text(lang, "Percentual indisponível", "Percentage unavailable").into(),
-        (None, None) => text(lang, "Sem progresso registrado", "No progress recorded").into(),
-    };
-    bar.set_text(Some(&bar_text));
+    if reading.current_page.is_some() {
+        let bar_text = match percent {
+            Some(p) => format!("{p}%"),
+            None => text(lang, "Percentual indisponível", "Percentage unavailable").into(),
+        };
+        bar.set_show_text(true);
+        bar.set_text(Some(&bar_text));
+    }
     bar.set_widget_name("book-progress-bar");
     bar.update_property(&[gtk::accessible::Property::Label(text(lang, "Progresso da leitura", "Reading progress"))]);
     column.append(&bar);
