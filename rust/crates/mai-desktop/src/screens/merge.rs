@@ -1,7 +1,7 @@
 //! Mesclar dois livros (SPEC P3.4 e P3.8): escolher o outro livro, ver lado a lado o que fica, o que vem e o que
 //! se perde, e confirmar. A cópia de segurança e a mudança no banco rodam fora da tela, sob a trava das operações.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use gtk4 as gtk;
 use gtk::gio;
@@ -9,10 +9,10 @@ use gtk::prelude::*;
 use mai_app::{merge_backup_dir, AppError, MergeTarget};
 use mai_core::domain::EditionDetail;
 use mai_desktop_core::review as words;
-use mai_desktop_core::Screen;
+use mai_desktop_core::{Generation, Screen};
 
 use crate::app::App;
-use crate::widgets::{button, classed, hbox, label, panel, vbox};
+use crate::widgets::{button, classed, close_on_escape, hbox, label, panel, vbox};
 
 type Done = Rc<dyn Fn()>;
 
@@ -28,6 +28,7 @@ impl Stage {
         let window = gtk::Window::builder().title(title).transient_for(app.window()).modal(true)
             .destroy_with_parent(true).default_width(760).default_height(560).build();
         window.add_css_class("mai");
+        close_on_escape(&window);
         window.set_widget_name("merge-window");
         let body = vbox(14);
         body.set_margin_top(18);
@@ -41,6 +42,8 @@ impl Stage {
     }
 
     fn clear(&self) {
+        // A etapa seguinte substitui inclusive o botão que acabou de receber o clique.
+        gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
         while let Some(child) = self.body.first_child() {
             self.body.remove(&child);
         }
@@ -89,11 +92,11 @@ pub(crate) fn open(app: &Rc<App>, keep_id: i64, done: Done) {
     stage.body.append(&label(texts.suggestions, &["h2"]));
     let suggestions = vbox(4);
     stage.body.append(&suggestions);
-    stage.body.append(&label(texts.search, &["h2"]));
     let row = hbox(8);
     let term = gtk::Entry::builder().hexpand(true).max_length(200).placeholder_text(texts.search_hint).build();
     term.update_property(&[gtk::accessible::Property::Label(texts.search_hint)]);
     let search = gtk::Button::with_label(texts.search);
+    search.set_sensitive(false);
     row.append(&term);
     row.append(&search);
     stage.body.append(&row);
@@ -138,34 +141,44 @@ pub(crate) fn open(app: &Rc<App>, keep_id: i64, done: Done) {
             }
         });
     }
-    let run_search = {
-        let (app, term, found, fill, weak) =
-            (Rc::clone(app), term.clone(), found.clone(), Rc::clone(&fill), stage.window.downgrade());
-        move || {
-            let Some(library) = app.library() else { return };
-            let query = term.text().to_string();
-            if query.trim().is_empty() {
-                return;
-            }
-            let (found, fill, weak, next) = (found.clone(), Rc::clone(&fill), weak.clone(), Rc::clone(&app));
-            app.background(async move {
-                let got = gio::spawn_blocking(move || library.merge_search(keep_id, &query)).await;
-                if weak.upgrade().is_none_or(|w| !w.is_visible()) {
-                    return;
-                }
-                match got {
-                    Ok(Ok(list)) => fill(&found, list, words::texts(next.language()).no_results),
-                    Ok(Err(error)) => next.fail(fail_text(&next, &error)),
-                    Err(_) => {}
-                }
-            });
+    let turn = Rc::new(RefCell::new(Generation::default()));
+    let (changed, old, trigger) = (turn.clone(), found.clone(), search.downgrade());
+    term.connect_changed(move |entry| {
+        changed.borrow_mut().next();
+        while let Some(child) = old.first_child() {
+            old.remove(&child);
         }
-    };
-    let run = Rc::new(run_search);
-    let on_click = Rc::clone(&run);
-    search.connect_clicked(move |_| on_click());
-    let on_enter = Rc::clone(&run);
-    term.connect_activate(move |_| on_enter());
+        if let Some(search) = trigger.upgrade() {
+            search.set_sensitive(!entry.text().trim().is_empty());
+        }
+    });
+    let trigger = search.downgrade();
+    term.connect_activate(move |_| {
+        if let Some(button) = trigger.upgrade().filter(|b| b.is_sensitive()) {
+            button.emit_clicked();
+        }
+    });
+    let (app, term) = (app.clone(), term.downgrade());
+    search.connect_clicked(move |button| {
+        let (Some(library), Some(term)) = (app.library(), term.upgrade()) else { return };
+        let query = term.text().trim().to_string();
+        if !button.is_sensitive() || query.is_empty() { return; }
+        let ticket = turn.borrow_mut().next();
+        button.set_sensitive(false);
+        let (found, fill, turn, next) = (found.clone(), fill.clone(), turn.clone(), app.clone());
+        let trigger = button.downgrade();
+        app.background(async move {
+            let got = gio::spawn_blocking(move || library.merge_search(keep_id, &query)).await;
+            let Some(button) = trigger.upgrade().filter(|b| b.root().is_some()) else { return };
+            if !turn.borrow().is_current(ticket) { return; }
+            button.set_sensitive(true);
+            match got {
+                Ok(Ok(list)) => fill(&found, list, words::texts(next.language()).no_results),
+                Ok(Err(error)) => next.fail(fail_text(&next, &error)),
+                Err(_) => next.fail("Falha ao buscar itens para mesclar.".into()),
+            }
+        });
+    });
 }
 
 /// Janela direta da comparação (usada pela revisão, que já sabe os dois livros).
@@ -217,7 +230,7 @@ fn show(app: &Rc<App>, stage: &Stage, keep: EditionDetail, other: EditionDetail,
     }
     kept.extend(keep.publisher.clone().filter(|p| !p.is_empty()));
     kept.extend(keep.year.map(|y| y.to_string()));
-    kept.push(format!("{} · {}", keep.files.len(), if language == mai_core::reading::UiLanguage::Pt { "arquivo(s)" } else { "file(s)" }));
+    kept.push(words::files_label(language, keep.files.len()));
     let columns = hbox(12);
     columns.append(&side(texts.keeps, &kept));
     columns.append(&side(texts.comes, &words::plan_lines(language, &plan)));
@@ -225,7 +238,7 @@ fn show(app: &Rc<App>, stage: &Stage, keep: EditionDetail, other: EditionDetail,
     stage.body.append(&columns);
 
     let dirs = app.environment.dirs.clone();
-    stage.body.append(&label(texts.backup_where, &["small"]));
+    stage.body.append(&label(texts.backup_plan, &["small"]));
     let place = label(&merge_backup_dir(&dirs).to_string_lossy(), &["small", "muted"]);
     place.set_selectable(true);
     stage.body.append(&place);
@@ -234,7 +247,8 @@ fn show(app: &Rc<App>, stage: &Stage, keep: EditionDetail, other: EditionDetail,
 
     let row = hbox(8);
     row.set_halign(gtk::Align::End);
-    row.append(&stage.close_button(texts.cancel));
+    let cancel = stage.close_button(texts.cancel);
+    row.append(&cancel);
     let swap = {
         let (app, stage, done) = (Rc::clone(app), stage.clone(), Rc::clone(&done));
         let (keep_id, other_id) = (keep.edition_id, other.edition_id);
@@ -282,4 +296,5 @@ fn show(app: &Rc<App>, stage: &Stage, keep: EditionDetail, other: EditionDetail,
     };
     row.append(&go);
     stage.body.append(&row);
+    cancel.grab_focus();
 }
