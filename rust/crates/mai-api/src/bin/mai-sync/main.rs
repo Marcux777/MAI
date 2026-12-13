@@ -6,7 +6,7 @@ use axum::{
     http::{header, StatusCode as Code},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
     Router,
 };
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -74,7 +74,33 @@ async fn handle(
         .into_response())
 }
 fn router(site: Site) -> Router {
+    macro_rules! asset {
+        ($file:literal,$mime:literal) => {
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, $mime)],
+                    include_str!(concat!("mobile/", $file)),
+                )
+            })
+        };
+    }
     Router::new()
+        .route("/", asset!("index.html", "text/html; charset=utf-8"))
+        .route(
+            "/app.js",
+            asset!("app.js", "text/javascript; charset=utf-8"),
+        )
+        .route(
+            "/local.js",
+            asset!("local.js", "text/javascript; charset=utf-8"),
+        )
+        .route("/sw.js", asset!("sw.js", "text/javascript; charset=utf-8"))
+        .route("/app.css", asset!("app.css", "text/css"))
+        .route("/icon.svg", asset!("icon.svg", "image/svg+xml"))
+        .route(
+            "/manifest.webmanifest",
+            asset!("manifest.webmanifest", "application/manifest+json"),
+        )
         .route("/sync/{action}", post(handle))
         .layer(middleware::from_fn_with_state(site.clone(), guard))
         .with_state(site)

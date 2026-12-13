@@ -258,3 +258,8 @@ Para detalhes de implementação veja `db/schema.sql` (DDL completo) e o workspa
 Carregue a pasta [integrations/chromium](integrations/chromium) como extensão sem compactação em um perfil Chromium. Abra uma página, clique na MAI e confira as URLs e os títulos. Para uma lista, desmarque a página e marque os resultados desejados. Os seletores cobrem modelos de páginas de Scholar, ScienceDirect, Springer, IEEE, ACM, arXiv, SciELO e PubMed. Listas podem fornecer apenas título e endereço. Alterações no site podem impedir a descoberta.
 
 Para a página atual, você pode revisar uma cópia textual de até 60 KiB e escolher um PDF local autorizado de até 12 MiB. A extensão remove parâmetros e fragmentos das URLs, o que pode alterar o destino em alguns sites. Não envia o conteúdo à MAI pela rede. Salve o arquivo, abra **Biblioteca → Importar referências → Captura do navegador** e confira a prévia. A cópia vira uma nota privada. O arquivo `.maiweb` pode conter conteúdo privado e continua em Downloads até você excluí-lo.
+
+### Editores e acesso móvel
+
+- [Word, LibreOffice e Google Docs](integrations/editors/README.md) usam marcadores editáveis e a saída local de `mai-cite`.
+- [Bibliotecas de grupo](docs/grupos.md) sincronizam referências, PDFs e notas entre navegadores por meio do servidor opcional `mai-sync`. A transferência com o catálogo pessoal é explícita.

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#233f37">
+<title>MAI · Biblioteca de grupo</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<header><strong>MAI</strong> <span id="group">Biblioteca de grupo</span></header>
+<main>
+<p id="status" role="status"></p>
+<section id="gate">
+<h1>Abra a biblioteca</h1>
+<p>Use a credencial deste dispositivo. O primeiro acesso exige conexão. Os arquivos ficam neste navegador até você limpar os dados ou o navegador liberar espaço.</p>
+<label>Credencial<input id="secret" type="password" autocomplete="off" spellcheck="false"></label>
+<button id="login">Abrir biblioteca</button>
+</section>
+<section id="library" hidden>
+<div class="tools"><button id="sync">Sincronizar</button><button id="logout" class="light">Sair</button></div>
+<p id="count"></p>
+<details id="add">
+<summary>Adicionar referência</summary>
+<label>Título<input id="title" maxlength="500"></label>
+<label>URL sem parâmetros (opcional)<input id="url" type="url"></label>
+<label>Texto de leitura<textarea id="text" rows="4"></textarea></label>
+<label>PDF autorizado de até 12 MiB<input id="file" type="file" accept=".pdf"></label>
+<button id="create">Salvar e sincronizar</button>
+<hr>
+<label>Captura .maiweb ou lista CSL-JSON do desktop<input id="bundle" type="file" accept=".maiweb,.json"></label>
+<button id="import">Importar no grupo</button>
+<p>Os dados serão enviados ao grupo quando houver conexão. Confira antes de compartilhar.</p>
+</details>
+<label>Pesquisar no dispositivo<input id="query" type="search" placeholder="Título ou DOI"></label>
+<div id="list"></div>
+<button class="light" id="clear">Apagar cópias deste dispositivo</button>
+</section>
+</main>
+<dialog id="reader">
+<button id="close" class="light">Voltar à lista</button>
+<div id="content"></div>
+</dialog>
+<script type="module" src="/app.js"></script>
+</html>
