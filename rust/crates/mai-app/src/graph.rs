@@ -2,6 +2,10 @@ use crate::{AppError, Library};
 pub use mai_db::graph::Edge;
 pub const KINDS: [&str; 5] = ["cita", "contesta", "usa", "melhora", "reproduz"];
 impl Library {
+    pub fn similar(&self, id: i64) -> Result<mai_core::similarity::Results, AppError> {
+        let corpus = self.pool().read(mai_db::graph::corpus)?;
+        mai_core::similarity::similar(&corpus, id).map_err(AppError::BookInput)
+    }
     pub fn link_evidence(
         &self,
         source: i64,
@@ -67,6 +71,31 @@ mod tests {
         }
         let sources = lib.pool().read(mai_db::fulltext::sources).unwrap();
         let (from, to, other) = (sources[0].edition, sources[1].edition, sources[2].edition);
+        let change = |id, title: &str| {
+            let revision = lib.bibliography(id).unwrap().revision;
+            lib.edit_bibliography(
+                id,
+                &revision,
+                &[("title".to_string(), title.to_string())].into(),
+            )
+            .unwrap();
+        };
+        let revision = lib.bibliography(to).unwrap().revision;
+        let summary = format!("{} oculto", "á".repeat(2048));
+        lib.edit_bibliography(to, &revision, &[("abstract".to_string(), summary)].into())
+            .unwrap();
+        let records = lib.pool().read(mai_db::graph::corpus).unwrap();
+        assert_eq!(
+            records.iter().find(|r| r.id == to).unwrap().summary,
+            "á".repeat(2048)
+        );
+        change(to, "Origem");
+        assert_eq!(lib.similar(from).unwrap().neighbors[0].edition_id, to);
+        lib.discard(to).unwrap();
+        assert!(lib.similar(from).unwrap().neighbors.is_empty());
+        lib.restore_entry(&lib.trash().unwrap()[0]).unwrap();
+        change(to, "Destino");
+        assert!(lib.similar(from).unwrap().neighbors.is_empty());
         let doc = lib.document(from, sources[0].id).unwrap();
         let sel = Selection {
             unit: 1,

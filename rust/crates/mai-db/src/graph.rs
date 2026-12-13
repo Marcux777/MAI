@@ -64,3 +64,26 @@ pub fn merge(c: &Connection, keep: i64, drop: i64) -> Result<(), PortError> {
         .map_err(storage)?;
     Ok(())
 }
+
+pub fn corpus(c: &Connection) -> Result<Vec<mai_core::similarity::Record>, PortError> {
+    use mai_core::similarity::{Record, MAX_DOCS};
+    let mut q = c
+        .prepare(
+            "SELECT e.id,substr(coalesce(e.title,w.title),1,300),
+    substr(CAST(coalesce(json_extract(e.csl_json,'$.keyword'),'') AS TEXT),1,512),
+    substr(CAST(coalesce(json_extract(e.csl_json,'$.abstract'),'') AS TEXT),1,2048)
+    FROM active_edition e JOIN work w ON w.id=e.work_id ORDER BY e.id LIMIT ?1",
+        )
+        .map_err(storage)?;
+    let rows = q
+        .query_map([MAX_DOCS + 1], |r| {
+            Ok(Record {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                keywords: r.get(2)?,
+                summary: r.get(3)?,
+            })
+        })
+        .map_err(storage)?;
+    rows.collect::<Result<_, _>>().map_err(storage)
+}
