@@ -4,7 +4,7 @@ const [list, extras, copy, preview, pdf, rights, consent, notice, save] =
   ["list","extras","copy","preview","pdf","rights","consent","notice","save"].map(byId);
 const encoder = new TextEncoder();
 const checks = [];
-let tabId, docId, page, loading = false;
+let tabId, docId, page, abstract, loading = false;
 
 function selected() {
   return checks.filter(([input]) => input.checked).map(([, item]) => item);
@@ -14,7 +14,7 @@ function update() {
   const items = selected();
   extras.disabled = items.length !== 1 || items[0] !== page;
   if (extras.disabled) {
-    copy.checked = consent.checked = false;
+    copy.checked = consent.checked = byId("include").checked = false;
     preview.value = pdf.value = "";
     preview.hidden = true;
   }
@@ -45,6 +45,11 @@ async function inspect() {
   });
   docId = result.documentId;
   page = result.result.page;
+  abstract = result.result.abstract;
+  if(abstract){
+    byId("summary").hidden=false;
+    byId("abstract").textContent=abstract+(result.result.truncated?" … (resumo cortado em 12 KiB)":"");
+  }
   row(page, true);
   result.result.results.forEach(item=>row(item,false));
   update();
@@ -88,6 +93,7 @@ save.onclick = async () => {
     return;
   }
   if ((file || text) && (items.length !== 1 || items[0] !== page)) return;
+  if (byId("include").checked && items.length===1 && items[0]===page) items[0]={...page,abstract};
   const json = JSON.stringify({version:1, items, text, pdf_bytes:file?.size || 0}, (_,v)=>v ?? undefined);
   if (encoder.encode(json).length > 1048576) {
     notice.textContent = "Metadados acima de 1 MiB. Selecione menos itens.";

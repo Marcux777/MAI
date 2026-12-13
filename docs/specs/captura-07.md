@@ -9,3 +9,5 @@ Desktop importa por seleção explícita, sem interpretar caminhos externos. Val
 O texto deriva da aba. O PDF é um arquivo local cuja associação à página é confirmada pela pessoa. Não inferir a identidade do documento. Proibir salvamento de anexos se houver resultados de lista selecionados. A cópia exclui controles de formulário, nós editáveis, scripts, elementos ocultos e estilos. O popup não usa HTML de origem na prévia. Tratar os campos como dados não confiáveis também no desktop. Não alterar permissões nem instalar a extensão nos perfis reais.
 
 O pacote permanece fora da biblioteca até a pessoa excluí-lo. Importar não remove o arquivo nem as cópias anteriores. Sem promessa de descarte seguro.
+
+Também reconhecer referências de metatags citation_reference com DOI e título, para seleção individual junto a resultados, e resumo de citation_abstract ou dc.description para a página. Incluir o resumo somente após conferir e marcar a opção. Limitar a 12 KiB e avisar em caso de truncamento. Não criar automaticamente relação de citação no grafo sem evidência de página.
