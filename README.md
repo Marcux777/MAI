@@ -128,6 +128,10 @@ Para medir o tempo, escolha **Iniciar cronômetro** em **Leitura**. Use **Pausar
 Ainda não disponíveis (aparecem assim nas telas): histórico de releituras, fila, metas, desafios, humor,
 resenhas, leitor interno, importar CSV e aplicar a organização pela interface.
 
+### Documentos de texto
+
+Escolha arquivos TXT e HTML em UTF-8 diretamente no seletor da biblioteca. Eles ficam fora do monitor de pastas e das consultas automáticas a catálogos. A extração local de HTML e EPUB ignora scripts, estilos e cabeçalhos. Como a MAI lê o texto do arquivo sem renderizar CSS, o índice e os trechos compartilhados podem incluir texto oculto no navegador. Confira a origem antes de indexar ou permitir acesso por agentes.
+
 ### Intercâmbio de referências
 
 Na **Biblioteca**, clique em **Importar referências…** e escolha CSL-JSON, RIS, BibTeX, BibLaTeX ou Zotero RDF (metadados). Confira na prévia os títulos, recusas e avisos. Ao confirmar, um conflito de DOI, ISBN, PMID ou chave impede a gravação daquela referência. Uma entrada sem identificador pode se repetir. O relatório final indica o resultado por linha.

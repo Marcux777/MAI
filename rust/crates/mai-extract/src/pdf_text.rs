@@ -12,7 +12,7 @@ const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const IO_ERROR: &str = "Não foi possível conferir o PDF local.";
 const LIMIT: &str = "PDF acima do limite de 64 MiB.";
 
-fn snapshot(mut file: File, expected: &str) -> Result<File, &'static str> {
+pub(crate) fn verified_copy(mut file: File, expected: &str) -> Result<File, &'static str> {
     if file.metadata().map_err(|_| IO_ERROR)?.len() > MAX_BYTES {
         return Err(LIMIT);
     }
@@ -35,6 +35,13 @@ fn snapshot(mut file: File, expected: &str) -> Result<File, &'static str> {
     if !format!("{:x}", hash.finalize()).eq_ignore_ascii_case(expected) {
         return Err("O arquivo mudou desde a importação. Confira o anexo na MAI.");
     }
+    use std::io::Seek;
+    copy.rewind().map_err(|_|IO_ERROR)?;
+    Ok(copy)
+}
+
+fn snapshot(file:File,expected:&str)->Result<File,&'static str>{
+    let copy=verified_copy(file,expected)?;
     use std::os::unix::fs::FileExt;
     let mut magic = [0; 5];
     if copy.read_exact_at(&mut magic, 0).is_err() || &magic != b"%PDF-" {
@@ -59,6 +66,25 @@ pub fn extract_pages(
         return Err("Intervalo de páginas inválido.");
     }
     let copy = snapshot(file, sha)?;
+    window(&copy,start,count)
+}
+
+pub(super) fn all_pages(file:File,sha:&str)->Result<Vec<String>,&'static str>{
+    let copy=snapshot(file,sha)?;
+    let mut pages=Vec::new();
+    let mut remaining=crate::content::TEXT_LIMIT;
+    loop{
+        let batch=window(&copy,pages.len() as u32+1,50)?;
+        for page in batch.pages{
+            remaining=remaining.checked_sub(page.len()).ok_or("Texto acima de 16 MiB.")?;
+            pages.push(page);
+        }
+        if !batch.more {return Ok(pages);}
+        if pages.len()>=crate::content::UNITS{return Err("PDF acima de 5 mil páginas.");}
+    }
+}
+
+fn window(copy:&File,start:u32,count:u32)->Result<PageWindow,&'static str>{
     let path = format!("/proc/self/fd/{}", copy.as_raw_fd());
     let output = crate::ocr::run_command_with_timeout(
         "pdftotext",

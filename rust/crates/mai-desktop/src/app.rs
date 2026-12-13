@@ -812,8 +812,8 @@ impl App {
 
     pub(crate) fn pick_files(self: &Rc<Self>) {
         let filter = gtk::FileFilter::new();
-        filter.set_name(Some("Livros (EPUB, PDF, MOBI, AZW)"));
-        for suffix in ["epub", "pdf", "mobi", "azw", "azw3"] {
+        filter.set_name(Some("Livros e documentos (EPUB, PDF, MOBI, AZW, HTML e TXT)"));
+        for suffix in ["epub", "pdf", "mobi", "azw", "azw3", "html", "htm", "txt"] {
             filter.add_suffix(suffix);
         }
         let filters = gio::ListStore::new::<gtk::FileFilter>();
