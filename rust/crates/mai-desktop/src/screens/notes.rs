@@ -1,11 +1,11 @@
 use crate::{
     app::App,
-    widgets::{button, hbox, label, vbox},
+    widgets::{close_on_escape, hbox, label, vbox},
 };
-use gtk::{gio, prelude::*};
+use gtk::{gio, glib, prelude::*};
 use gtk4 as gtk;
 use mai_app::{interchange::Note, Library};
-use std::{rc::Rc, sync::Arc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 pub(super) fn open(app: &Rc<App>, id: i64) {
     let Some(lib) = app.library() else {
@@ -26,6 +26,10 @@ pub(super) fn open(app: &Rc<App>, id: i64) {
     });
 }
 fn present(app: &Rc<App>, lib: Arc<Library>, id: i64, notes: Vec<Note>) {
+    if let Some(window) = app.note_editor.upgrade().filter(|w| w.is_visible()) {
+        window.present();
+        return;
+    }
     let window = gtk::Window::builder()
         .title("Notas privadas")
         .transient_for(app.window())
@@ -34,7 +38,10 @@ fn present(app: &Rc<App>, lib: Arc<Library>, id: i64, notes: Vec<Note>) {
         .default_width(620)
         .default_height(460)
         .build();
+    window.add_css_class("mai");
+    close_on_escape(&window);
     window.set_widget_name("notes-window");
+    app.note_editor.set(Some(&window));
     let frame = vbox(12);
     frame.set_margin_top(16);
     frame.set_margin_bottom(16);
@@ -43,7 +50,7 @@ fn present(app: &Rc<App>, lib: Arc<Library>, id: i64, notes: Vec<Note>) {
     let mut names: Vec<_> = notes
         .iter()
         .map(|n| {
-            let origin=n.page.map(|p|format!("Grupo · página {p}"));
+            let origin = n.page.map(|p| format!("Grupo · página {p}"));
             format!(
                 "{} · {}",
                 origin.as_deref().unwrap_or(match n.origin.as_str() {
@@ -63,6 +70,10 @@ fn present(app: &Rc<App>, lib: Arc<Library>, id: i64, notes: Vec<Note>) {
         .collect();
     names.push("Nova nota".into());
     let menu = gtk::DropDown::from_strings(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    menu.set_widget_name("note-choice");
+    menu.update_property(&[gtk::accessible::Property::Label(
+        "Escolher nota ou criar outra",
+    )]);
     frame.append(&menu);
     let view = gtk::TextView::builder()
         .wrap_mode(gtk::WrapMode::WordChar)
@@ -82,90 +93,222 @@ fn present(app: &Rc<App>, lib: Arc<Library>, id: i64, notes: Vec<Note>) {
             .build(),
     );
     let error = label("", &["error"]);
+    error.set_widget_name("note-error");
     error.set_visible(false);
     frame.append(&error);
     let actions = hbox(8);
-    let notes = Rc::new(notes);
-    let weak = window.downgrade();
-    let app = Rc::downgrade(app);
-    let change = Rc::new({
-        let (notes, menu, buffer) = (notes.clone(), menu.clone(), buffer.clone());
-        move |delete: bool| {
-            let (Some(w), Some(app)) = (weak.upgrade(), app.upgrade()) else {
-                return;
-            };
-            if !app.library().is_some_and(|l| Arc::ptr_eq(&lib, &l)) {
-                w.close();
-                return;
-            }
-            let old = notes.get(menu.selected() as usize).cloned();
-            let text = (!delete).then(|| {
-                buffer
-                    .text(&buffer.start_iter(), &buffer.end_iter(), true)
-                    .to_string()
-            });
-            let (source, next, error) = (lib.clone(), app.clone(), error.clone());
-            w.set_sensitive(false);
-            w.set_deletable(false);
-            app.background(async move {
-                let result = gio::spawn_blocking(move || {
-                    source.change_note(id, old.as_ref(), text.as_deref())
-                })
-                .await;
-                w.set_sensitive(true);
-                w.set_deletable(true);
-                match result {
-                    Ok(Ok(())) => {
-                        w.close();
-                        open(&next, id);
-                        return;
-                    }
-                    Ok(Err(e)) => error.set_text(&e.message()),
-                    Err(_) => error.set_text("Falha interna ao alterar a nota."),
-                }
-                error.set_visible(true);
-            });
+    let delete = gtk::Button::with_label("Excluir nota…");
+    delete.set_widget_name("note-delete");
+    let save = gtk::Button::with_label("Salvar nota");
+    save.set_widget_name("note-save");
+    save.add_css_class("primary");
+    actions.append(&delete);
+    actions.append(&save);
+    frame.append(&actions);
+    window.set_child(Some(&frame));
+
+    // A janela é a única dona do editor. Os controles remetem a ele por referências fracas.
+    let editor = Rc::new(Editor {
+        window: window.downgrade(),
+        app: Rc::downgrade(app),
+        lib,
+        id,
+        notes,
+        menu,
+        buffer,
+        error,
+        delete,
+        save,
+        selected: Cell::new(0),
+        phase: Cell::new(Phase::Edit),
+    });
+    let weak = Rc::downgrade(&editor);
+    editor.buffer.connect_changed(move |_| {
+        if let Some(editor) = weak.upgrade() {
+            editor.refresh();
         }
     });
-    let weak = window.downgrade();
-    let remove = change.clone();
-    let delete = button("Excluir nota…", &[], move || {
-        let Some(w) = weak.upgrade() else {
+    let weak = Rc::downgrade(&editor);
+    editor.menu.connect_selected_notify(move |menu| {
+        let Some(editor) = weak.upgrade() else { return };
+        if editor.phase.get() != Phase::Edit || editor.dirty() {
+            if menu.selected() != editor.selected.get() {
+                menu.set_selected(editor.selected.get());
+            }
+            return;
+        }
+        editor.selected.set(menu.selected());
+        editor.buffer.set_text(editor.original());
+        editor.refresh();
+    });
+    let weak = Rc::downgrade(&editor);
+    editor.delete.connect_clicked(move |_| {
+        if let Some(editor) = weak.upgrade().filter(|e| e.delete.is_sensitive()) {
+            editor.confirm(Phase::AskDelete);
+        }
+    });
+    let weak = Rc::downgrade(&editor);
+    editor.save.connect_clicked(move |_| {
+        if let Some(editor) = weak.upgrade().filter(|e| e.save.is_sensitive()) {
+            editor.change(false);
+        }
+    });
+    editor.refresh();
+    window.connect_close_request(move |_| {
+        if editor.phase.get() != Phase::Edit {
+            return glib::Propagation::Stop;
+        }
+        if !editor.dirty() {
+            return glib::Propagation::Proceed;
+        }
+        editor.confirm(Phase::AskDiscard);
+        glib::Propagation::Stop
+    });
+    window.present();
+    view.grab_focus();
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Edit,
+    AskDiscard,
+    AskDelete,
+    Writing,
+}
+
+struct Editor {
+    window: glib::WeakRef<gtk::Window>,
+    app: std::rc::Weak<App>,
+    lib: Arc<Library>,
+    id: i64,
+    notes: Vec<Note>,
+    selected: Cell<u32>,
+    phase: Cell<Phase>,
+    menu: gtk::DropDown,
+    buffer: gtk::TextBuffer,
+    error: gtk::Label,
+    delete: gtk::Button,
+    save: gtk::Button,
+}
+
+impl Editor {
+    fn note(&self) -> Option<&Note> {
+        self.notes.get(self.selected.get() as usize)
+    }
+
+    fn original(&self) -> &str {
+        self.note().map_or("", |n| n.body.as_str())
+    }
+
+    fn text(&self) -> glib::GString {
+        self.buffer
+            .text(&self.buffer.start_iter(), &self.buffer.end_iter(), true)
+    }
+
+    fn dirty(&self) -> bool {
+        self.text().as_str() != self.original()
+    }
+
+    fn refresh(&self) {
+        let text = self.text();
+        let dirty = text.as_str() != self.original();
+        self.menu.set_sensitive(!dirty && !self.notes.is_empty());
+        self.delete.set_sensitive(!dirty && self.note().is_some());
+        self.save.set_sensitive(dirty && !text.trim().is_empty());
+        self.error.set_visible(false);
+        if dirty && text.trim().is_empty() {
+            self.fail("Escreva algum texto para salvar a nota.");
+        }
+    }
+
+    fn fail(&self, text: &str) {
+        self.error.set_text(text);
+        self.error.set_visible(true);
+    }
+
+    fn confirm(self: &Rc<Self>, ask: Phase) {
+        let Some(window) = self.window.upgrade() else {
             return;
         };
-        let remove = remove.clone();
-        gtk::AlertDialog::builder()
-            .message("Excluir esta nota definitivamente?")
-            .detail("As cópias em backups e pacotes exportados permanecem.")
-            .buttons(["Cancelar", "Excluir nota"])
+        if self.phase.get() != Phase::Edit {
+            return;
+        }
+        let dialog = if ask == Phase::AskDiscard {
+            gtk::AlertDialog::builder()
+                .message("Descartar o rascunho?")
+                .detail("As alterações desta nota ainda não foram salvas.")
+                .buttons(["Continuar editando", "Descartar rascunho"])
+        } else {
+            gtk::AlertDialog::builder()
+                .message("Excluir esta nota definitivamente?")
+                .detail("As cópias em backups e pacotes exportados permanecem.")
+                .buttons(["Cancelar", "Excluir nota"])
+        };
+        self.phase.set(ask);
+        let editor = self.clone();
+        dialog
             .cancel_button(0)
             .default_button(0)
             .modal(true)
             .build()
-            .choose(Some(&w), gio::Cancellable::NONE, move |reply| {
-                if matches!(reply, Ok(1)) {
-                    remove(true)
+            .choose(Some(&window), gio::Cancellable::NONE, move |answer| {
+                let Some(window) = editor.window.upgrade() else {
+                    return;
+                };
+                if editor.phase.get() != ask {
+                    return;
+                }
+                editor.phase.set(Phase::Edit);
+                if !matches!(answer, Ok(1)) {
+                    return;
+                }
+                if ask == Phase::AskDiscard {
+                    window.destroy();
+                } else if !editor.dirty() {
+                    editor.change(true);
                 }
             });
-    });
-    delete.set_sensitive(!notes.is_empty());
-    actions.append(&delete);
-    let save = button("Salvar nota", &["primary"], move || change(false));
-    save.set_widget_name("note-save");
-    actions.append(&save);
-    let weak = menu.downgrade();
-    buffer.connect_modified_changed(move |b| {
-        if let Some(m) = weak.upgrade() {
-            m.set_sensitive(!b.is_modified());
+    }
+
+    fn change(self: &Rc<Self>, delete: bool) {
+        let (Some(window), Some(app)) = (self.window.upgrade(), self.app.upgrade()) else {
+            return;
+        };
+        if self.phase.get() != Phase::Edit {
+            return;
         }
-    });
-    menu.connect_selected_notify(move |m| {
-        let note = notes.get(m.selected() as usize);
-        buffer.set_text(note.map(|n| n.body.as_str()).unwrap_or(""));
-        buffer.set_modified(false);
-        delete.set_sensitive(note.is_some());
-    });
-    frame.append(&actions);
-    window.set_child(Some(&frame));
-    window.present();
+        if !app.library().is_some_and(|l| Arc::ptr_eq(&self.lib, &l)) {
+            return self.fail("O acervo mudou. Copie o texto antes de fechar.");
+        }
+        let old = self.note().cloned();
+        let text = (!delete).then(|| self.text().to_string());
+        let (source, id) = (self.lib.clone(), self.id);
+        self.phase.set(Phase::Writing);
+        window.set_sensitive(false);
+        window.set_deletable(false);
+        let editor = self.clone();
+        let next = app.clone();
+        app.background(async move {
+            let result =
+                gio::spawn_blocking(move || source.change_note(id, old.as_ref(), text.as_deref()))
+                    .await;
+            match result {
+                Ok(Ok(())) => {
+                    window.destroy();
+                    if next.library().is_some_and(|l| Arc::ptr_eq(&editor.lib, &l)) {
+                        open(&next, id);
+                    }
+                }
+                failure => {
+                    editor.phase.set(Phase::Edit);
+                    window.set_sensitive(true);
+                    window.set_deletable(true);
+                    match failure {
+                        Ok(Err(e)) => editor.fail(&e.message()),
+                        _ => editor.fail("Falha interna ao alterar a nota."),
+                    }
+                }
+            }
+        });
+    }
 }

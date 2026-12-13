@@ -120,6 +120,7 @@ pub struct App {
     pub(crate) environment: Environment,
     pub(crate) window: gtk::Window,
     pub(crate) reader: glib::WeakRef<gtk::Window>,
+    pub(crate) note_editor: glib::WeakRef<gtk::Window>,
     pub(crate) state: RefCell<State>,
     css: gtk::CssProvider,
     topbar: gtk::Box,
@@ -240,6 +241,7 @@ impl App {
             environment,
             window,
             reader: glib::WeakRef::new(),
+            note_editor: glib::WeakRef::new(),
             state: RefCell::new(State {
                 config,
                 config_broken,
@@ -360,6 +362,10 @@ impl App {
         self.window.add_controller(drop);
         let weak = Rc::downgrade(self);
         self.window.connect_close_request(move |_| match weak.upgrade() {
+            // A janela de notas é modal. Fechar o pai destruiria também um rascunho ou uma confirmação.
+            Some(app) if app.note_editor.upgrade().is_some_and(|w| w.is_visible()) => {
+                glib::Propagation::Stop
+            }
             Some(app) if app.organizing.get() => {
                 screens::organize_run::ask_to_quit(&app);
                 glib::Propagation::Stop

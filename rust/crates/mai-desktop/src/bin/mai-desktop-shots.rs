@@ -72,8 +72,37 @@ fn reference_shots(app: &std::rc::Rc<App>, id: i64, out: &Path) -> Result<(), St
         .and_then(|w|w.downcast::<gtk::TextView>().ok()).ok_or("campo de nota ausente");
     click(main,"private-notes")?;
     let note=notes()?;
+    let draft = body(&note)?.buffer();
+    let invalid = "a".repeat(65_537);
+    draft.set_text(&invalid);
+    let save = find(note.upcast_ref(), "note-save").and_then(|w| w.downcast::<gtk::Button>().ok())
+        .ok_or("botão de salvar ausente")?;
+    save.emit_clicked();
+    note.close();
+    app.window().close();
+    settle()?;
+    if !app.window().is_visible() || !note.is_visible()
+        || !find(note.upcast_ref(), "note-error").is_some_and(|w| w.is_visible())
+        || draft.text(&draft.start_iter(), &draft.end_iter(), true).as_str() != invalid {
+        return Err("falha na gravação não preservou o rascunho".into());
+    }
     let text="Comparar o método com o artigo de revisão. Conferir a tabela 2 na página 14.";
     body(&note)?.buffer().set_text(text);
+    note.close();
+    note.close();
+    settle()?;
+    let questions: Vec<_> = gtk::Window::list_toplevels().into_iter()
+        .filter_map(|w| w.downcast::<gtk::Window>().ok())
+        .filter(|w| w.is_visible() && w.transient_for().as_ref() == Some(&note))
+        .collect();
+    if questions.len() != 1 || !note.is_visible() {
+        return Err("pedido repetido deve produzir uma só pergunta e manter o editor".into());
+    }
+    questions[0].close();
+    settle()?;
+    if !note.is_visible() || draft.text(&draft.start_iter(), &draft.end_iter(), true) != text {
+        return Err("cancelar a saída perdeu a edição".into());
+    }
     click(note.upcast_ref(),"note-save")?;
     let saved=notes()?;
     let buffer=body(&saved)?.buffer();
@@ -81,7 +110,7 @@ fn reference_shots(app: &std::rc::Rc<App>, id: i64, out: &Path) -> Result<(), St
     capture(&saved,&out.join("notas.png"))?;
     saved.close();
     settle()?;
-    println!("notas privadas: inclusão e reabertura PASS");
+    println!("notas privadas: erro, fechamento, cancelamento, inclusão e reabertura PASS");
     let editor = open()?;
     capture(app.window(), &out.join("anexos.png"))?;
     capture(&editor, &out.join("editor.png"))?;
