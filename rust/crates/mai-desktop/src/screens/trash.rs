@@ -120,6 +120,7 @@ pub(super) fn discard(app: &Rc<App>, id: i64) {
         .borrow()
         .detail
         .as_ref()
+        .map(|v| &v.edition)
         .filter(|v| v.edition_id == id)
         .map(|v| v.title.clone())
     else {

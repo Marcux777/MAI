@@ -145,6 +145,8 @@ fn reference_shots(app: &std::rc::Rc<App>, id: i64, out: &Path, root: &Path) -> 
     if action(&editor)?.is_sensitive() { return Err("salvar sem alterações".into()); }
     let abstract_text = find(editor.upcast_ref(), "ref-abstract")
         .and_then(|v| v.downcast::<gtk::TextView>().ok()).ok_or("resumo ausente")?.buffer();
+    let keywords = find(editor.upcast_ref(), "ref-keyword")
+        .and_then(|v| v.downcast::<gtk::Entry>().ok()).ok_or("palavras-chave ausentes")?;
     let original = abstract_text.text(&abstract_text.start_iter(), &abstract_text.end_iter(), true);
     abstract_text.set_text("Rascunho do resumo");
     if !action(&editor)?.is_sensitive() { return Err("resumo ignorado".into()); }
@@ -162,6 +164,7 @@ fn reference_shots(app: &std::rc::Rc<App>, id: i64, out: &Path, root: &Path) -> 
     }
     title(&editor)?.set_text("Título de revisão");
     abstract_text.set_text("Ainda em revisão");
+    keywords.set_text("leitura, análise");
     click(editor.upcast_ref(), "reference-cancel")?;
     editor.close();
     app.window().close();
@@ -178,6 +181,16 @@ fn reference_shots(app: &std::rc::Rc<App>, id: i64, out: &Path, root: &Path) -> 
     }
     click(editor.upcast_ref(), "reference-save")?;
     if editor.is_visible() || !app.window().is_visible() { return Err("não salvou a edição ou fechou o acervo".into()); }
+    let overview = find(main, "book-tabs").and_then(|v| v.downcast::<gtk::Stack>().ok()).ok_or("abas ausentes")?;
+    overview.set_visible_child_name("geral");
+    settle()?;
+    for (name, expected) in [("book-abstract", "Ainda em revisão"), ("book-keywords", "leitura, análise"), ("book-synopsis", "Exemplo sintético")] {
+        if !find(main, name).and_then(|v| v.downcast::<gtk::Label>().ok())
+            .is_some_and(|v| v.is_mapped() && v.text().contains(expected)) {
+            return Err(format!("campo ausente na Visão geral: {name}"));
+        }
+    }
+    capture(app.window(), &out.join("visao-geral.png"))?;
     let reopened = open()?;
     if title(&reopened)?.text() != "Título de revisão" { return Err("não persistiu".into()); }
     title(&reopened)?.set_text("Descartar");

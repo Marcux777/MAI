@@ -16,7 +16,7 @@ use mai_app::{
     AppDirs, DesktopConfig, EnrichSession, ImportResult, ImportStatus, Library, LibraryConfig, OrganizationRecord, Privacy,
     UpdatesConfig,
 };
-use mai_core::domain::EditionDetail;
+use mai_app::bibliography::Overview;
 use mai_desktop_core::{self as core, Book, Discover, Filter, Generation, ItemKinds, ReadingStatuses, Screen, Snapshot};
 use mai_app::ReadingProgresses;
 use mai_core::reading::{ReadingStatus, UiLanguage};
@@ -93,7 +93,7 @@ pub(crate) struct State {
     pub search: String,
     pub found: Option<BTreeSet<i64>>,
     pub discover: Discover,
-    pub detail: Option<Rc<EditionDetail>>,
+    pub detail: Option<Rc<Overview>>,
     /// Livros que parecem o mesmo que o da ficha (mesma regra da mesclagem); lido junto com `detail`.
     pub similar: Vec<mai_app::MergeTarget>,
     pub book_tab: String,
@@ -739,7 +739,7 @@ impl App {
             }
             state.quick = None;
             if let Screen::Book(id) = screen {
-                if state.detail.as_ref().is_none_or(|d| d.edition_id != id) {
+                if state.detail.as_ref().is_none_or(|d| d.edition.edition_id != id) {
                     state.detail = None;
                     state.book_tab = match state.reading_statuses.get(&id).copied().unwrap_or(ReadingStatus::WantToRead) {
                         ReadingStatus::WantToRead => "planejamento",
@@ -763,7 +763,7 @@ impl App {
         let app = Rc::clone(self);
         self.background(async move {
             let read = gio::spawn_blocking(move || {
-                let detail = library.detail(id)?;
+                let detail = library.overview(id)?;
                 // A sugestão é só um aviso: se a leitura falhar, a ficha abre sem ele.
                 Ok::<_, mai_app::AppError>((detail, library.merge_suggestions(id).unwrap_or_default()))
             })
@@ -1129,7 +1129,7 @@ impl App {
     pub(crate) fn settled_except(&self, own: usize) -> bool {
         let state = self.state.borrow();
         let waiting_detail = matches!(state.screen, Screen::Book(id)
-            if state.detail.as_ref().is_none_or(|d| d.edition_id != id));
+            if state.detail.as_ref().is_none_or(|d| d.edition.edition_id != id));
         self.jobs.get() <= own
             && !state.busy
             && !state.imports.running

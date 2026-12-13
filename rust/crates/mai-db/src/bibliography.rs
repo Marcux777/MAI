@@ -1,7 +1,7 @@
 //! Projeções da edição para leitura e gravação do editor bibliográfico.
 use crate::{books, shelf};
 use mai_core::bibliography::{self, Fields, FIELDS};
-use mai_core::domain::{BookPatch, IdentifierRow};
+use mai_core::domain::{BookPatch, EditionDetail, IdentifierRow};
 use mai_core::ports::PortError;
 use rusqlite::{params, Connection};
 use serde_json::Value;
@@ -25,7 +25,7 @@ fn scheme(name: &str) -> String {
     }
 }
 
-pub fn read(conn: &Connection, id: i64) -> Result<State, PortError> {
+fn detail_and_record(conn: &Connection, id: i64) -> Result<(EditionDetail, Value), PortError> {
     let detail =
         books::get_detail_conn(conn, id)?.ok_or_else(|| PortError::NotFound("edição".into()))?;
     let raw: String = conn
@@ -36,6 +36,26 @@ pub fn read(conn: &Connection, id: i64) -> Result<State, PortError> {
         )
         .map_err(storage)?;
     let record: Value = serde_json::from_str(&raw).map_err(|_| PortError::Storage("CSL".into()))?;
+    Ok((detail, record))
+}
+
+/// A ficha local distingue o resumo da edição da sinopse da obra. Não inclui o JSON de origem.
+pub struct Overview {
+    pub edition: EditionDetail,
+    pub abstract_text: Option<String>,
+    pub keywords: Option<String>,
+}
+
+pub fn overview(conn: &Connection, id: i64) -> Result<Overview, PortError> {
+    let (edition, record) = detail_and_record(conn, id)?;
+    let text = |key: &str| {
+        record[key].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.replace('\0', "�"))
+    };
+    Ok(Overview { edition, abstract_text: text("abstract"), keywords: text("keyword") })
+}
+
+pub fn read(conn: &Connection, id: i64) -> Result<State, PortError> {
+    let (detail, record) = detail_and_record(conn, id)?;
     let mut fields = Fields::new();
     for &(key, _) in FIELDS {
         let v = &record[key];

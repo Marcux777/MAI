@@ -47,6 +47,7 @@ impl Field {
         if is_role(key) || key == "abstract" {
             let view = gtk::TextView::builder()
                 .wrap_mode(gtk::WrapMode::WordChar)
+                .accepts_tab(false)
                 .left_margin(8)
                 .right_margin(8)
                 .top_margin(6)
@@ -58,7 +59,7 @@ impl Field {
             let scroll = gtk::ScrolledWindow::builder()
                 .child(&view)
                 .has_frame(true)
-                .min_content_height(if key == "abstract" { 145 } else { 70 })
+                .min_content_height(if key == "abstract" { 110 } else { 70 })
                 .build();
             return (scroll.upcast(), Self::Names(buffer));
         }

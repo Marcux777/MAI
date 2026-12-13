@@ -42,16 +42,17 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     let (detail, tab, similar) = {
         let state = app.state.borrow();
         (
-            state.detail.clone().filter(|d| d.edition_id == id),
+            state.detail.clone().filter(|d| d.edition.edition_id == id),
             state.book_tab.clone(),
             state.similar.clone(),
         )
     };
-    let (Some(detail), Some(book)) = (detail, core::find(snapshot, id)) else {
+    let (Some(card), Some(book)) = (detail, core::find(snapshot, id)) else {
         column.append(&label("Lendo a ficha…", &["muted"]));
         return super::scrolled(&column);
     };
 
+    let detail = &card.edition;
     // Topo da ficha: capa sobre a tábua, dados, ações e as abas, com a faixa amarela embaixo.
     let top = classed(vbox(0), &["book-hero"]);
     let hero = hbox(24);
@@ -96,7 +97,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     } else {
         actions.append(&button("Anexar PDF…", &[], move || choose_pdf(&next, id, false, None)));
     }
-    actions.append(&super::cover::menu(app, &detail, book.cover_path.is_some()));
+    actions.append(&super::cover::menu(app, detail, book.cover_path.is_some()));
     // Mantém as posições das duas opções que a ficha já oferecia.
     const STATUSES: [ReadingStatus; 5] = [
         ReadingStatus::WantToRead,
@@ -151,7 +152,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     if current != ReadingStatus::WantToRead {
         summary.append(&shelves);
     }
-    summary.append(&overview(app, &detail));
+    summary.append(&overview(app, &card));
     pages.add_titled(&summary, Some("geral"), "Visão geral");
     if current == ReadingStatus::WantToRead {
         let plan = panel(match app.language() {
@@ -208,7 +209,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         pages.add_titled(&finished, Some("conclusao"), match app.language() { UiLanguage::Pt => "Leitura concluída", UiLanguage::En => "Finished reading" });
     }
     pages.set_widget_name("book-tabs");
-    pages.add_titled(&files(app, &detail), Some("arquivo"), "Arquivo e metadados");
+    pages.add_titled(&files(app, detail), Some("arquivo"), "Arquivo e metadados");
     pages.set_vhomogeneous(false);
     let selected = if matches!(tab.as_str(), "sessoes" | "planejamento" | "conclusao") && tab != status_tab(current) {
         let target = status_tab(current);
@@ -308,22 +309,34 @@ fn stars(app: &Rc<App>, id: i64, rating: Option<f64>) -> gtk::Box {
     line
 }
 
-fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
+fn overview(app: &Rc<App>, card: &mai_app::bibliography::Overview) -> gtk::Box {
+    let detail = &card.edition;
     let line = hbox(20);
     let left = vbox(10);
     left.set_hexpand(true);
-    left.append(&label("Sinopse", &["h2"]));
-    let synopsis = label(
-        detail
-            .description
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .unwrap_or("Sem sinopse no acervo."),
-        &[],
-    );
-    synopsis.set_selectable(true);
-    synopsis.set_widget_name("book-synopsis");
-    left.append(&synopsis);
+    let synopsis = detail.description.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let summary = card.abstract_text.as_deref();
+    for (title, name, text) in [
+        ("Resumo", "book-abstract", summary),
+        ("Sinopse", "book-synopsis", synopsis.filter(|s| Some(*s) != summary)),
+    ] {
+        if let Some(text) = text {
+            left.append(&label(title, &["h2"]));
+            let value = label(text, &[]);
+            value.set_selectable(true);
+            value.set_widget_name(name);
+            left.append(&value);
+        }
+    }
+    if let Some(keywords) = &card.keywords {
+        let value = label(&format!("Palavras-chave · {keywords}"), &["muted"]);
+        value.set_widget_name("book-keywords");
+        value.set_selectable(true);
+        left.append(&value);
+    }
+    if synopsis.is_none() && summary.is_none() && card.keywords.is_none() {
+        left.append(&label("Notas e referências", &["h2"]));
+    }
     let next = app.clone();
     let edition = detail.edition_id;
     let notes = button("Notas privadas…", &["chip"], move || super::notes::open(&next, edition));

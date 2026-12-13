@@ -3,6 +3,7 @@ use crate::{AppError, Library};
 use mai_core::bibliography::{apply, Fields};
 use mai_core::ports::PortError;
 use mai_db::bibliography::{read, save_tx, State};
+pub use mai_db::bibliography::Overview;
 use ring::digest::{digest, SHA256};
 
 #[derive(Debug, serde::Serialize)]
@@ -13,6 +14,10 @@ pub struct Card {
 }
 
 impl Library {
+    pub fn overview(&self, id: i64) -> Result<Overview, AppError> {
+        self.pool().read(|conn| mai_db::bibliography::overview(conn, id)).map_err(Into::into)
+    }
+
     fn revision(&self, id: i64, state: &State) -> Result<String, PortError> {
         let db = self.pool().catalog_lock().dev_ino();
         let input =
