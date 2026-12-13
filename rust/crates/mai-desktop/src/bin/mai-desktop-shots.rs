@@ -178,7 +178,7 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
         resize(1120,900);
         return trash_shots(&app,featured,out);
     }
-    if std::env::args().nth(2).as_deref() == Some("--exchange") {
+    if matches!(std::env::args().nth(2).as_deref(),Some("--exchange"|"--web")) {
         resize(1120, 900);
         return exchange_shots(&app, &root, out);
     }
@@ -572,6 +572,8 @@ fn exchange_shots(app:&std::rc::Rc<App>,root:&Path,out:&Path)->Result<(),String>
     capture(app.window(),&out.join("biblioteca.png"))?;
     let file=root.join("artigos.ris");
     std::fs::write(&file,"TY  - JOUR\nTI  - Bibliotecas digitais e acesso aberto\nAU  - Santos, Ana\nDO  - 10.1000/mai-exemplo\nER  - \nTY  - BOOK\nTI  - Pesquisa em arquivos digitais\nER  - \nTY  - JOUR\nPY  - 2002\nER  - \n").map_err(|e|e.to_string())?;
+    let web=std::env::args().nth(2).as_deref()==Some("--web");
+    let file=if web{PathBuf::from(std::env::var_os("MAI_SHOTS_CAPTURE").ok_or("Informe MAI_SHOTS_CAPTURE")?)}else{file};
     for run in 0..3 {
         mai_desktop::preview_exchange(app,file.clone());
         settle()?;
@@ -584,7 +586,7 @@ fn exchange_shots(app:&std::rc::Rc<App>,root:&Path,out:&Path)->Result<(),String>
         settle()?;
         let result=window("exchange-report")?;
         let title=result.title().ok_or("sem título")?;
-        if !title.contains(if run==1{"2 de 3"}else{"1 de 3"}){return Err(title.into());}
+        if !title.contains(if web {if run==1{"1 de 1"}else{"0 de 1"}}else if run==1{"2 de 3"}else{"1 de 3"}){return Err(title.into());}
         capture(&result,&out.join(format!("resultado-{run}.png")))?;
         result.close();settle()?;
     }

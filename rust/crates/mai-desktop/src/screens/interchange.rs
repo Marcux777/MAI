@@ -41,18 +41,14 @@ pub(super) fn choose(app: &Rc<App>, ids: Option<Vec<i64>>) {
     } else {
         "Escolha o formato do arquivo em UTF-8. Você poderá conferir os registros antes de importar."
     };
+    let mut buttons = vec!["Cancelar", FORMATS[0].1, FORMATS[1].1, FORMATS[2].1, FORMATS[3].1, FORMATS[4].1, "Pacote privado…"];
+    if !export {
+        buttons.push("Captura do navegador…");
+    }
     let dialog = gtk::AlertDialog::builder()
         .message(title)
         .detail(detail)
-        .buttons([
-            "Cancelar",
-            FORMATS[0].1,
-            FORMATS[1].1,
-            FORMATS[2].1,
-            FORMATS[3].1,
-            FORMATS[4].1,
-            "Pacote privado…",
-        ])
+        .buttons(buttons)
         .cancel_button(0)
         .modal(true)
         .build();
@@ -61,6 +57,10 @@ pub(super) fn choose(app: &Rc<App>, ids: Option<Vec<i64>>) {
         let (Some(app), Ok(index)) = (weak.upgrade(), answer) else {
             return;
         };
+        if index == 7 && !export {
+            pick(&app, lib, None, title, (FileFormat::Web, "Captura MAI", "maiweb"));
+            return;
+        }
         if index==6 {
             let detail=if export{
                 "As notas privadas, estantes e cópias dos PDFs selecionados sairão do acervo. Escolha um nome novo para a pasta. Compartilhe somente com quem pode ler o material."

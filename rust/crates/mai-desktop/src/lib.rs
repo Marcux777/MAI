@@ -18,5 +18,6 @@ pub use app::capture;
 
 #[cfg(feature = "shots")]
 pub fn preview_exchange(app:&std::rc::Rc<App>, path:std::path::PathBuf){
-    screens::interchange::preview(app, mai_core::interchange::Format::Ris.into(), path);
+    let format=if path.extension().is_some_and(|v|v=="maiweb"){mai_app::interchange::FileFormat::Web}else{mai_core::interchange::Format::Ris.into()};
+    screens::interchange::preview(app, format, path);
 }
