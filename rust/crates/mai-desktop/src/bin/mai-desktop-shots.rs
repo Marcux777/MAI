@@ -159,7 +159,7 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
         library.import_file(&pdf,&mai_app::local_extractor(),&[]);
         let path=root.join("Pesquisa em bibliotecas digitais.txt");
         std::fs::write(&path,"Com o acesso aberto, a ciência de dados chega a mais bibliotecas.").map_err(|e|e.to_string())?;
-        library.import_file(&path,&mai_app::local_extractor(),&[]);
+        library.import_selected_file(&path,&mai_app::local_extractor(),&[]);
         app.use_library(library);
         resize(1120,900);
         return text_shots(&app,out);

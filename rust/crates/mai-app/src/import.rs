@@ -123,6 +123,22 @@ impl Library {
         extractor: &dyn FileExtractor,
         providers: &[&dyn MetadataProvider],
     ) -> ImportResult {
+        if !mai_runtime::watcher::is_supported_ebook_path(source) {
+            return ImportResult {
+                source: source.to_path_buf(),
+                status: ImportStatus::Failed("Formato não suportado.".into()),
+            };
+        }
+        self.import_selected_file(source, extractor, providers)
+    }
+
+    /// Seleção explícita pelo usuário. Inclui TXT e HTML sem consulta a provedores.
+    pub fn import_selected_file(
+        &self,
+        source: &Path,
+        extractor: &dyn FileExtractor,
+        providers: &[&dyn MetadataProvider],
+    ) -> ImportResult {
         let status = self
             .copy_and_ingest(source, extractor, providers)
             .unwrap_or_else(ImportStatus::Failed);
@@ -245,7 +261,7 @@ fn local_text_files_stay_out_of_automatic_online_jobs() {
         let path = home.join(format!("documento.{ext}"));
         std::fs::write(&path, data).unwrap();
         assert!(!mai_runtime::watcher::is_supported_ebook_path(&path));
-        assert_eq!(library.import_file(&path, &local_extractor(), &[]).status, ImportStatus::Added);
+        assert_eq!(library.import_selected_file(&path, &local_extractor(), &[]).status, ImportStatus::Added);
     }
     assert_eq!(library.snapshot().unwrap().books.len(), 2);
     assert!(library.snapshot().unwrap().books.iter().all(|b| b.title == "documento"));

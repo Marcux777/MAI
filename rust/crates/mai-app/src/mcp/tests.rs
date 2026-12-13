@@ -490,7 +490,7 @@ fn indexed_text_is_separate_from_pdf_and_requires_both_grants() {
     DesktopConfig { dark: None, library: Some(lib.config().clone()) }.save(&s.dirs.config_file()).unwrap();
     let path = s.dirs.home.join("pesquisa.txt");
     std::fs::write(&path, "Dados para classificação").unwrap();
-    lib.import_file(&path, &crate::local_extractor(), &[]);
+    lib.import_selected_file(&path, &crate::local_extractor(), &[]);
     assert_eq!(lib.update_text_index(|_,_|{}).unwrap().indexed, 1);
     let tool = "mai_search_text";
     let args = json!({"query":"classificacao","unit":1});

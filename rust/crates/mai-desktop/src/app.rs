@@ -874,7 +874,7 @@ impl App {
                 let extractor = mai_app::local_extractor();
                 let providers = if online { mai_app::online_providers(key, online_flag) } else { Vec::new() };
                 let refs: Vec<_> = providers.iter().map(|p| p.as_ref()).collect();
-                library.import_file(&path, &extractor, &refs)
+                library.import_selected_file(&path, &extractor, &refs)
             })
             .await
             .unwrap_or(ImportResult {

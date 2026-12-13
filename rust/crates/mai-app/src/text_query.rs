@@ -122,7 +122,7 @@ mod tests {
         assert_eq!(lib.saved_queries().unwrap()[0].1, q);
         let input = home.join("teste.txt");
         std::fs::write(&input, "Ciência de dados e aprendizado. ".repeat(300)).unwrap();
-        lib.import_file(&input, &crate::local_extractor(), &[]);
+        lib.import_selected_file(&input, &crate::local_extractor(), &[]);
         assert_eq!(lib.search_text(&q, 0, true).unwrap().total, 0);
         lib.update_text_index(|_, _| {}).unwrap();
         let hits = lib.search_text(&q, 0, true).unwrap();

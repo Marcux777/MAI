@@ -132,7 +132,7 @@ mod tests {
         let input = home.join("teste.txt");
         std::fs::write(&input, "Ciência de dados").unwrap();
         assert_eq!(
-            lib.import_file(&input, &crate::local_extractor(), &[])
+            lib.import_selected_file(&input, &crate::local_extractor(), &[])
                 .status,
             crate::ImportStatus::Added
         );
