@@ -281,6 +281,21 @@ pub fn shelf(app: &Rc<App>, snapshot: &Snapshot, shelf: &Shelf) -> gtk::Box {
         });
         arrow.set_tooltip_text(Some(name));
         arrow.update_property(&[gtk::accessible::Property::Label(name)]);
+        let weak = arrow.downgrade();
+        let update = move |range: &gtk::Adjustment| {
+            let Some(arrow) = weak.upgrade() else { return };
+            let end = range.upper() - range.page_size();
+            arrow.set_visible(end > range.lower() + 0.5);
+            arrow.set_sensitive(if sign < 0.0 {
+                range.value() > range.lower() + 0.5
+            } else {
+                range.value() < end - 0.5
+            });
+        };
+        let range = scroller.hadjustment();
+        update(&range);
+        range.connect_changed(update.clone());
+        range.connect_value_changed(update);
         head.append(&arrow);
     }
     outer.append(&head);
@@ -374,10 +389,8 @@ pub(crate) const LOGO_PNG: &[u8] = include_bytes!("../assets/mai-logo-68.png");
 pub(crate) fn logo() -> gtk::Widget {
     let widget: gtk::Widget = match gdk::Texture::from_bytes(&glib::Bytes::from_static(LOGO_PNG)) {
         Ok(texture) => {
-            let picture = gtk::Picture::for_paintable(&texture);
-            picture.set_content_fit(gtk::ContentFit::Contain);
-            picture.set_can_shrink(true);
-            picture.set_size_request(34, 34);
+            let picture = gtk::Image::from_paintable(Some(&texture));
+            picture.set_pixel_size(34);
             picture.set_overflow(gtk::Overflow::Hidden);
             picture.upcast()
         }

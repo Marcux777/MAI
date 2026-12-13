@@ -25,20 +25,6 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         "Sua biblioteca fica no seu computador. Sem conta e sem servidor.",
     ));
 
-    // Aparência: título à esquerda, escolha Claro | Escuro à direita.
-    let look = classed(hbox(16), &["panel"]);
-    let words = vbox(4);
-    words.set_hexpand(true);
-    words.append(&label("Aparência", &["h2"]));
-    words.append(&label("Cores de biblioteca antiga nos dois modos.", &["muted", "small"]));
-    look.append(&words);
-    let handle = Rc::clone(app);
-    look.append(&widgets::segmented(
-        &[("Claro", !app.dark()), ("Escuro", app.dark())],
-        move |i| handle.set_dark(i == 1),
-    ));
-    column.append(&look);
-
     // Internet: o que sai do computador e a chave para desligar.
     let online = app.online_lookups();
     let net = classed(hbox(16), &["panel"]);

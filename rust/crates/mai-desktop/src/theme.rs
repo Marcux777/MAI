@@ -60,7 +60,7 @@ const LIGHT: &str = "
 const BASE: &str = "
 window.mai { background-color: @bg; background-image: radial-gradient(ellipse at 50% 0%, @glow, @bg 70%); color: @ink; font-family: Inter, Cantarell, sans-serif; font-size: 14px; }
 window.mai scrolledwindow, window.mai viewport, window.mai gridview, window.mai stack { background: transparent; }
-.topbar { background: @bg; border-bottom: 3px double @strong_line; padding: 12px 28px; }
+.topbar { background: @bg; border-bottom: 3px double @strong_line; padding: 9px 16px; }
 .brand { font-family: 'EB Garamond', 'Libre Baskerville', 'Noto Serif', Georgia, serif; font-size: 24px; font-weight: 700; letter-spacing: 3px; }
 .logo { border: 1px solid @gilt; border-radius: 6px; min-width: 34px; min-height: 34px; }
 
@@ -69,7 +69,7 @@ button:hover { background: @raised; border-color: @strong_line; }
 button:active { background: @line; }
 button:focus-visible { outline: 3px solid @focus; outline-offset: 2px; }
 button:disabled { opacity: .55; }
-button.nav { background: transparent; border: none; border-radius: 0; border-bottom: 3px solid transparent; color: @soft; font-weight: 600; padding: 8px 10px; }
+button.nav { background: transparent; border: none; border-radius: 0; border-bottom: 3px solid transparent; color: @soft; font-weight: 600; padding: 8px 7px; }
 button.nav:hover { color: @ink; border-bottom-color: @line; background: transparent; }
 button.nav.active { color: @ink; font-weight: 700; border-bottom-color: @gilt; }
 button.nav:focus-visible { outline-offset: -3px; border-radius: 6px; }

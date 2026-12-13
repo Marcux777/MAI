@@ -183,13 +183,13 @@ impl App {
         let css = theme::install();
         theme::apply(&css, config.dark.unwrap_or(true));
 
-        let topbar = classed(hbox(6), &["topbar"]);
-        let brand = hbox(10);
+        let topbar = classed(hbox(4), &["topbar"]);
+        let brand = hbox(8);
         let logo = widgets::logo();
         logo.set_valign(gtk::Align::Center);
         brand.append(&logo);
         brand.append(&classed(gtk::Label::new(Some("MAI")), &["brand"]));
-        brand.set_margin_end(14);
+        brand.set_margin_end(4);
         topbar.append(&brand);
         let tabs: Vec<(Screen, gtk::Button)> = Screen::TABS
             .iter()
@@ -207,7 +207,10 @@ impl App {
             })
             .collect();
         let search = gtk::SearchEntry::new();
-        search.set_placeholder_text(Some("Título, autor ou ISBN"));
+        search.set_placeholder_text(Some("Buscar no acervo"));
+        let criteria = "Buscar por título, autor, série, editora, etiqueta ou ISBN";
+        search.set_tooltip_text(Some(criteria));
+        search.update_property(&[gtk::accessible::Property::Label(criteria)]);
         search.set_hexpand(true);
         search.set_halign(gtk::Align::End);
         // Estreita o bastante para a janela caber em ~900 px; cresce quando há espaço.
@@ -216,10 +219,8 @@ impl App {
         search.set_widget_name("search");
         topbar.append(&search);
         let theme_button = gtk::Button::new();
+        theme_button.set_halign(gtk::Align::End);
         theme_button.set_valign(gtk::Align::Center);
-        theme_button.set_tooltip_text(Some("Alternar claro e escuro"));
-        theme_button
-            .update_property(&[gtk::accessible::Property::Label("Alternar tema claro e escuro")]);
         topbar.append(&theme_button);
 
         let root = vbox(0);
@@ -384,8 +385,20 @@ impl App {
     pub fn set_dark(self: &Rc<Self>, dark: bool) {
         self.state.borrow_mut().config.dark = Some(dark);
         theme::apply(&self.css, dark);
+        // A folha de estilos já atualiza os controles. Reconstruí-los perde a rolagem.
+        self.update_theme_button();
         self.save_config();
-        self.render();
+    }
+
+    fn update_theme_button(&self) {
+        let (icon, action) = if self.dark() {
+            ("☀", "Usar tema claro")
+        } else {
+            ("☾", "Usar tema escuro")
+        };
+        self.theme_button.set_label(icon);
+        self.theme_button.set_tooltip_text(Some(action));
+        self.theme_button.update_property(&[gtk::accessible::Property::Label(action)]);
     }
 
     /// Consultas a catálogos online: só com o ambiente ligado e com a escolha feita em Configurações.
@@ -999,6 +1012,7 @@ impl App {
             (state.library.is_some(), state.screen.tab())
         };
         for (screen, button) in &self.tabs {
+            button.set_visible(open);
             button.set_sensitive(open);
             if open && *screen == current {
                 button.add_css_class("active");
@@ -1006,8 +1020,10 @@ impl App {
                 button.remove_css_class("active");
             }
         }
+        self.search.set_visible(open);
         self.search.set_sensitive(open);
-        self.theme_button.set_label(if self.dark() { "☀" } else { "☾" });
+        self.theme_button.set_hexpand(!open);
+        self.update_theme_button();
         self.topbar.set_visible(true);
         self.render_status();
         self.render_quick();
