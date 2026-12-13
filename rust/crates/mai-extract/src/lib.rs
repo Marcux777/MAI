@@ -1,11 +1,15 @@
 #[cfg(not(target_os = "linux"))]
 compile_error!("mai-extract is Linux-only: OCR helpers use pre_exec, prctl, close_range (MP-1)");
 pub mod epub;
+pub mod content;
 pub mod hash;
 pub mod mobi;
 #[cfg(target_os = "linux")]
 pub mod ocr;
 pub mod pdf;
+pub mod pdf_text;
+pub mod page;
+pub mod zotero;
 
 use std::os::fd::BorrowedFd;
 use std::path::Path;
@@ -165,3 +169,4 @@ impl LocalFileExtractor {
         untyped.map(|meta| (meta, None))
     }
 }
+pub mod citation;

@@ -15,7 +15,7 @@ use mai_app::{AppError, OrganizationRecord, OrganizeOutcome, OrganizePhase, Orga
 use mai_desktop_core::organize as words;
 
 use crate::app::App;
-use crate::widgets::{button, hbox, label, vbox};
+use crate::widgets::{button, close_on_escape, hbox, label, vbox};
 
 /// Intervalo da leitura do progresso no banco.
 const POLL: Duration = Duration::from_millis(300);
@@ -33,6 +33,7 @@ impl Stage {
             .destroy_with_parent(true).default_width(520).build();
         window.add_css_class("mai");
         window.set_widget_name("organize-run");
+        close_on_escape(&window);
         let body = vbox(14);
         body.set_margin_top(18);
         body.set_margin_bottom(18);
@@ -60,6 +61,17 @@ impl Stage {
         close
     }
 
+    fn confirm(&self, cancel_text: &str, go: &gtk::Button) {
+        let row = hbox(8);
+        row.set_halign(gtk::Align::End);
+        let cancel = self.close_button(cancel_text);
+        row.append(&cancel);
+        row.append(go);
+        self.body.append(&row);
+        self.window.set_deletable(true);
+        cancel.grab_focus();
+    }
+
     fn message(&self, app: &App, title: &str, text: &str) {
         self.clear();
         self.window.set_title(Some(title));
@@ -67,7 +79,9 @@ impl Stage {
         let shown = label(text, &[]);
         shown.set_selectable(true);
         self.body.append(&shown);
-        self.body.append(&self.close_button(words_of(app).close));
+        let close = self.close_button(words_of(app).close);
+        self.body.append(&close);
+        close.grab_focus();
     }
 }
 
@@ -87,9 +101,6 @@ fn ask_move(app: &Rc<App>, stage: &Stage, root: PathBuf, pattern: String, planne
     let texts = words_of(app);
     stage.clear();
     stage.body.append(&label(&text, &[]));
-    let row = hbox(8);
-    row.set_halign(gtk::Align::End);
-    row.append(&stage.close_button(texts.cancel));
     let go = {
         let (app, stage) = (Rc::clone(app), stage.clone());
         button(&words::move_label(app.language(), planned), &["primary"], move || {
@@ -98,6 +109,8 @@ fn ask_move(app: &Rc<App>, stage: &Stage, root: PathBuf, pattern: String, planne
                 stage.message(&app, words_of(&app).confirm_title, words_of(&app).import_running);
                 return;
             }
+            // Após a confirmação, nem Esc nem o X podem simular um cancelamento.
+            stage.window.set_deletable(false);
             stage.body.set_sensitive(false);
             let (next, stage, root, pattern) = (Rc::clone(&app), stage.clone(), root.clone(), pattern.clone());
             app.background(async move {
@@ -123,8 +136,7 @@ fn ask_move(app: &Rc<App>, stage: &Stage, root: PathBuf, pattern: String, planne
             });
         })
     };
-    row.append(&go);
-    stage.body.append(&row);
+    stage.confirm(texts.cancel, &go);
 }
 
 /// "Desfazer" de uma linha de "Organizações feitas": pede confirmação e chama `rollback_manifest`.
@@ -132,9 +144,6 @@ pub(crate) fn confirm_undo(app: &Rc<App>, record: OrganizationRecord) {
     let texts = words_of(app);
     let stage = Stage::open(app, texts.undo_title);
     stage.body.append(&label(&words::confirm_undo(app.language(), record.moved, &record.folder), &[]));
-    let row = hbox(8);
-    row.set_halign(gtk::Align::End);
-    row.append(&stage.close_button(texts.cancel));
     let go = {
         let (app, stage) = (Rc::clone(app), stage.clone());
         button(texts.undo, &["primary"], move || {
@@ -145,8 +154,7 @@ pub(crate) fn confirm_undo(app: &Rc<App>, record: OrganizationRecord) {
             progress(&app, &stage, OrganizePhase::Undo, record.manifest_id);
         })
     };
-    row.append(&go);
-    stage.body.append(&row);
+    stage.confirm(texts.cancel, &go);
 }
 
 enum Finished {

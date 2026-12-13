@@ -88,11 +88,6 @@ pub(crate) fn build(app: &Rc<App>, book: &Book) -> (gtk::Widget, gtk::Widget) {
         app.tr("Identifica o livro nos catálogos online e preenche só os campos vazios.", "Finds the book online and fills empty fields only.")
     }));
     actions.append(&research);
-    let close_text = {
-        let app = Rc::clone(app);
-        button(app.tr("Fechar", "Close"), &[], move || app.close_quick())
-    };
-    actions.append(&close_text);
     words.append(&actions);
     if let Some(message) = message {
         let note = label(&message, &["muted", "small"]);

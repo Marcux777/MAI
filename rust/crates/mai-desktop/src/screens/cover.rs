@@ -67,14 +67,16 @@ pub(crate) fn preview(app: &Rc<App>, image: CoverImage, accept: impl FnOnce(Cove
     }));
     let accept = std::cell::RefCell::new(Some((accept, image)));
     let weak = window.downgrade();
-    row.append(&button(texts.use_cover, &["primary"], move || {
+    let use_cover = button(texts.use_cover, &["primary"], move || {
         if let Some(window) = weak.upgrade() {
             window.close();
         }
         if let Some((accept, image)) = accept.borrow_mut().take() {
             accept(image);
         }
-    }));
+    });
+    use_cover.set_widget_name("cover-accept");
+    row.append(&use_cover);
     column.append(&row);
     window.set_child(Some(&column));
     window.present();

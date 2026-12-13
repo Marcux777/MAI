@@ -1,5 +1,7 @@
 # Roadmap
 
+Para o trabalho atual de pesquisa científica, consulte a [série 0.7.x](serie-07.md).
+
 Este roadmap transforma as fases A/B/C do MAI em marcos rastreáveis (Milestones) e trilhas de trabalho (Epics + Issues).
 
 ## Milestones sugeridos

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<p>Cole a resposta completa gerada localmente com mai-cite. Confira a aba ativa e evite edições simultâneas.</p>
+<textarea aria-label="Resposta MAI" id="answer" style="width:98%;height:140px"></textarea>
+<button onclick="send(this)"><?= finish ? "Remover marcadores da cópia" : "Atualizar" ?></button>
+<p id="status" role="status"></p>
+<script>
+function send(button) {
+  button.disabled=true;
+  google.script.run.withSuccessHandler(()=>google.script.host.close()).withFailureHandler(()=>{
+    document.getElementById("status").textContent="Confira os marcadores e a resposta. Em caso de atualização parcial, restaure sua cópia.";
+    button.disabled=false;
+  }).submitMai(document.getElementById("answer").value, <?= finish ? "true" : "false" ?>);
+}
+</script>
+</html>

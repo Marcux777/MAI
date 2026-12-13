@@ -16,7 +16,7 @@ use mai_app::{
     AppDirs, DesktopConfig, EnrichSession, ImportResult, ImportStatus, Library, LibraryConfig, OrganizationRecord, Privacy,
     UpdatesConfig,
 };
-use mai_core::domain::EditionDetail;
+use mai_app::bibliography::Overview;
 use mai_desktop_core::{self as core, Book, Discover, Filter, Generation, ItemKinds, ReadingStatuses, Screen, Snapshot};
 use mai_app::ReadingProgresses;
 use mai_core::reading::{ReadingStatus, UiLanguage};
@@ -44,6 +44,10 @@ pub struct Environment {
 pub(crate) struct Chooser {
     /// Acervo cujas pastas o usuário está conferindo.
     pub form: Option<LibraryConfig>,
+    /// O atalho do organizador leva direto ao campo de destino.
+    pub focus_destination: bool,
+    /// Banco escolhido e caminho recusado na última tentativa de abertura.
+    pub refused_folder: Option<(PathBuf, PathBuf)>,
     /// A última abertura parou porque o acervo precisa da atualização de estrutura.
     pub upgrade_needed: Option<LibraryConfig>,
 }
@@ -66,6 +70,25 @@ pub(crate) struct Imports {
     pub results: Vec<ImportResult>,
 }
 
+/// Um controle antigo não mantém a trava do banco nem passa a atuar em outra abertura.
+#[derive(Clone)]
+pub(crate) struct LibrarySession {
+    app: std::rc::Weak<App>,
+    library: std::sync::Weak<Library>,
+}
+
+impl LibrarySession {
+    pub(crate) fn upgrade(&self) -> Option<Rc<App>> {
+        self.active().map(|(app, _)| app)
+    }
+
+    pub(crate) fn active(&self) -> Option<(Rc<App>, Arc<Library>)> {
+        let app = self.app.upgrade()?;
+        let active = app.library()?;
+        self.library.ptr_eq(&Arc::downgrade(&active)).then_some((app, active))
+    }
+}
+
 pub(crate) struct State {
     pub config: DesktopConfig,
     /// Configuração ilegível: nada é gravado nesta sessão.
@@ -74,6 +97,7 @@ pub(crate) struct State {
     pub online_lookups: bool,
     pub preferences: mai_app::Preferences,
     pub saving_preferences: bool,
+    bridge: Option<mai_app::mcp::DesktopBridge>,
     pub library: Option<Arc<Library>>,
     pub snapshot: Option<Rc<Snapshot>>,
     pub reading_statuses: Rc<ReadingStatuses>,
@@ -94,7 +118,7 @@ pub(crate) struct State {
     pub search: String,
     pub found: Option<BTreeSet<i64>>,
     pub discover: Discover,
-    pub detail: Option<Rc<EditionDetail>>,
+    pub detail: Option<Rc<Overview>>,
     /// Livros que parecem o mesmo que o da ficha (mesma regra da mesclagem); lido junto com `detail`.
     pub similar: Vec<mai_app::MergeTarget>,
     pub book_tab: String,
@@ -114,12 +138,16 @@ pub(crate) struct State {
     /// "Organizações feitas": as últimas dez, relidas a cada `refresh`.
     pub organizations: Vec<OrganizationRecord>,
     /// Livros esperando revisão manual (o número que Configurações mostra).
-    pub review_pending: i64,
+    pub review_pending: Option<i64>,
 }
 
 pub struct App {
     pub(crate) environment: Environment,
     pub(crate) window: gtk::Window,
+    pub(crate) reader: glib::WeakRef<gtk::Window>,
+    pub(crate) resume_reader: gtk::Button,
+    pub(crate) reader_tags: RefCell<Vec<glib::WeakRef<gtk::TextTagTable>>>,
+    pub(crate) note_editor: glib::WeakRef<gtk::Window>,
     pub(crate) state: RefCell<State>,
     css: gtk::CssProvider,
     topbar: gtk::Box,
@@ -198,13 +226,13 @@ impl App {
         let css = theme::install();
         theme::apply(&css, config.dark.unwrap_or_else(theme::system_dark));
 
-        let topbar = classed(hbox(6), &["topbar"]);
-        let brand = hbox(10);
+        let topbar = classed(hbox(4), &["topbar"]);
+        let brand = hbox(8);
         let logo = widgets::logo();
         logo.set_valign(gtk::Align::Center);
         brand.append(&logo);
         brand.append(&classed(gtk::Label::new(Some("MAI")), &["brand"]));
-        brand.set_margin_end(14);
+        brand.set_margin_end(4);
         topbar.append(&brand);
         let tabs: Vec<(Screen, gtk::Button)> = Screen::TABS
             .iter()
@@ -222,7 +250,10 @@ impl App {
             })
             .collect();
         let search = gtk::SearchEntry::new();
-        search.set_placeholder_text(Some("Título, autor ou ISBN"));
+        search.set_placeholder_text(Some("Buscar no acervo"));
+        let criteria = "Buscar por título, autor, série, editora, etiqueta ou ISBN";
+        search.set_tooltip_text(Some(criteria));
+        search.update_property(&[gtk::accessible::Property::Label(criteria)]);
         search.set_hexpand(true);
         search.set_halign(gtk::Align::End);
         // Estreita o bastante para a janela caber em ~900 px; cresce quando há espaço.
@@ -231,18 +262,23 @@ impl App {
         search.set_widget_name("search");
         topbar.append(&search);
         let theme_button = gtk::Button::new();
+        theme_button.set_halign(gtk::Align::End);
         theme_button.set_valign(gtk::Align::Center);
-        theme_button.set_tooltip_text(Some("Alternar claro e escuro"));
-        theme_button
-            .update_property(&[gtk::accessible::Property::Label("Alternar tema claro e escuro")]);
         topbar.append(&theme_button);
 
         let root = vbox(0);
         let content = vbox(0);
         content.set_vexpand(true);
         let status = vbox(0);
+        let resume_reader = gtk::Button::with_label("Voltar ao leitor");
+        resume_reader.set_widget_name("resume-reader");
+        resume_reader.set_visible(false);
+        resume_reader.set_halign(gtk::Align::Center);
+        resume_reader.set_margin_top(6);
+        resume_reader.set_margin_bottom(6);
         root.append(&topbar);
         root.append(&content);
+        root.append(&resume_reader);
         root.append(&status);
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(&root));
@@ -253,12 +289,17 @@ impl App {
         let app = Rc::new(App {
             environment,
             window,
+            reader: glib::WeakRef::new(),
+            resume_reader,
+            reader_tags: RefCell::default(),
+            note_editor: glib::WeakRef::new(),
             state: RefCell::new(State {
                 config,
                 config_broken,
                 online_lookups,
                 preferences,
                 saving_preferences: false,
+                bridge: None,
                 library: None,
                 snapshot: None,
                 screen: Screen::Home,
@@ -287,7 +328,7 @@ impl App {
                 update: None,
                 organizer: OrganizerGate::default(),
                 organizations: Vec::new(),
-                review_pending: 0,
+                review_pending: None,
                 research: None,
             }),
             css,
@@ -331,6 +372,22 @@ impl App {
     }
 
     fn connect(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.resume_reader.connect_clicked(move |button| {
+            button.set_visible(false);
+            if let Some(reader) = weak.upgrade().and_then(|a| a.reader.upgrade()) {
+                reader.present();
+            }
+        });
+        if (self.environment.lookup)("MAI_MCP").is_some() {
+            let weak = Rc::downgrade(self);
+            glib::timeout_add_local(Duration::from_millis(350), move || {
+                let Some(app) = weak.upgrade() else { return glib::ControlFlow::Break };
+                let changed = app.state.borrow().bridge.as_ref().is_some_and(|b| b.take_changed());
+                if changed { app.refresh(); }
+                glib::ControlFlow::Continue
+            });
+        }
         for (screen, button) in &self.tabs {
             let (weak, screen) = (Rc::downgrade(self), *screen);
             button.connect_clicked(move |_| {
@@ -364,7 +421,12 @@ impl App {
         });
         self.window.add_controller(drop);
         let weak = Rc::downgrade(self);
-        self.window.connect_close_request(move |_| match weak.upgrade() {
+        self.window.connect_close_request(move |window| match weak.upgrade() {
+            Some(_) if screens::draft::blocks_close(window) => glib::Propagation::Stop,
+            // A janela de notas é modal. Fechar o pai destruiria também um rascunho ou uma confirmação.
+            Some(app) if app.note_editor.upgrade().is_some_and(|w| w.is_visible()) => {
+                glib::Propagation::Stop
+            }
             Some(app) if app.organizing.get() => {
                 screens::organize_run::ask_to_quit(&app);
                 glib::Propagation::Stop
@@ -383,6 +445,13 @@ impl App {
         self.state.borrow().library.clone()
     }
 
+    pub(crate) fn session(self: &Rc<Self>) -> LibrarySession {
+        LibrarySession {
+            app: Rc::downgrade(self),
+            library: self.library().as_ref().map(Arc::downgrade).unwrap_or_default(),
+        }
+    }
+
     pub(crate) fn dark(&self) -> bool {
         self.state.borrow().config.dark.unwrap_or_else(theme::system_dark)
     }
@@ -390,8 +459,20 @@ impl App {
     pub fn set_dark(self: &Rc<Self>, dark: bool) {
         self.state.borrow_mut().config.dark = Some(dark);
         theme::apply(&self.css, dark);
+        // A folha de estilos já atualiza os controles. Reconstruí-los perde a rolagem.
+        self.update_theme_button();
         self.save_config();
-        self.render();
+    }
+
+    fn update_theme_button(&self) {
+        let (icon, action) = if self.dark() {
+            ("☀", "Usar tema claro")
+        } else {
+            ("☾", "Usar tema escuro")
+        };
+        self.theme_button.set_label(icon);
+        self.theme_button.set_tooltip_text(Some(action));
+        self.theme_button.update_property(&[gtk::accessible::Property::Label(action)]);
     }
 
     /// Consultas a catálogos online: só com o ambiente ligado e com a escolha feita em Configurações.
@@ -519,6 +600,48 @@ impl App {
         }
     }
 
+    fn close_reader(&self) {
+        self.reader_tags.borrow_mut().clear();
+        self.resume_reader.set_visible(false);
+        if let Some(reader) = self.reader.upgrade() {
+            reader.close();
+        }
+    }
+
+    /// Os IDs de edição só têm sentido na sessão em que foram escolhidos.
+    /// Chamar após as travas de importação e organização, nunca ao filtrar ou atualizar.
+    fn leave_library(&self, state: &mut State) {
+        self.load.borrow_mut().next();
+        self.detail_turn.borrow_mut().next();
+        self.search_turn.borrow_mut().next();
+        if let Some(run) = state.metadata.take() {
+            run.cancel();
+        }
+        state.bridge = None;
+        self.close_reader();
+        self.opener.borrow_mut().take();
+        state.library = None;
+        state.snapshot = None;
+        state.selection.stop();
+        state.imports = Imports::default();
+        state.quick = None;
+        state.research = None;
+        state.detail = None;
+        state.similar.clear();
+        state.book_tab = "geral".into();
+        state.found = None;
+        state.search.clear();
+        state.filter = Filter::All;
+        state.discover = Discover::default();
+        state.reading_statuses = Rc::default();
+        state.reading_progresses = Rc::default();
+        state.item_kinds = Rc::default();
+        state.organizations.clear();
+        state.review_pending = None;
+        state.organizer = OrganizerGate::Checking;
+        state.screen = Screen::Home;
+    }
+
     /// Abre ou cria fora da thread da interface e passa a usar o resultado.
     fn acquire(
         self: &Rc<Self>,
@@ -527,19 +650,15 @@ impl App {
     ) {
         {
             let mut state = self.state.borrow_mut();
-            if state.busy || state.imports.running {
+            if state.busy || state.imports.running || self.organizing.get() {
                 return;
             }
             state.busy = true;
             state.error = None;
             // A trava do acervo anterior é solta antes de abrir outro.
-            if let Some(run) = state.metadata.take() {
-                run.cancel();
-            }
-            state.library = None;
-            state.snapshot = None;
-            state.detail = None;
+            self.leave_library(&mut state);
         }
+        self.search.set_text("");
         self.render();
         let app = Rc::clone(self);
         let dirs = self.environment.dirs.clone();
@@ -558,7 +677,16 @@ impl App {
                 Ok(Ok(library)) => app.use_library(library),
                 Ok(Err(e)) => {
                     // A tela de escolha passa a oferecer a atualização deste acervo.
-                    app.state.borrow_mut().chooser.upgrade_needed = asked.filter(|_| e.needs_upgrade());
+                    {
+                        let mut state = app.state.borrow_mut();
+                        state.chooser.refused_folder = match (asked.as_ref(), &e) {
+                            (Some(config), mai_app::AppError::Folder(path, _)) => {
+                                Some((config.db_path.clone(), path.clone()))
+                            }
+                            _ => None,
+                        };
+                        state.chooser.upgrade_needed = asked.filter(|_| e.needs_upgrade());
+                    }
                     app.fail(e.message());
                 }
                 Err(_) => app.fail("Falha interna ao abrir o acervo.".into()),
@@ -597,7 +725,7 @@ impl App {
                         mai_app::suggest_folders(&app.environment.dirs, &db_path, &app.environment.lookup);
                     {
                         let mut state = app.state.borrow_mut();
-                        state.chooser = Chooser { form: Some(config), upgrade_needed: None };
+                        state.chooser = Chooser { form: Some(config), ..Chooser::default() };
                         state.error = None;
                     }
                     app.render();
@@ -613,19 +741,16 @@ impl App {
     }
 
     pub fn use_library(self: &Rc<Self>, library: Library) {
-        self.drop_metadata();
         {
             let mut state = self.state.borrow_mut();
+            if state.busy || state.imports.running || self.organizing.get() {
+                return;
+            }
+            self.leave_library(&mut state);
             state.config.library = Some(library.config().clone());
             state.library = Some(Arc::new(library));
             state.chooser = Chooser::default();
-            state.screen = Screen::Home;
-            state.filter = Filter::All;
-            state.discover = Discover::default();
-            state.found = None;
-            state.search.clear();
             state.error = None;
-            state.quick = None;
         }
         self.search.set_text("");
         self.save_config();
@@ -638,42 +763,44 @@ impl App {
     pub(crate) fn reconcile_organizer(self: &Rc<Self>) {
         let Some(library) = self.library() else { return };
         self.state.borrow_mut().organizer = OrganizerGate::Checking;
-        let which = Arc::as_ptr(&library) as usize;
-        let app = Rc::clone(self);
+        let session = self.session();
         self.background(async move {
             let outcome = gio::spawn_blocking(move || library.reconcile_on_open()).await;
             // O acervo pode ter sido trocado enquanto o reparo rodava.
-            if app.library().map(|current| Arc::as_ptr(&current) as usize) != Some(which) {
-                return;
-            }
+            let Some(app) = session.upgrade() else { return };
             app.state.borrow_mut().organizer = match outcome {
                 Ok(Ok(())) => OrganizerGate::Ready,
                 Ok(Err(mai_app::AppError::Reconcile(code))) => OrganizerGate::Blocked(code.to_owned()),
                 _ => OrganizerGate::Blocked("E_INTERNAL".to_owned()),
             };
             app.render();
+            if let (Some(mode), Some(lib)) = ((app.environment.lookup)("MAI_MCP"), app.library()) {
+                if lib.organizer_ready() && app.state.borrow().bridge.is_none() {
+                    match mai_app::mcp::DesktopBridge::start(&app.environment.dirs, &lib, app.enrich.online_flag(), &mode) {
+                        Ok(bridge) => app.state.borrow_mut().bridge = Some(bridge),
+                        Err(_) => app.fail("Não foi possível iniciar o acesso MCP. Confira MAI_MCP e a pasta de configuração.".into()),
+                    }
+                }
+            }
             // Só depois do reparo: um arquivo no meio de uma organização não é lido.
             app.start_metadata();
         });
     }
 
-    /// Fecha o acervo atual e volta à tela de escolha.
-    pub(crate) fn choose_again(self: &Rc<Self>) {
+    /// Fecha o acervo e mostra a escolha ou a conferência das pastas do acervo atual.
+    pub(crate) fn choose_again(self: &Rc<Self>, form: Option<LibraryConfig>) {
         {
             let mut state = self.state.borrow_mut();
-            if state.imports.running || self.organizing.get() {
+            if state.busy || state.imports.running || self.organizing.get() {
                 state.error = Some("Espere a importação ou a organização terminar para trocar de acervo.".into());
             } else {
-                if let Some(run) = state.metadata.take() {
-                    run.cancel();
-                }
-                state.library = None;
-                state.snapshot = None;
-                state.detail = None;
-                state.chooser = Chooser::default();
+                self.leave_library(&mut state);
+                state.chooser = Chooser { focus_destination: form.is_some(), form, ..Chooser::default() };
                 state.error = None;
-                state.quick = None;
             }
+        }
+        if self.library().is_none() {
+            self.search.set_text("");
         }
         self.render();
     }
@@ -691,15 +818,15 @@ impl App {
                 let (snapshot, statuses, progresses) = library.snapshot_with_reading_progress()?;
                 let kinds = library.item_kinds()?;
                 let history = library.organization_history().unwrap_or_default();
-                let pending = library.review_pending().unwrap_or(0);
-                Ok::<_, mai_app::AppError>((snapshot, statuses, progresses, kinds, found, history, pending))
+                let pending = library.review_pending().ok();
+                Ok::<_, mai_app::AppError>((snapshot, statuses, progresses, kinds, search, found, history, pending))
             })
             .await;
             if !app.load.borrow().is_current(ticket) {
                 return;
             }
             match read {
-                Ok(Ok((snapshot, statuses, progresses, kinds, found, history, pending))) => {
+                Ok(Ok((snapshot, statuses, progresses, kinds, search, found, history, pending))) => {
                     {
                         let mut state = app.state.borrow_mut();
                         state.selection.prune(snapshot.books.iter().map(|b| b.id));
@@ -709,7 +836,7 @@ impl App {
                         state.item_kinds = Rc::new(kinds);
                         state.organizations = history;
                         state.review_pending = pending;
-                        if !state.search.is_empty() && found.is_some() {
+                        if state.search == search {
                             state.found = found;
                         }
                     }
@@ -733,7 +860,7 @@ impl App {
             }
             state.quick = None;
             if let Screen::Book(id) = screen {
-                if state.detail.as_ref().is_none_or(|d| d.edition_id != id) {
+                if state.detail.as_ref().is_none_or(|d| d.edition.edition_id != id) {
                     state.detail = None;
                     state.book_tab = match state.reading_statuses.get(&id).copied().unwrap_or(ReadingStatus::WantToRead) {
                         ReadingStatus::WantToRead => "planejamento",
@@ -757,7 +884,7 @@ impl App {
         let app = Rc::clone(self);
         self.background(async move {
             let read = gio::spawn_blocking(move || {
-                let detail = library.detail(id)?;
+                let detail = library.overview(id)?;
                 // A sugestão é só um aviso: se a leitura falhar, a ficha abre sem ele.
                 Ok::<_, mai_app::AppError>((detail, library.merge_suggestions(id).unwrap_or_default()))
             })
@@ -780,9 +907,21 @@ impl App {
         });
     }
 
+    pub(crate) fn show_library(self: &Rc<Self>, filter: Filter) {
+        self.search_turn.borrow_mut().next();
+        {
+            let mut state = self.state.borrow_mut();
+            state.filter = filter;
+            state.search.clear();
+            state.found = None;
+        }
+        self.search.set_text("");
+        self.go(Screen::Library);
+    }
+
     fn run_search(self: &Rc<Self>, text: String) {
+        let Some(library) = self.library() else { return };
         let text = text.trim().to_string();
-        let ticket = self.search_turn.borrow_mut().next();
         {
             let mut state = self.state.borrow_mut();
             if state.search == text {
@@ -793,11 +932,11 @@ impl App {
                 state.found = None;
             }
         }
+        let ticket = self.search_turn.borrow_mut().next();
         if text.is_empty() {
             self.render();
             return;
         }
-        let Some(library) = self.library() else { return };
         let app = Rc::clone(self);
         self.background(async move {
             let found = gio::spawn_blocking(move || library.search(&text)).await;
@@ -857,17 +996,17 @@ impl App {
 
     pub(crate) fn pick_files(self: &Rc<Self>) {
         let filter = gtk::FileFilter::new();
-        filter.set_name(Some("Livros (EPUB, PDF, MOBI, AZW)"));
-        for suffix in ["epub", "pdf", "mobi", "azw", "azw3"] {
+        filter.set_name(Some("Livros e documentos (EPUB, PDF, MOBI, AZW, HTML e TXT)"));
+        for suffix in ["epub", "pdf", "mobi", "azw", "azw3", "html", "htm", "txt"] {
             filter.add_suffix(suffix);
         }
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&filter);
         let dialog = gtk::FileDialog::builder()
-            .title("Adicionar livros (os originais não são movidos)")
+            .title("Adicionar arquivos (os originais ficam no lugar)")
             .filters(&filters)
             .build();
-        let weak = Rc::downgrade(self);
+        let weak = self.session();
         dialog.open_multiple(Some(&self.window), gio::Cancellable::NONE, move |chosen| {
             let (Some(app), Ok(list)) = (weak.upgrade(), chosen) else { return };
             let paths = (0..list.n_items())
@@ -919,7 +1058,7 @@ impl App {
                 let extractor = mai_app::local_extractor();
                 let providers = if online { mai_app::online_providers(key, online_flag) } else { Vec::new() };
                 let refs: Vec<_> = providers.iter().map(|p| p.as_ref()).collect();
-                library.import_file(&path, &extractor, &refs)
+                library.import_selected_file(&path, &extractor, &refs)
             })
             .await
             .unwrap_or(ImportResult {
@@ -967,25 +1106,32 @@ impl App {
         let bar = classed(vbox(6), &["statusbar"]);
         bar.set_widget_name("import-status");
         let head = hbox(12);
-        let count = |wanted: fn(&ImportStatus) -> bool| {
-            imports.results.iter().filter(|r| wanted(&r.status)).count()
-        };
-        let summary = format!(
-            "{} adicionados · {} já estavam · {} com falha",
-            count(|s| *s == ImportStatus::Added),
-            count(|s| *s == ImportStatus::AlreadyThere),
-            count(|s| matches!(s, ImportStatus::Failed(_)))
-        );
-        let text = if pending > 0 {
-            format!("Importando {} de {} · {summary}", imports.done + 1, imports.done + pending)
-        } else {
-            format!("Importação concluída: {summary}")
-        };
-        let line = label(&text, &["strong"]);
+        let (mut added, mut existing, mut failed) = (0, 0, 0);
+        for result in &imports.results {
+            match result.status {
+                ImportStatus::Added => added += 1,
+                ImportStatus::AlreadyThere => existing += 1,
+                ImportStatus::Failed(_) => failed += 1,
+            }
+        }
+        let mut parts = Vec::new();
+        if pending > 0 {
+            parts.push(format!("Importando {} de {}", imports.done + 1, imports.done + pending));
+        }
+        for (n, one, many) in [
+            (added, "arquivo adicionado", "arquivos adicionados"),
+            (existing, "arquivo já estava no acervo", "arquivos já estavam no acervo"),
+            (failed, "falha na importação", "falhas na importação"),
+        ] {
+            if n > 0 {
+                parts.push(core::plural(n, one, many));
+            }
+        }
+        let line = label(&parts.join(" · "), &["strong"]);
         line.set_hexpand(true);
         head.append(&line);
         if pending == 0 {
-            let weak = Rc::downgrade(self);
+            let weak = self.session();
             head.append(&widgets::button("Fechar", &[], move || {
                 if let Some(app) = weak.upgrade() {
                     app.state.borrow_mut().imports.results.clear();
@@ -1034,6 +1180,7 @@ impl App {
                 Screen::Discover => "Discover", Screen::Challenges => "Challenges",
                 Screen::Statistics => "Statistics", Screen::Data => "Settings",
             }} else { screen.label() });
+            button.set_visible(open);
             button.set_sensitive(open);
             if open && *screen == current {
                 button.add_css_class("active");
@@ -1041,8 +1188,10 @@ impl App {
                 button.remove_css_class("active");
             }
         }
+        self.search.set_visible(open);
         self.search.set_sensitive(open);
-        self.theme_button.set_label(if self.dark() { "☀" } else { "☾" });
+        self.theme_button.set_hexpand(!open);
+        self.update_theme_button();
         self.topbar.set_visible(true);
         self.render_status();
         self.render_quick();
@@ -1108,7 +1257,7 @@ impl App {
     pub(crate) fn settled_except(&self, own: usize) -> bool {
         let state = self.state.borrow();
         let waiting_detail = matches!(state.screen, Screen::Book(id)
-            if state.detail.as_ref().is_none_or(|d| d.edition_id != id));
+            if state.detail.as_ref().is_none_or(|d| d.edition.edition_id != id));
         self.jobs.get() <= own
             && !state.busy
             && !state.imports.running

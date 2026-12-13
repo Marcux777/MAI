@@ -1,0 +1,10 @@
+# A2a · PDFs locais na ficha
+
+Em Arquivos, anexar copia um PDF local para a pasta de importação. Substituir seleciona um novo PDF e troca apenas o vínculo escolhido. Desvincular pede confirmação. A seleção ou confirmação vale só no acervo que abriu o diálogo. A ficha mostra o caminho de cada arquivo. Operações de disco rodam fora da thread gráfica.
+
+- O original e o arquivo anterior permanecem intactos. Desvincular deixa a linha solta, com o caminho e hash reservados ao vigia. Escolher novamente o mesmo arquivo solto pelo caminho e hash recupera o vínculo. Um hash já vinculado ou solto em outro caminho resulta em aviso, sem troca.
+- Aceitar arquivo comum local com extensão .pdf, assinatura %PDF- e até 50 MiB. Recusar links simbólicos finais e arquivo alterado durante a leitura. Aplicar o staging ancorado e a deduplicação dos downloads.
+- Conferir edição, ID, caminho e hash do vínculo anterior dentro da transação. Publicar a cópia sem sobrescrever sob a trava de operações. Em falha recuperável, reverter a transação e limpar staging sob a trava. Uma queda abrupta entre publicação e commit pode deixar uma cópia para o vigia.
+- Testar cópia, reanexação, substituição, duplicata, seleção obsoleta, edição incorreta, erros de entrada e preservação dos arquivos. Conferir a integração GTK. Este incremento não concede leitura de caminhos ao MCP.
+
+A cópia usa um único descritor com O_NOFOLLOW e calcula SHA-256 durante a leitura. Conferir dispositivo, inode, tamanho e ctime no fim. Assinatura inválida ou excesso de tamanho interrompe a operação com mensagem específica. Dentro de BEGIN IMMEDIATE, inserir ou recuperar o novo vínculo, soltar o antigo por comparação de edição, ID, caminho e hash (inclusive nulo), publicar se necessário e confirmar. Conflito nessa comparação cancela tudo. A linha anterior mantém ID, caminho e hash, com edition_id nulo. Uma falha de commit desfaz a transação e descarta a cópia publicada antes de liberar a trava. Após queda, o SQLite conserva a transação inteira ou a desfaz. No segundo caso o vigia pode importar a cópia avulsa sem tocar no vínculo antigo.

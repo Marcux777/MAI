@@ -40,6 +40,7 @@ pub struct ReviewTexts {
     pub confirm_merge: &'static str,
     pub merging: &'static str,
     pub merged: &'static str,
+    pub backup_plan: &'static str,
     pub backup_where: &'static str,
     pub backup_delete: &'static str,
     pub no_undo: &'static str,
@@ -76,7 +77,7 @@ pub fn texts(language: UiLanguage) -> ReviewTexts {
             merge_title: "Mesclar livros",
             suggestions: "Parecem o mesmo livro",
             no_suggestions: "Nenhuma sugestão por título e autor. Use a busca.",
-            search_hint: "Título, autor ou ISBN",
+            search_hint: "Título, autor, série, editora, etiqueta ou ISBN",
             search: "Buscar",
             no_results: "Nenhum livro encontrado.",
             keeps: "Fica",
@@ -86,9 +87,10 @@ pub fn texts(language: UiLanguage) -> ReviewTexts {
             confirm_merge: "Mesclar",
             merging: "Guardando a cópia de segurança e mesclando…",
             merged: "Livros mesclados.",
-            backup_where: "A cópia de segurança de antes da mesclagem está em:",
-            backup_delete: "Você pode apagá-la quando quiser; só a última fica guardada.",
-            no_undo: "Não há botão de desfazer: para voltar atrás, use Restaurar cópia em Configurações, que cria um acervo novo sem tocar neste.",
+            backup_plan: "Antes de mesclar, a MAI vai criar uma cópia de segurança nesta pasta.",
+            backup_where: "Cópia de segurança criada antes da mesclagem",
+            backup_delete: "A MAI guarda apenas a cópia da última mesclagem.",
+            no_undo: "Esta ação não tem botão de desfazer. Para recuperar a versão anterior em outro acervo, use Configurações → Restaurar de uma cópia.",
             isbn_taken: "Esse ISBN já pertence a outro livro. Nada foi gravado.",
             merge_with_that: "Mesclar com esse livro",
             looks_same: "Parece o mesmo livro que outro do acervo. Compare e, se for, mescle os dois:",
@@ -118,7 +120,7 @@ pub fn texts(language: UiLanguage) -> ReviewTexts {
             merge_title: "Merge books",
             suggestions: "Look like the same book",
             no_suggestions: "No suggestion by title and author. Use search.",
-            search_hint: "Title, author or ISBN",
+            search_hint: "Title, author, series, publisher, tag or ISBN",
             search: "Search",
             no_results: "No book found.",
             keeps: "Stays",
@@ -128,9 +130,10 @@ pub fn texts(language: UiLanguage) -> ReviewTexts {
             confirm_merge: "Merge",
             merging: "Saving the safety copy and merging…",
             merged: "Books merged.",
-            backup_where: "The safety copy from before the merge is at:",
-            backup_delete: "You can delete it whenever you like; only the latest one is kept.",
-            no_undo: "There is no undo button: to go back, use Restore copy in Settings, which creates a new library without touching this one.",
+            backup_plan: "Before merging, MAI will create a backup in this folder.",
+            backup_where: "Backup created before merging",
+            backup_delete: "MAI keeps only the backup from the latest merge.",
+            no_undo: "There is no undo button. To recover the previous version in a separate library, use Settings → Restore from backup.",
             isbn_taken: "That ISBN already belongs to another book. Nothing was saved.",
             merge_with_that: "Merge with that book",
             looks_same: "This looks like the same book as another one in your library. Compare them and merge if so:",
@@ -219,12 +222,20 @@ pub fn merge_plan(language: UiLanguage, keep: &EditionDetail, other: &EditionDet
     plan
 }
 
+pub fn files_label(language: UiLanguage, count: usize) -> String {
+    match language {
+        UiLanguage::Pt => crate::plural(count, "arquivo", "arquivos"),
+        UiLanguage::En => crate::plural(count, "file", "files"),
+    }
+}
+
 /// Texto do que vem do outro livro.
 pub fn plan_lines(language: UiLanguage, plan: &MergePlan) -> Vec<String> {
     let pt = language == UiLanguage::Pt;
     let mut lines: Vec<String> = plan.fills.iter().map(|(field, value)| format!("{field}: {value}")).collect();
     if plan.files > 0 {
-        lines.push(if pt { format!("{} arquivo(s) (ficam onde estão)", plan.files) } else { format!("{} file(s) (stay where they are)", plan.files) });
+        let files = files_label(language, plan.files);
+        lines.push(if pt { format!("{files} no local de origem") } else { format!("{files} in place") });
     }
     if !plan.tags.is_empty() {
         lines.push(format!("{}: {}", if pt { "Marcadores" } else { "Tags" }, plan.tags.join(", ")));

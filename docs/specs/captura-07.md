@@ -1,0 +1,13 @@
+# B3 · Captura local no navegador
+
+Extensão Chromium MV3. Usar só activeTab e scripting, sem processos de fundo, servidor ou credenciais. A pessoa abre a extensão na aba HTTP(S) e confere título, origem, DOI e seleção antes de salvar. Ler metatags bibliográficas e listas por seletores específicos de Scholar, ScienceDirect, Springer, IEEE, ACM, arXiv, SciELO e PubMed. Oferecer página genérica quando faltarem metadados. Até 50 resultados. Manter URLs HTTP(S) sem credenciais, fragmento ou parâmetros e informar a remoção. Não executar texto ou marcação da página. Não buscar recursos automaticamente.
+
+Salvar um arquivo .maiweb local. Cópia opcional de texto visível da página, sem formulários, limitada a 60 KiB, e um PDF de até 12 MiB escolhido pela pessoa no seletor de arquivo, com aviso de direitos e privacidade. Ambos restritos à seleção exclusiva da página aberta. Permitir conferir o texto antes de exportá-lo. Avisar que a cópia e o pacote podem conter conteúdo privado e persistir em Downloads. O protocolo é uma linha JSON UTF-8 (versão 1, referências CSL, texto opcional, tamanho do PDF), LF, bytes do PDF sem codificação. Limite total 16 MiB e cabeçalho 1 MiB.
+
+Desktop importa por seleção explícita, sem interpretar caminhos externos. Validar versão, limites e assinatura PDF antes da prévia, recusar anexos em lotes e truncamentos. Usar a prévia imutável com aviso de conteúdo privado e confirmação. Armazenar a cópia textual como nota privada identificada como captura, associar o PDF à nova edição pelo fluxo de cópia. Relatar duplicatas, recusa e falhas de anexo separadamente. Testar páginas e listas sintéticas por domínio, entradas malformadas e pacote até o catálogo sintético. Não supor compatibilidade com mudanças futuras nas páginas.
+
+O texto deriva da aba. O PDF é um arquivo local cuja associação à página é confirmada pela pessoa. Não inferir a identidade do documento. Proibir salvamento de anexos se houver resultados de lista selecionados. A cópia exclui controles de formulário, nós editáveis, scripts, elementos ocultos e estilos. O popup não usa HTML de origem na prévia. Tratar os campos como dados não confiáveis também no desktop. Não alterar permissões nem instalar a extensão nos perfis reais.
+
+O pacote permanece fora da biblioteca até a pessoa excluí-lo. Importar não remove o arquivo nem as cópias anteriores. Sem promessa de descarte seguro.
+
+Também reconhecer referências de metatags citation_reference com DOI e título, para seleção individual junto a resultados, e resumo de citation_abstract ou dc.description para a página. Incluir o resumo somente após conferir e marcar a opção. Limitar a 12 KiB e avisar em caso de truncamento. Não criar automaticamente relação de citação no grafo sem evidência de página.

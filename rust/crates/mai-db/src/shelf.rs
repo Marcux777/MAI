@@ -35,7 +35,7 @@ pub fn shelf_extras_conn(conn: &Connection) -> Result<Vec<ShelfExtra>, PortError
 /// Pares `(coleção, edição)`.
 pub fn collection_pairs_conn(conn: &Connection) -> Result<Vec<(i64, i64)>, PortError> {
     let mut stmt = conn
-        .prepare("SELECT collection_id, edition_id FROM collection_item ORDER BY collection_id, edition_id")
+        .prepare("SELECT collection_id, edition_id FROM collection_item WHERE edition_id NOT IN (SELECT edition_id FROM trash) ORDER BY collection_id, edition_id")
         .map_err(storage)?;
     let rows = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -50,7 +50,7 @@ pub fn edition_ids_by_isbn_conn(conn: &Connection, digits: &str) -> Result<Vec<i
     let mut stmt = conn
         .prepare(
             "SELECT DISTINCT edition_id FROM identifier
-             WHERE UPPER(scheme) IN ('ISBN10', 'ISBN13', 'ISBN')
+             WHERE edition_id NOT IN (SELECT edition_id FROM trash) AND UPPER(scheme) IN ('ISBN10', 'ISBN13', 'ISBN')
                AND UPPER(REPLACE(REPLACE(value, '-', ''), ' ', '')) = UPPER(?1)",
         )
         .map_err(storage)?;

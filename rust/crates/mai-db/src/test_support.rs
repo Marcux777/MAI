@@ -14,3 +14,11 @@ pub fn fail_cover_path_updates(conn: &Connection, on: bool) -> Result<(), PortEr
     };
     conn.execute_batch(sql).map_err(|e| PortError::Storage(e.to_string()))
 }
+
+/// Provoca falha no COMMIT após uma inserção de arquivo, para testar a limpeza da cópia.
+pub fn fail_pdf_commit(conn: &Connection) -> Result<(), PortError> {
+    conn.execute_batch(
+        "CREATE TABLE reject_pdf (fk INTEGER REFERENCES edition(id) DEFERRABLE INITIALLY DEFERRED);
+         CREATE TRIGGER reject_insert AFTER INSERT ON file BEGIN INSERT INTO reject_pdf VALUES(-42); END;",
+    ).map_err(|e| PortError::Storage(e.to_string()))
+}

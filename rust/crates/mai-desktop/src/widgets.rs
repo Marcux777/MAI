@@ -42,11 +42,91 @@ pub fn tag(text: &str, classes: &[&str]) -> gtk::Label {
     classed(tag, classes)
 }
 
+/// Nomes do acervo podem ocupar várias linhas na lista, mas o botão precisa caber na barra.
+pub fn text_menu(values: &[&str], searchable: bool) -> gtk::DropDown {
+    let menu = gtk::DropDown::from_strings(values);
+    // Definir a expressão reinstala a fábrica padrão do GTK. Personalize as linhas depois.
+    menu.set_expression(Some(gtk::StringObject::this_expression("string")));
+    menu.set_enable_search(searchable);
+    menu.set_search_match_mode(gtk::StringFilterMatchMode::Substring);
+    for popup in [false, true] {
+        let factory = gtk::SignalListItemFactory::new();
+        factory.connect_bind(move |_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+            let Some(value) = item.item().and_downcast::<gtk::StringObject>() else { return };
+            let name = value.string();
+            let text = label(&name, &[]);
+            if popup {
+                text.set_width_chars(44);
+                text.set_max_width_chars(48);
+            } else {
+                text.set_wrap(false);
+                text.set_max_width_chars(30);
+                text.set_ellipsize(pango::EllipsizeMode::End);
+                text.set_tooltip_text(Some(&name));
+            }
+            item.set_child(Some(&text));
+        });
+        if popup {
+            menu.set_list_factory(Some(&factory));
+        } else {
+            menu.set_factory(Some(&factory));
+        }
+    }
+    menu
+}
+
 pub fn button(text: &str, classes: &[&str], clicked: impl Fn() + 'static) -> gtk::Button {
     let button = gtk::Button::with_label(text);
     button.set_valign(gtk::Align::Center);
     button.connect_clicked(move |_| clicked());
     classed(button, classes)
+}
+
+/// Feche o menu antes de abrir outra janela, para devolver o foco ao controle correto.
+pub fn menu_entry(popover: &gtk::Popover, name: &str, text: &str, action: impl Fn() + 'static) -> gtk::Button {
+    let pop = popover.downgrade();
+    let entry = button(text, &["flat"], move || {
+        if let Some(pop) = pop.upgrade() {
+            pop.popdown();
+            action();
+        }
+    });
+    entry.set_widget_name(name);
+    entry
+}
+
+/// Menu de ações que não precisam ocupar a barra inteira.
+pub fn action_menu(app: &Rc<App>, title: &str, entries: &[(&str, &str, fn(&Rc<App>))]) -> gtk::MenuButton {
+    let popover = gtk::Popover::new();
+    let column = vbox(4);
+    for &(name, text, action) in entries {
+        let app = app.session();
+        column.append(&menu_entry(&popover, name, text, move || {
+            if let Some(app) = app.upgrade() {
+                action(&app);
+            }
+        }));
+    }
+    popover.set_child(Some(&column));
+    gtk::MenuButton::builder().label(title).popover(&popover).valign(gtk::Align::Center).build()
+}
+
+/// Esc só fecha a janela se o controle em foco não consumiu a tecla.
+pub fn close_on_escape(window: &gtk::Window) {
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Bubble);
+    let weak = window.downgrade();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        if key == gdk::Key::Escape {
+            if let Some(window) = weak.upgrade().filter(|w| w.is_deletable()) {
+                window.close();
+            }
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    window.add_controller(keys);
 }
 
 /// Linha que quebra quando falta largura.
@@ -79,20 +159,16 @@ pub fn panel(title: &str) -> gtk::Box {
     column
 }
 
-/// O que o protótipo mostra e a MAI ainda não guarda: dito como tal, sem número inventado.
-pub fn unavailable(items: &[&str]) -> gtk::Box {
-    let column = classed(vbox(6), &["unavailable"]);
-    column.set_widget_name("unavailable");
-    let head = classed(label("Ainda não disponível", &[]), &["badge"]);
-    head.set_halign(gtk::Align::Start);
-    column.append(&head);
-    column.append(&label(&items.join(" · "), &["muted"]));
-    column
+/// Uma nota discreta no fim da tela, fora da área de ações.
+pub fn unavailable(items: &[&str]) -> gtk::Label {
+    let note = label(&format!("Ainda não disponível · {}", items.join(" · ")), &["muted", "small"]);
+    note.set_widget_name("unavailable");
+    note
 }
 
 /// Largura da capa na prateleira e tamanho da capa em destaque. Na prateleira a altura vem das
 /// páginas (`core::cover_height`).
-const SHELF_WIDTH: i32 = 132;
+const SHELF_WIDTH: i32 = 140;
 const LARGE: (i32, i32) = (190, 285);
 
 fn fallback_cover(book: &Book, width: i32, height: i32) -> gtk::Box {
@@ -100,6 +176,9 @@ fn fallback_cover(book: &Book, width: i32, height: i32) -> gtk::Box {
     cover.set_size_request(width, height);
     cover.set_overflow(gtk::Overflow::Hidden);
     let text = classed(vbox(3), &["cover-text"]);
+    if width == SHELF_WIDTH {
+        text.add_css_class("compact");
+    }
     text.set_valign(gtk::Align::End);
     text.set_vexpand(true);
     for (value, class, lines) in [(&book.title, "cover-title", 5), (&book.authors, "cover-author", 2)] {
@@ -264,6 +343,21 @@ pub fn shelf(app: &Rc<App>, snapshot: &Snapshot, shelf: &Shelf) -> gtk::Box {
         });
         arrow.set_tooltip_text(Some(name));
         arrow.update_property(&[gtk::accessible::Property::Label(name)]);
+        let weak = arrow.downgrade();
+        let update = move |range: &gtk::Adjustment| {
+            let Some(arrow) = weak.upgrade() else { return };
+            let end = range.upper() - range.page_size();
+            arrow.set_visible(end > range.lower() + 0.5);
+            arrow.set_sensitive(if sign < 0.0 {
+                range.value() > range.lower() + 0.5
+            } else {
+                range.value() < end - 0.5
+            });
+        };
+        let range = scroller.hadjustment();
+        update(&range);
+        range.connect_changed(update.clone());
+        range.connect_value_changed(update);
         head.append(&arrow);
     }
     outer.append(&head);
@@ -294,34 +388,6 @@ pub fn stat(name: &str, value: &str, class: &str) -> gtk::Box {
     column.append(&label(name, &["muted", "small"]));
     column.append(&label(value, &["stat-value"]));
     column
-}
-
-/// Recurso do protótipo que a MAI ainda não tem: cartão tracejado, com o selo.
-pub fn soon(title: &str, what: &str) -> gtk::Box {
-    let card = classed(vbox(6), &["soon"]);
-    card.set_hexpand(true);
-    // Selo em cima: em coluna estreita o título não fica espremido ao lado dele.
-    let badge = tag("Ainda não disponível", &["badge"]);
-    badge.set_halign(gtk::Align::Start);
-    card.append(&badge);
-    let name = label(title, &["h3"]);
-    name.set_wrap_mode(pango::WrapMode::Word);
-    card.append(&name);
-    if !what.is_empty() {
-        card.append(&label(what, &["muted", "small"]));
-    }
-    card
-}
-
-/// Grade de cartões "ainda não disponível" (o primeiro bloco leva o nome usado pelo teste).
-pub fn soon_grid(items: &[(&str, &str)], columns: u32) -> gtk::Grid {
-    let grid = gtk::Grid::builder().column_spacing(14).row_spacing(14).column_homogeneous(true).build();
-    grid.set_widget_name("unavailable");
-    for (i, (title, what)) in items.iter().enumerate() {
-        let i = i as u32;
-        grid.attach(&soon(title, what), (i % columns) as i32, (i / columns) as i32, 1, 1);
-    }
-    grid
 }
 
 /// Duas ou mais colunas de mesma largura.
@@ -357,10 +423,8 @@ pub(crate) const LOGO_PNG: &[u8] = include_bytes!("../assets/mai-logo-68.png");
 pub(crate) fn logo() -> gtk::Widget {
     let widget: gtk::Widget = match gdk::Texture::from_bytes(&glib::Bytes::from_static(LOGO_PNG)) {
         Ok(texture) => {
-            let picture = gtk::Picture::for_paintable(&texture);
-            picture.set_content_fit(gtk::ContentFit::Contain);
-            picture.set_can_shrink(true);
-            picture.set_size_request(34, 34);
+            let picture = gtk::Image::from_paintable(Some(&texture));
+            picture.set_pixel_size(34);
             picture.set_overflow(gtk::Overflow::Hidden);
             picture.upcast()
         }

@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk4 as gtk;
-use mai_core::domain::EditionDetail;
+use mai_core::domain::{EditionDetail, FileRow};
 use mai_core::reading::{ReadingStatus, UiLanguage};
 use mai_desktop_core::{self as core, Screen, Shelf, Snapshot};
 
@@ -18,33 +18,47 @@ fn status_tab(status: ReadingStatus) -> &'static str {
     }
 }
 
+fn readable(file: &FileRow) -> bool {
+    !file.drm && file.ext.as_deref().is_some_and(|ext| {
+        matches!(ext.to_ascii_lowercase().as_str(), "txt" | "html" | "htm" | "epub" | "pdf")
+    })
+}
+
 pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Widget {
-    let column = vbox(22);
+    let column = vbox(14);
     let back = {
         let app = Rc::clone(app);
         button(app.tr("← Biblioteca", "← Library"), &["link"], move || app.go(Screen::Library))
     };
     back.set_halign(gtk::Align::Start);
-    column.append(&back);
+    let navigation = hbox(12);
+    back.set_hexpand(true);
+    navigation.append(&back);
+    let next=app.clone();
+    let discard=button("Mover para a lixeira…", &["chip"], move || super::trash::discard(&next,id));
+    discard.set_widget_name("trash-discard");
+    navigation.append(&discard);
+    column.append(&navigation);
     let (detail, tab, similar) = {
         let state = app.state.borrow();
         (
-            state.detail.clone().filter(|d| d.edition_id == id),
+            state.detail.clone().filter(|d| d.edition.edition_id == id),
             state.book_tab.clone(),
             state.similar.clone(),
         )
     };
-    let (Some(detail), Some(book)) = (detail, core::find(snapshot, id)) else {
+    let (Some(card), Some(book)) = (detail, core::find(snapshot, id)) else {
         column.append(&label(app.tr("Lendo a ficha…", "Loading book…"), &["muted"]));
         return super::scrolled(&column);
     };
 
+    let detail = &card.edition;
     // Topo da ficha: capa sobre a tábua, dados, ações e as abas, com a faixa amarela embaixo.
     let top = classed(vbox(0), &["book-hero"]);
-    let hero = hbox(32);
+    let hero = hbox(24);
     let standing = vbox(0);
     standing.set_valign(gtk::Align::Start);
-    let cover = widgets::cover(app, book, true);
+    let cover = widgets::cover(app, book, false);
     cover.set_margin_start(10);
     standing.append(&cover);
     standing.append(&classed(hbox(0), &["plank", "thin"]));
@@ -54,7 +68,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     words.set_hexpand(true);
     let current = app.reading_status(book);
     words.append(&label(
-        &current.label(app.language()).to_uppercase(),
+        &mai_core::csl::type_label(&detail.csl.item_type).to_uppercase(),
         &["eyebrow"],
     ));
     let title = label(&detail.title, &["hero-title"]);
@@ -71,28 +85,23 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     about.retain(|s| !s.is_empty());
     words.append(&label(&about.join(" · "), &["muted"]));
     let actions = hbox(10);
-    if let Some(file) = detail.files.first() {
-        let (app, file_id) = (Rc::clone(app), file.id);
-        actions.append(&button(app.tr("Abrir arquivo", "Open file"), &["primary"], move || {
-            app.open_file(file_id)
-        }));
+    let next = Rc::clone(app);
+    let shortcut = if let Some(file) = detail.files.iter().find(|file| readable(file)) {
+        let file_id = file.id;
+        let read = button(app.tr("Ler na MAI", "Read in MAI"), &["primary"], move || {
+            super::reader::open(&next, id, file_id, None)
+        });
+        read.set_tooltip_text(Some(&file.path));
+        read.set_widget_name("reader-primary");
+        read
+    } else if let Some(file) = detail.files.first() {
+        let file_id = file.id;
+        button(app.tr("Abrir no sistema", "Open in system app"), &["primary"], move || next.open_file(file_id))
     } else {
-        actions.append(&label(app.tr("Sem arquivo no acervo", "No file in library"), &["muted"]));
-    }
-    actions.append(&widgets::tag("Estante", &["muted", "small"]));
-    actions.append(&super::cover::menu(app, &detail, book.cover_path.is_some()));
-    {
-        let handle = Rc::clone(app);
-        let merge = button(
-            mai_desktop_core::review::texts(app.language()).merge_with,
-            &[],
-            move || {
-                super::merge::open(&handle, id, Rc::new(|| {}));
-            },
-        );
-        merge.set_widget_name("book-merge");
-        actions.append(&merge);
-    }
+        button(app.tr("Anexar PDF…", "Attach PDF…"), &[], move || choose_pdf(&next, id, false, None))
+    };
+    actions.append(&shortcut);
+    actions.append(&super::cover::menu(app, detail, book.cover_path.is_some()));
     // Mantém as posições das duas opções que a ficha já oferecia.
     const STATUSES: [ReadingStatus; 5] = [
         ReadingStatus::WantToRead,
@@ -108,6 +117,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         UiLanguage::En => "Reading status",
     };
     status.update_property(&[gtk::accessible::Property::Label(a11y)]);
+    status.set_tooltip_text(Some(a11y));
     status.set_selected(
         STATUSES
             .iter()
@@ -126,6 +136,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
             app.write(move |library| library.set_reading_status(id, wanted));
         }
     });
+    actions.append(&widgets::tag("Leitura", &["muted", "small"]));
     actions.append(&status);
     words.append(&actions);
     hero.append(&words);
@@ -136,25 +147,44 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     let summary = vbox(12);
     let shelves = {
         let app = Rc::clone(app);
-        button(app.tr("Estantes deste livro", "Shelves for this book"), &["chip"], move || {
+        button(app.tr("Escolher estantes…", "Choose shelves…"), &["chip"], move || {
             super::collections::for_book(&app, id)
         })
     };
     shelves.set_widget_name("book-shelves");
     shelves.set_halign(gtk::Align::Start);
-    summary.append(&shelves);
+    if current != ReadingStatus::WantToRead {
+        summary.append(&shelves);
+    }
     if matches!(current, ReadingStatus::Paused | ReadingStatus::Abandoned) {
         summary.append(&super::reading_sessions::build(app, id, false));
     }
-    summary.append(&overview(app, &detail));
+    summary.append(&overview(app, &card));
     pages.add_titled(&summary, Some("geral"), app.tr("Visão geral", "Overview"));
     if current == ReadingStatus::WantToRead {
-        let plan = panel(match app.language() { UiLanguage::Pt => "Metas e desafios", UiLanguage::En => "Goals and challenges" });
+        let plan = panel(match app.language() {
+            UiLanguage::Pt => "Estantes de leitura",
+            UiLanguage::En => "Reading shelves",
+        });
         plan.set_widget_name("book-reading-plan");
-        plan.append(&label(match app.language() {
-            UiLanguage::Pt => "A associação deste livro a metas e desafios será disponibilizada com o RF-DES.",
-            UiLanguage::En => "Adding this book to goals and challenges will be available with RF-DES.",
-        }, &["muted"]));
+        let names: Vec<_> = snapshot.collections.iter()
+            .filter(|shelf| shelf.books.contains(&id))
+            .map(|shelf| shelf.name.as_str())
+            .collect();
+        let actions = hbox(12);
+        actions.append(&shelves);
+        if names.is_empty() {
+            actions.append(&label("Escolha onde guardar este item para ler depois.", &["muted"]));
+        } else {
+            let next = app.clone();
+            actions.append(&button("Ver progresso por estante", &["link"], move || {
+                next.go(Screen::Challenges);
+            }));
+        }
+        plan.append(&actions);
+        if !names.is_empty() {
+            plan.append(&label(&names.join(" · "), &["muted"]));
+        }
         pages.add_titled(&plan, Some("planejamento"), match app.language() { UiLanguage::Pt => "Planejamento", UiLanguage::En => "Planning" });
     }
     if current == ReadingStatus::Reading {
@@ -162,10 +192,6 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         reading.append(&super::reading_dates::build(app, id, super::reading_dates::DateKind::Start));
         reading.append(&super::progress::build(app, id, detail.pages));
         reading.append(&super::reading_sessions::build(app, id, true));
-        reading.append(&widgets::unavailable(match app.language() {
-            UiLanguage::Pt => &["Leitor dentro da MAI"],
-            UiLanguage::En => &["E-book reader"],
-        }));
         pages.add_titled(
             &reading,
             Some("sessoes"),
@@ -188,12 +214,13 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         again.set_widget_name("start-reread");
         finished.append(&again);
         finished.append(&widgets::unavailable(match app.language() {
-            UiLanguage::Pt => &["Resenha por leitura", "Citações", "Humor"],
-            UiLanguage::En => &["Review per reading", "Quotes", "Mood"],
+            UiLanguage::Pt => &["Resenha por leitura", "Humor"],
+            UiLanguage::En => &["Review per reading", "Mood"],
         }));
         pages.add_titled(&finished, Some("conclusao"), match app.language() { UiLanguage::Pt => "Leitura concluída", UiLanguage::En => "Finished reading" });
     }
-    pages.add_titled(&files(app, &detail), Some("arquivo"), app.tr("Arquivo e metadados", "File and metadata"));
+    pages.set_widget_name("book-tabs");
+    pages.add_titled(&files(app, detail), Some("arquivo"), app.tr("Arquivo e metadados", "File and metadata"));
     pages.set_vhomogeneous(false);
     let selected = if matches!(tab.as_str(), "sessoes" | "planejamento" | "conclusao") && tab != status_tab(current) {
         let target = status_tab(current);
@@ -201,9 +228,12 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         target
     } else { &tab };
     pages.set_visible_child_name(selected);
+    // A aba de arquivos já oferece a ação no anexo certo.
+    shortcut.set_visible(selected != "arquivo");
     let weak = Rc::downgrade(app);
     pages.connect_visible_child_name_notify(move |stack| {
         if let (Some(app), Some(name)) = (weak.upgrade(), stack.visible_child_name()) {
+            shortcut.set_visible(name.as_str() != "arquivo");
             app.state.borrow_mut().book_tab = name.to_string();
         }
     });
@@ -217,10 +247,13 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     }
     column.append(&pages);
 
+    let known_author = detail.authors.iter().any(|author| {
+        !author.trim().is_empty() && !author.trim().eq_ignore_ascii_case(mai_core::matching::UNKNOWN_AUTHOR)
+    });
     let same: Vec<i64> = snapshot
         .books
         .iter()
-        .filter(|b| b.id != id && !book.authors.is_empty() && b.authors == book.authors)
+        .filter(|b| known_author && b.id != id && b.authors == book.authors)
         .map(|b| b.id)
         .take(core::SHELF_LIMIT)
         .collect();
@@ -296,38 +329,62 @@ pub(super) fn stars(app: &Rc<App>, id: i64, rating: Option<f64>) -> gtk::Box {
     line
 }
 
-fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
+fn overview(app: &Rc<App>, card: &mai_app::bibliography::Overview) -> gtk::Box {
+    let detail = &card.edition;
     let line = hbox(20);
     let left = vbox(10);
     left.set_hexpand(true);
-    left.append(&label(app.tr("Sinopse", "Synopsis"), &["h2"]));
-    let synopsis = label(
-        detail
-            .description
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .unwrap_or(app.tr("Sem sinopse no acervo.", "No synopsis available.")),
-        &[],
-    );
-    synopsis.set_selectable(true);
-    synopsis.set_widget_name("book-synopsis");
-    left.append(&synopsis);
-    let reviews = panel(app.tr("Resenhas online", "Online reviews"));
-    reviews.set_widget_name("book-online-reviews");
+    let missing = vbox(6);
+    let synopsis = detail.description.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let summary = card.abstract_text.as_deref();
+    if synopsis.is_none() && summary.is_none() {
+        left.append(&label(app.tr("Notas e referências", "Notes and references"), &["h2"]));
+        missing.append(&label(app.tr("Resumo ou sinopse", "Abstract or synopsis"), &["muted"]));
+    }
+    let edition = detail.edition_id;
+    let tools = widgets::flow(6);
+    let next = app.clone();
+    let notes = button(app.tr("Notas privadas…", "Private notes…"), &["chip"], move || super::notes::open(&next, edition));
+    notes.set_widget_name("private-notes");
+    tools.append(&notes);
+    let next = app.clone();
+    tools.append(&button(app.tr("Fichamento…", "Reading notes…"), &["chip"], move || super::evidence::matrix(&next, vec![edition], String::new(), 0)));
+    let next = app.clone();
+    tools.append(&button(app.tr("Referências e relações…", "References and relations…"), &["chip"], move || super::graph::open(&next, edition, 0)));
+    left.append(&tools);
+    for (title, name, text) in [
+        (app.tr("Resumo", "Abstract"), "book-abstract", summary),
+        (app.tr("Sinopse", "Synopsis"), "book-synopsis", synopsis.filter(|s| Some(*s) != summary)),
+    ] {
+        if let Some(text) = text {
+            left.append(&label(title, &["h2"]));
+            let value = label(text, &[]);
+            value.set_selectable(true);
+            value.set_widget_name(name);
+            left.append(&value);
+        }
+    }
+    if let Some(keywords) = &card.keywords {
+        let value = label(&format!("Palavras-chave · {keywords}"), &["muted"]);
+        value.set_widget_name("book-keywords");
+        value.set_selectable(true);
+        left.append(&value);
+    }
     let links = online_review_links(detail);
     if links.is_empty() {
-        reviews.append(&label(
-            app.tr("Nenhuma fonte de resenhas vinculada a este livro.", "No review sources linked to this book."),
-            &["muted"],
-        ));
+        let unavailable = label(app.tr("Fonte de resenhas online", "Online review source"), &["muted"]);
+        unavailable.set_widget_name("book-online-reviews");
+        missing.append(&unavailable);
     } else {
-        reviews.append(&label(app.tr("Leia as resenhas disponíveis nas páginas das fontes. O conteúdo depende de cada catálogo e da conexão.", "Open a source to read available reviews. Content depends on the catalog and your connection."), &["muted"]));
+        let reviews = panel(app.tr("Resenhas online", "Online reviews"));
+        reviews.set_widget_name("book-online-reviews");
+        reviews.append(&label(app.tr("Os links abrem o catálogo no navegador.", "Links open the catalog in your browser."), &["muted"]));
         for (name, url) in links {
             let app = Rc::clone(app);
             reviews.append(&button(&name, &["link"], move || app.launch_uri(&url)));
         }
+        left.append(&reviews);
     }
-    left.append(&reviews);
     line.append(&left);
     let facts = panel("");
     facts.set_size_request(320, -1);
@@ -336,40 +393,14 @@ fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
         facts.append(&label(name, &["muted", "small"]));
         facts.append(&label(&value, &["strong"]));
     };
-    let none = || app.tr("Não informado", "Not specified").to_string();
-    fact(
-        app.tr("Quantidade de páginas", "Page count"),
-        detail
-            .pages
-            .filter(|p| *p > 0)
-            .map(|p| p.to_string())
-            .unwrap_or_else(none),
-    );
-    let average = detail.external_ratings.iter().find(|r| r.average.is_some());
-    let count = average
-        .filter(|r| r.count.is_some())
-        .or_else(|| detail.external_ratings.iter().find(|r| r.count.is_some()));
-    fact(
-        app.tr("Avaliação média", "Average rating"),
-        average
-            .and_then(|r| {
-                r.average.map(|a| {
-                    format!(
-                        "{} de {} · {}",
-                        core::decimal(a),
-                        core::decimal(r.scale.unwrap_or(5.0)),
-                        r.source
-                    )
-                })
-            })
-            .unwrap_or_else(none),
-    );
-    fact(
-        app.tr("Quantidade de avaliadores", "Number of ratings"),
-        count
-            .and_then(|r| r.count.map(|c| format!("{c} · {}", r.source)))
-            .unwrap_or_else(none),
-    );
+    let optional = |name: &str, value: Option<String>| {
+        if let Some(value) = value.filter(|s| !s.trim().is_empty()) {
+            fact(name, value);
+        } else {
+            missing.append(&label(name, &["muted"]));
+        }
+    };
+    optional(app.tr("Quantidade de páginas", "Page count"), detail.pages.filter(|p| *p > 0).map(|p| p.to_string()));
     let csl = &detail.csl;
     fact(app.tr("Tipo", "Type"), mai_core::csl::type_label(&csl.item_type).into());
     facts.append(&kind_buttons(
@@ -389,46 +420,29 @@ fn overview(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
             fact(name, value.clone());
         }
     }
-    fact(
-        app.tr("Gêneros, assuntos e etiquetas", "Genres, subjects and tags"),
-        if detail.tags.is_empty() {
-            none()
-        } else {
-            detail.tags.join(" · ")
-        },
-    );
+    optional(app.tr("Gêneros, assuntos e etiquetas", "Genres, subjects and tags"), Some(detail.tags.join(" · ")));
     let series = detail.series.clone().map(|s| match detail.series_position {
         Some(position) => format!("{s} · volume {}", core::decimal(position)),
         None => s,
     });
-    fact(app.tr("Série", "Series"), series.unwrap_or_else(none));
-    let public: Vec<String> = detail
-        .external_ratings
-        .iter()
-        .filter_map(|r| {
-            let average = r.average?;
-            let scale = r.scale.unwrap_or(5.0);
-            let count = r
-                .count
-                .map(|c| format!(" ({c} avaliações)"))
-                .unwrap_or_default();
-            Some(format!(
-                "{}: {} de {}{count}",
-                r.source,
-                core::decimal(average),
-                core::decimal(scale)
-            ))
-        })
-        .collect();
-    fact(
-        app.tr("Nota pública", "Public rating"),
-        if public.is_empty() {
-            none()
-        } else {
-            public.join("\n")
-        },
-    );
-    fact(app.tr("Ritmo e avisos de conteúdo", "Pace and content warnings"), app.tr("Ainda não disponível", "Not available yet").into());
+    optional(app.tr("Série", "Series"), series);
+    let public: Vec<_> = detail.external_ratings.iter().filter_map(|source| {
+        let mut values = Vec::new();
+        if let Some(average) = source.average {
+            values.push(format!("{} de {}", core::decimal(average), core::decimal(source.scale.unwrap_or(5.0))));
+        }
+        if let Some(n) = source.count {
+            values.push(format!("{n} {}", if n == 1 { "avaliação" } else { "avaliações" }));
+        }
+        (!values.is_empty()).then(|| format!("{} · {}", source.source, values.join(" · ")))
+    }).collect();
+    optional(app.tr("Avaliações públicas", "Public ratings"), Some(public.join("\n")));
+    if missing.first_child().is_some() {
+        let expander = gtk::Expander::new(Some(app.tr("Dados não informados", "Missing data")));
+        expander.set_widget_name("book-missing");
+        expander.set_child(Some(&missing));
+        facts.append(&expander);
+    }
     line.append(&facts);
     line
 }
@@ -524,9 +538,121 @@ fn kind_buttons(app: &Rc<App>, id: i64, kind: core::Kind) -> gtk::Box {
     line
 }
 
+fn choose_pdf(app: &Rc<App>, edition: i64, link: bool, old: Option<mai_core::domain::FileRow>) {
+    use gtk::gio;
+    let Some(library) = app.library() else { return };
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some("Documentos PDF"));
+    filter.add_mime_type("application/pdf");
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    let title = if link { "Vincular PDF na pasta de origem" } else if old.is_some() { "Substituir PDF na ficha" } else { "Anexar cópia de PDF" };
+    let dialog = gtk::FileDialog::builder().title(title).filters(&filters).modal(true).build();
+    let app = Rc::clone(app);
+    let window = app.window().clone();
+    dialog.open(Some(&window), gio::Cancellable::NONE, move |chosen| {
+        let Ok(chosen) = chosen else { return };
+        let Some(path) = chosen.path() else { return app.fail("Selecione um PDF local.".into()) };
+        if !app.library().is_some_and(|current| std::sync::Arc::ptr_eq(&current, &library)) {
+            return;
+        }
+        app.write(move |library| match if link {
+            library.link_pdf(edition, &path)
+        } else {
+            library.attach_local_pdf(edition, &path, old.as_ref())
+        }? {
+            mai_app::AttachOutcome::Attached => Ok(()),
+            mai_app::AttachOutcome::SameFile(Some(_)) => Err(mai_app::AppError::BookInput("Este PDF já está no acervo.")),
+            mai_app::AttachOutcome::SameFile(None) => Err(mai_app::AppError::BookInput(
+                "Este PDF foi desvinculado. Selecione o mesmo arquivo de antes. Use “Anexar PDF” para a cópia do acervo ou “Vincular PDF” para o original.",
+            )),
+        });
+    });
+}
+
+fn confirm_unlink(app: &Rc<App>, edition: i64, file: mai_core::domain::FileRow) {
+    let Some(library) = app.library() else { return };
+    let action = if file.origin.as_deref() == Some("linked") { "Vincular PDF" } else { "Anexar PDF" };
+    let dialog = gtk::AlertDialog::builder()
+        .message("Desvincular este arquivo da ficha?")
+        .detail(format!("O arquivo ficará no disco. Para usá-lo de novo, clique em “{action}” e selecione este arquivo.\n\n{}", file.path))
+        .modal(true).buttons(["Cancelar", "Desvincular"]).cancel_button(0).default_button(0).build();
+    let next = Rc::clone(app);
+    app.background(async move {
+        if matches!(dialog.choose_future(Some(next.window())).await, Ok(1))
+            && next.library().is_some_and(|current| std::sync::Arc::ptr_eq(&current, &library))
+        {
+            next.write(move |library| library.unlink_file(edition, &file));
+        }
+    });
+}
+
+fn file_controls(app: &Rc<App>, edition: i64, file: &FileRow, pdf: bool) -> gtk::Box {
+    let controls = hbox(8);
+    let file_id = file.id;
+    let internal = readable(file);
+    if internal {
+        let session = app.session();
+        let read = button("Ler na MAI", &[], move || {
+            if let Some(app) = session.upgrade() {
+                super::reader::open(&app, edition, file_id, None);
+            }
+        });
+        read.set_widget_name("reader-open");
+        controls.append(&read);
+    }
+    let session = app.session();
+    let open = move || {
+        if let Some(app) = session.upgrade() {
+            app.open_file(file_id);
+        }
+    };
+    if !pdf {
+        controls.append(&button("Abrir no sistema", &[], open));
+        return controls;
+    }
+    let popover = gtk::Popover::new();
+    let actions = vbox(4);
+    if internal {
+        actions.append(&widgets::menu_entry(&popover, "file-open", "Abrir no sistema", open));
+    } else {
+        controls.append(&button("Abrir no sistema", &[], open));
+    }
+    let (session, old) = (app.session(), file.clone());
+    actions.append(&widgets::menu_entry(&popover, "file-replace", "Substituir PDF…", move || {
+        if let Some(app) = session.upgrade() {
+            choose_pdf(&app, edition, false, Some(old.clone()));
+        }
+    }));
+    let (session, old) = (app.session(), file.clone());
+    actions.append(&widgets::menu_entry(&popover, "file-unlink", "Desvincular…", move || {
+        if let Some(app) = session.upgrade() {
+            confirm_unlink(&app, edition, old.clone());
+        }
+    }));
+    popover.set_child(Some(&actions));
+    let menu = gtk::MenuButton::builder().label("Ações").popover(&popover).valign(gtk::Align::Center).build();
+    menu.set_widget_name("file-actions");
+    menu.update_property(&[gtk::accessible::Property::Label(&format!("Ações do arquivo {}", file.path))]);
+    controls.append(&menu);
+    controls
+}
+
 fn files(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
     let column = vbox(12);
     let list = panel(app.tr("Arquivos", "Files"));
+    let edition = detail.edition_id;
+    let pdf_ids = mai_app::pdf_ids(&detail.files);
+    let next = Rc::clone(app);
+    let add = button(app.tr("Anexar PDF…", "Attach PDF…"), &["primary"], move || choose_pdf(&next, edition, false, None));
+    add.set_halign(gtk::Align::Start);
+    add.set_widget_name("attach-pdf");
+    let actions = hbox(8);
+    actions.append(&add);
+    let next = Rc::clone(app);
+    actions.append(&button(app.tr("Vincular PDF…", "Link PDF…"), &[], move || choose_pdf(&next, edition, true, None)));
+    list.append(&actions);
+    list.append(&label("Anexar cria uma cópia. Vincular usa o original de uma pasta de origem autorizada. Substituir ou desvincular mantém o arquivo anterior em disco.", &["muted"]));
     if detail.files.is_empty() {
         list.append(&label(app.tr("Nenhum arquivo.", "No files."), &["muted"]));
     }
@@ -543,17 +669,36 @@ fn files(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
             .map(|s| core::file_size(s as u64));
         let mut facts: Vec<String> = file.ext.iter().map(|e| e.to_uppercase()).collect();
         facts.extend(size);
+        match file.origin.as_deref() {
+            Some("linked") => facts.push("Original vinculado".into()),
+            Some("copy") => facts.push("Cópia local".into()),
+            Some("inbox") => facts.push("Entrada do agente".into()),
+            Some("download") => facts.push(file.download_host.clone().unwrap_or_else(|| "Download".into())),
+            _ => {}
+        }
         if file.drm {
             facts.push(app.tr("com DRM", "DRM protected").into());
         }
         info.append(&label(&facts.join(" · "), &["muted", "small"]));
         row.append(&info);
-        let (app, file_id) = (Rc::clone(app), file.id);
-        row.append(&button(app.tr("Abrir", "Open"), &[], move || app.open_file(file_id)));
+        info.append(&file_controls(app, edition, file, pdf_ids.contains(&file.id)));
         list.append(&row);
     }
     column.append(&list);
     let ids = panel(app.tr("Identificadores", "Identifiers"));
+    let next = Rc::clone(app);
+    let edit = button(app.tr("Editar referência…", "Edit reference…"), &[], move || super::bibliography::open(&next, edition));
+    edit.set_widget_name("edit-reference");
+    edit.set_halign(gtk::Align::Start);
+    let controls = hbox(8);
+    controls.append(&edit);
+    let handle = app.clone();
+    let merge = button(mai_desktop_core::review::texts(app.language()).merge_with, &[], move || {
+        super::merge::open(&handle, edition, Rc::new(|| {}));
+    });
+    merge.set_widget_name("book-merge");
+    controls.append(&merge);
+    ids.append(&controls);
     if detail.identifiers.is_empty() {
         ids.append(&label(app.tr("Nenhum identificador.", "No identifiers."), &["muted"]));
     }

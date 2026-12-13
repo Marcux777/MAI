@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Estilos independentes de https://github.com/citation-style-language/styles
+set -euo pipefail
+revision=3e7cf0b65bafe78080e78beba9050a7b7acf7d6e
+dest=${1:-${XDG_DATA_HOME:-"$HOME/.local/share"}/MAI/csl}
+[[ "$dest" = /* ]] || { echo "Use uma pasta absoluta." >&2; exit 1; }
+manifest="$(cd "$(dirname "$0")"/.. && pwd)/rust/crates/mai-extract/src/styles.sha256"
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+while read -r hash file; do
+    curl --proto '=https' --max-time 30 -fsS "https://raw.githubusercontent.com/citation-style-language/styles/$revision/$file" -o "$stage/$file"
+done <"$manifest"
+(cd "$stage" && sha256sum -c "$manifest")
+mkdir -p "$dest"
+for path in "$stage"/*.csl; do
+    file=${path##*/}
+    if [[ -e "$dest/$file" || -L "$dest/$file" ]]; then
+        cmp -s "$path" "$dest/$file" || { echo "Estilo local diferente. Preserve ou mova $file antes de instalar." >&2; exit 1; }
+    else
+        (set -C; cat "$path" >"$dest/$file")
+    fi
+done

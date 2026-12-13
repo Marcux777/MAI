@@ -432,3 +432,32 @@ fn estimate_pages(char_count: usize, chars_per_page: usize) -> Option<i32> {
     let est = (char_count as f64 / chars_per_page as f64).round() as i32;
     Some(est.max(1))
 }
+
+/// Documentos na ordem da lombada. Nunca extrai o ZIP em disco.
+pub(crate) fn documents(file:File)->Result<Vec<String>,&'static str>{
+    let mut archive=ZipArchive::new(file).map_err(|_|"EPUB inválido.")?;
+    let mut budget=DecompressBudget::new(MAX_EPUB_TOTAL_BYTES);
+    if detect_drm(&mut archive,&mut budget).map_err(|_|"Proteção do EPUB indeterminada.")?{
+        return Err("EPUB protegido.");
+    }
+    let opf=find_opf_path(&mut archive,&mut budget).map_err(|_|"Manifesto EPUB ausente.")?;
+    let bytes=budget.read_entry(&mut archive,&opf).map_err(|_|"Não foi possível ler o manifesto.")?;
+    let data=parse_opf(std::str::from_utf8(&bytes).map_err(|_|"Manifesto fora de UTF-8.")?).map_err(|_|"Manifesto EPUB inválido.")?;
+    let base=opf.rsplit_once('/').map(|x|x.0).unwrap_or("");
+    if data.spine_ids.is_empty() || data.spine_ids.len()>crate::content::UNITS {
+        return Err("Ordem de leitura incompleta ou extensa demais.");
+    }
+    let paths=data.spine_ids.iter().map(|id|{
+        let (href,media)=data.manifest.get(id).ok_or("Capítulo ausente do manifesto.")?;
+        if !matches!(media.as_str(),"application/xhtml+xml"|"text/html"){return Err("Capítulo fora de HTML ou XHTML.");}
+        Ok(href)
+    }).collect::<Result<Vec<_>,&str>>()?;
+    let mut remaining=crate::content::TEXT_LIMIT;
+    paths.into_iter().map(|href|{
+        let path=resolve_relative_zip_path(base,&href);
+        let bytes=budget.read_entry(&mut archive,&path).map_err(|_|"Capítulo ausente ou acima do limite.")?;
+        let text=crate::content::html(std::str::from_utf8(&bytes).map_err(|_|"Capítulo fora de UTF-8.")?)?;
+        remaining=remaining.checked_sub(text.len()).ok_or("Texto acima de 16 MiB.")?;
+        Ok(text)
+    }).collect()
+}

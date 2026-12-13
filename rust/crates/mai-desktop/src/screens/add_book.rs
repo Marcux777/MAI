@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gtk4 as gtk;
 use gtk::gio;
@@ -12,6 +13,7 @@ use crate::app::App;
 use crate::widgets::{button, hbox, label, vbox};
 
 use super::cover;
+use super::draft::{Draft, SaveWhen};
 
 #[derive(Clone)]
 struct Form {
@@ -49,6 +51,10 @@ impl Form {
             language: entry(6, "catalog-language", "Idioma", None, 32),
             doi: entry(7, "catalog-doi", "DOI", Some("Opcional, como 10.1000/xyz123"), 200),
         }
+    }
+
+    fn fields(&self) -> [&gtk::Entry; 8] {
+        [&self.title, &self.authors, &self.isbn, &self.doi, &self.publisher, &self.year, &self.pages, &self.language]
     }
 
     fn draft(&self) -> Result<BookDraft, &'static str> {
@@ -92,22 +98,30 @@ struct CoverRow {
 }
 
 impl CoverRow {
-    fn build(app: &Rc<App>, grid: &gtk::Grid) -> Self {
+    fn build(app: &Rc<App>, grid: &gtk::Grid, window: &gtk::Window) -> Self {
         let texts = words::texts(app.language());
         let image = Rc::new(RefCell::new(None::<CoverImage>));
         let state = label(texts.add_none, &["muted"]);
+        state.set_wrap(false);
         state.set_hexpand(true);
         state.set_halign(gtk::Align::Start);
         let clear = gtk::Button::with_label(texts.add_clear);
+        clear.set_widget_name("catalog-cover-clear");
         clear.set_visible(false);
         let from_result = gtk::Button::with_label(texts.add_from_result);
         from_result.set_visible(false);
         let choose = gtk::Button::with_label(texts.from_file);
+        choose.set_widget_name("catalog-cover-choose");
 
         let set: Rc<dyn Fn(Option<CoverImage>)> = {
             let (image, state, clear) = (Rc::clone(&image), state.downgrade(), clear.downgrade());
             let (none, chosen) = (texts.add_none, texts.add_chosen);
+            let parent = window.downgrade();
             Rc::new(move |next| {
+                // Uma prévia de arquivo ou download pode terminar depois do pedido de saída.
+                if !parent.upgrade().is_some_and(|w| w.is_visible() && w.is_sensitive()) {
+                    return;
+                }
                 let has = next.is_some();
                 *image.borrow_mut() = next;
                 if let Some(state) = state.upgrade() {
@@ -135,7 +149,7 @@ impl CoverRow {
             cover::download(&app, url, move |message| failed_app.fail(message), move |picked| put(Some(picked)));
         });
 
-        let row = hbox(8);
+        let row = crate::widgets::flow(4);
         for widget in [state.upcast_ref::<gtk::Widget>(), choose.upcast_ref(), from_result.upcast_ref(), clear.upcast_ref()] {
             row.append(widget);
         }
@@ -161,9 +175,10 @@ pub(crate) fn open(app: &Rc<App>) {
         .modal(true)
         .destroy_with_parent(true)
         .default_width(560)
-        .default_height(580)
+        .default_height(645)
         .build();
     window.set_widget_name("add-book-window");
+    window.add_css_class("mai");
     let content = vbox(14);
     content.set_margin_top(18);
     content.set_margin_bottom(18);
@@ -171,15 +186,15 @@ pub(crate) fn open(app: &Rc<App>) {
     content.set_margin_end(20);
     let grid = gtk::Grid::builder().row_spacing(8).column_spacing(12).build();
     let form = Form::build(&grid);
-    let cover_row = CoverRow::build(app, &grid);
+    let cover_row = CoverRow::build(app, &grid, &window);
 
     if app.allows(mai_app::LookupKind::Books) {
         add_lookup(app, &content, &form, &cover_row);
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        content.append(&label("Dados do livro", &["h2"]));
     } else if app.environment.online {
         content.append(&label("A busca online está desligada em Configurações › Internet.", &["muted", "small"]));
     }
-    content.append(&label("Dados do livro", &["h2"]));
     content.append(&grid);
 
     let scroll = gtk::ScrolledWindow::builder()
@@ -199,7 +214,7 @@ pub(crate) fn open(app: &Rc<App>) {
     feedback.set_widget_name("catalog-feedback");
     feedback.set_visible(false);
     footer.append(&feedback);
-    for field in [&form.title, &form.authors, &form.isbn, &form.doi, &form.publisher, &form.year, &form.pages, &form.language] {
+    for field in form.fields() {
         let weak_feedback = feedback.downgrade();
         field.connect_changed(move |_| {
             if let Some(feedback) = weak_feedback.upgrade() {
@@ -209,37 +224,49 @@ pub(crate) fn open(app: &Rc<App>) {
     }
     let actions = hbox(8);
     let weak_window = window.downgrade();
-    let weak_app = Rc::downgrade(app);
-    actions.append(&button("Importar ebook…", &[], move || {
-        if let (Some(app), Some(window)) = (weak_app.upgrade(), weak_window.upgrade()) {
+    let cancel = button("Cancelar", &[], move || {
+        if let Some(window) = weak_window.upgrade() {
             window.close();
-            app.pick_files();
         }
-    }));
+    });
+    cancel.set_widget_name("catalog-cancel");
+    actions.append(&cancel);
 
     let save = gtk::Button::with_label("Salvar livro");
-    save.add_css_class("suggested-action");
+    save.add_css_class("primary");
     save.set_widget_name("catalog-save");
-    let (weak_app, weak_window, weak_frame) = (Rc::downgrade(app), window.downgrade(), frame.downgrade());
+    let weak_app = Rc::downgrade(app);
     let weak_feedback = feedback.downgrade();
     let title_entry = form.title.clone();
     let chosen_cover = Rc::clone(&cover_row.image);
+    let guard = Draft::new(&window, &save, SaveWhen::Title(title_entry.clone()), {
+        let (form, cover) = (form.clone(), chosen_cover.clone());
+        move || cover.borrow().is_some() || form.fields().iter().any(|entry| !entry.text().is_empty())
+    });
+    title_entry.connect_changed(guard.listener());
     save.connect_clicked(move |_| {
-        let (Some(app), Some(window), Some(frame), Some(feedback)) =
-            (weak_app.upgrade(), weak_window.upgrade(), weak_frame.upgrade(), weak_feedback.upgrade()) else { return };
+        let (Some(app), Some(feedback)) = (weak_app.upgrade(), weak_feedback.upgrade()) else { return };
+        if !guard.begin() {
+            return;
+        }
+        if !app.library().is_some_and(|current| Arc::ptr_eq(&current, &library)) {
+            guard.finish(false);
+            feedback.set_text("O acervo mudou. Copie suas alterações antes de fechar.");
+            feedback.set_visible(true);
+            return;
+        }
         let draft = match form.draft() {
             Ok(draft) => draft,
             Err(message) => {
+                guard.finish(false);
                 feedback.set_text(message);
                 feedback.set_visible(true);
                 return;
             }
         };
-        gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
-        frame.set_sensitive(false);
-        window.set_deletable(false);
         feedback.set_visible(false);
         let (library, finished_app) = (library.clone(), Rc::clone(&app));
+        let (source, guard) = (library.clone(), guard.clone());
         let cover_image = chosen_cover.borrow().clone();
         app.background(async move {
             // O livro é cadastrado primeiro; a capa é gravada depois e, se falhar, o livro continua cadastrado.
@@ -251,8 +278,10 @@ pub(crate) fn open(app: &Rc<App>) {
             .await;
             let message = match outcome {
                 Ok(Ok((id, cover_failed))) => {
-                    window.set_deletable(true);
-                    window.close();
+                    guard.finish(true);
+                    if !finished_app.library().is_some_and(|current| Arc::ptr_eq(&current, &source)) {
+                        return;
+                    }
                     finished_app.refresh();
                     finished_app.go(Screen::Book(id));
                     if cover_failed {
@@ -263,10 +292,9 @@ pub(crate) fn open(app: &Rc<App>) {
                 Ok(Err(error)) => error.message(),
                 Err(_) => "Falha interna ao cadastrar o livro.".into(),
             };
+            guard.finish(false);
             feedback.set_text(&message);
             feedback.set_visible(true);
-            frame.set_sensitive(true);
-            window.set_deletable(true);
         });
     });
     actions.append(&save);

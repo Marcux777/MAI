@@ -142,28 +142,7 @@ pub async fn delete_file(
             delete_disk,
             || -> Result<(Option<i64>, Vec<mai_runtime::disk_delete::DeleteCandidate>), ApiError> {
                 pool.write_immediate(|conn| {
-                    let row: Option<(Option<i64>, String, Option<String>)> = conn
-                        .query_row(
-                            "SELECT edition_id, path, sha256 FROM file WHERE id = ?1",
-                            params![file_id],
-                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                        )
-                        .optional()
-                        .map_err(|e| PortError::Storage(e.to_string()))?;
-                    let Some((ed_id, path, sha)) = row else {
-                        return Err(PortError::NotFound("Arquivo não encontrado".to_string()));
-                    };
-                    conn.execute("DELETE FROM file WHERE id = ?1", params![file_id])
-                        .map_err(|e| PortError::Storage(e.to_string()))?;
-                    if let Some(eid) = ed_id {
-                        FtsIndexer::upsert_for_edition_tx(conn, eid)?;
-                    }
-                    let candidates = if Path::new(&path).as_os_str().is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![mai_runtime::disk_delete::DeleteCandidate { path, sha256: sha }]
-                    };
-                    Ok((ed_id, candidates))
+                    remove_file_tx(conn, file_id)
                 })
                 .map_err(ApiError::from)
             },
@@ -180,4 +159,62 @@ pub async fn delete_file(
         deleted_disk: cnt > 0,
         disk_errors,
     }))
+}
+
+fn remove_file_tx(
+    conn: &rusqlite::Connection, file_id: i64,
+) -> Result<(Option<i64>, Vec<mai_runtime::disk_delete::DeleteCandidate>), PortError> {
+    let row: Option<(Option<i64>, String, Option<String>, bool)> = conn
+        .query_row(
+            "SELECT edition_id, path, sha256,
+                    EXISTS (SELECT 1 FROM file_origin WHERE file_id = file.id AND kind = 'linked')
+             FROM file WHERE id = ?1",
+            params![file_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()
+        .map_err(|e| PortError::Storage(e.to_string()))?;
+    let Some((ed_id, path, sha, linked)) = row else {
+        return Err(PortError::NotFound("Arquivo não encontrado".to_string()));
+    };
+    conn.execute("DELETE FROM file WHERE id = ?1", params![file_id])
+        .map_err(|e| PortError::Storage(e.to_string()))?;
+    if let Some(eid) = ed_id {
+        FtsIndexer::upsert_for_edition_tx(conn, eid)?;
+    }
+    let candidates = if linked || Path::new(&path).as_os_str().is_empty() {
+        Vec::new()
+    } else {
+        vec![mai_runtime::disk_delete::DeleteCandidate { path, sha256: sha }]
+    };
+    Ok((ed_id, candidates))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn linked_original_is_never_a_disk_delete_candidate() {
+        use mai_runtime::catalog::{open, OpenRequest};
+        let temp = tempfile::tempdir().unwrap();
+        let catalog = open(&OpenRequest {
+            db_path: temp.path().canonicalize().unwrap().join("catalog.db"),
+            create: true,
+            ..Default::default()
+        }).unwrap();
+        catalog.pool.write_immediate(|db| {
+            db.execute_batch("INSERT INTO work(id,title) VALUES (1,'Teste');
+                INSERT INTO edition(id,work_id,title) VALUES(1,1,'Teste')").unwrap();
+            mai_db::article::link_original_tx(db, 1, "/original.pdf", 42, "sha").unwrap();
+            let id = db.last_insert_rowid();
+            let (edition, candidates) = remove_file_tx(db, id).unwrap();
+            assert_eq!(edition, Some(1));
+            assert!(candidates.is_empty());
+            mai_db::article::attach_pdf_tx(db, 1, "/copia.pdf", 42, "sha").unwrap();
+            let (_, candidates) = remove_file_tx(db, db.last_insert_rowid()).unwrap();
+            assert_eq!(candidates.len(), 1);
+            Ok(())
+        }).unwrap();
+    }
 }

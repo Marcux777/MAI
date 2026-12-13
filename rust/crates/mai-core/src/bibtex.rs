@@ -67,7 +67,7 @@ pub fn escape(value: &str) -> String {
 
 /// DB-10: em `doi` e `url` os estilos leem o valor literalmente, então `\ { }` saem (um identificador
 /// real não os tem) e só `%` é escapado.
-fn escape_verbatim(value: &str) -> String {
+pub(crate) fn escape_verbatim(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.chars() {
         match c {
@@ -81,7 +81,7 @@ fn escape_verbatim(value: &str) -> String {
 }
 
 /// Título: palavras com maiúscula depois da primeira letra ficam entre chaves (`{BERT}`, `{iPhone}`).
-fn title_value(title: &str) -> String {
+pub(crate) fn title_value(title: &str) -> String {
     title
         .split(' ')
         .map(|word| {
@@ -109,7 +109,7 @@ fn name_part(part: &str, protect_spaces: bool) -> String {
     }
 }
 
-fn csl_name(name: &Value) -> Option<String> {
+pub(crate) fn csl_name(name: &Value) -> Option<String> {
     let text = |k: &str| name[k].as_str().map(str::trim).filter(|s| !s.is_empty());
     match (text("family"), text("given"), text("literal")) {
         (Some(family), Some(given), _) => Some(format!("{}, {}", name_part(family, true), name_part(given, false))),
@@ -120,7 +120,7 @@ fn csl_name(name: &Value) -> Option<String> {
     }
 }
 
-fn pages_value(page: &str) -> String {
+pub(crate) fn pages_value(page: &str) -> String {
     let unified = page.trim().replace(['\u{2013}', '\u{2014}'], "-");
     let mut out = String::new();
     let mut chars = unified.chars().peekable();

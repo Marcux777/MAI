@@ -7,6 +7,53 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-13
+
+### Added
+- Leia PDFs e EPUBs na MAI e retome a leitura de onde parou.
+- Busque nos anexos, salve filtros e compare destaques no fichamento.
+- Edite referências e gere citações e bibliografias em seis estilos.
+- Anexe cópias de PDFs ou vincule os originais sem movê-los.
+- Restaure itens da lixeira e encontre trabalhos relacionados.
+- Conecte agentes pelo MCP com permissões separadas para leitura e escrita.
+
+### Changed
+- A biblioteca reúne os filtros em uma lista pesquisável e dá mais espaço às capas.
+- A atualização do acervo pede confirmação e cria uma cópia de segurança do banco.
+
+### Fixed
+- Ao trocar de acervo, a seleção e os avisos anteriores deixam de aparecer na nova biblioteca.
+- Notas, referências, comentários e cadastros com alterações pedem confirmação antes do descarte.
+- Editar um destaque preserva a página aberta. Trocar o tema mantém a posição na biblioteca.
+- O seletor de arquivos mantém as ações visíveis em janelas estreitas.
+
+### Uso e instalação
+- O download contém o desktop para Linux x86-64. Para PDFs, instale Poppler e prlimit. O OCR usa Tesseract. As citações usam Pandoc com citeproc e estilos CSL. Veja as [instruções de instalação](https://github.com/Marcux777/MAI/blob/v0.7.1/README.md).
+- A importação de BibTeX, BibLaTeX, RIS, CSL-JSON e parte do Zotero RDF oferece prévia e relatório. Confira os [limites do intercâmbio](https://github.com/Marcux777/MAI/blob/v0.7.1/docs/specs/intercambio.md) e mantenha uma cópia dos anexos além do backup do banco.
+- O [servidor MCP](https://github.com/Marcux777/MAI/blob/v0.7.1/docs/specs/mcp.md), a captura para Chromium, os conectores de editores e o serviço de grupos são opcionais e têm instalação separada. Trechos enviados a um agente podem ficar no histórico do modelo. Consulte os [testes e limites das integrações](https://github.com/Marcux777/MAI/blob/v0.7.1/docs/serie-07.md).
+
+## [0.6.2] - 2026-12-12
+
+### Added
+- Progresso de leitura por página ou porcentagem na aba Leitura, enquanto o livro está em "Lendo", com o total
+  de páginas no mesmo painel. O valor pode ser trocado de formato ou removido.
+- Registro manual de sessões de leitura (data, páginas inicial e final, duração). Salvar uma sessão atualiza a
+  página do progresso, e o histórico continua visível quando o livro passa a "Lido".
+- Cronômetro de sessão em Leitura, com pausar e retomar; o tempo das pausas fica de fora. "Salvar sessão" grava
+  a sessão medida e "Descartar sessão" fecha sem gravar.
+- A ficha do livro se organiza pelo status da leitura ("Quero ler", "Lendo", "Lido"), e a Visão geral mostra
+  sinopse, total de páginas, média pública com o número de avaliadores e a fonte, gêneros e etiquetas, e um
+  link para as resenhas no catálogo. Dados que o catálogo não fornece aparecem como "Não informado".
+
+### Changed
+- A aba "Dados" passou a se chamar "Configurações".
+- O acervo ganha campos de progresso e a tabela de sessões. Ao abrir um acervo existente, a MAI pede
+  "Atualizar este acervo" e grava uma cópia de segurança conferida antes de mudar a estrutura.
+
+### Fixed
+- Quando a atualização do acervo recusa um progresso antigo inválido (fração, fora do limite ou conflitante), a
+  mensagem diz o motivo em vez de um erro interno do banco.
+
 ## [0.6.1] - 2026-12-08
 
 ### Fixed

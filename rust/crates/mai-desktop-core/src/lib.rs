@@ -245,9 +245,17 @@ fn collection_shelves(snapshot: &Snapshot) -> Vec<Shelf> {
         .iter()
         .filter_map(|c| {
             let books = filtered(snapshot, &Filter::Collection(c.id), None);
-            shelf(&c.name, format!("coleção · {}", plural(books.len(), "livro", "livros")), books)
+            shelf(&c.name, format!("Estante · {}", shelf_count(books.len())), books)
         })
         .collect()
+}
+
+fn shelf_count(total: usize) -> String {
+    if total > SHELF_LIMIT {
+        format!("{SHELF_LIMIT} de {total} itens · veja todos usando o filtro da Biblioteca")
+    } else {
+        plural(total, "item", "itens")
+    }
 }
 
 /// Início: adicionados recentemente, para ler, lidos e coleções.
@@ -260,7 +268,13 @@ pub fn home_shelves_with_statuses(
     statuses: &ReadingStatuses,
     lang: UiLanguage,
 ) -> Vec<Shelf> {
-    home_shelves_from(snapshot, library_shelves_with_statuses(snapshot, statuses, lang))
+    // O primeiro item já aparece em destaque. Cada uma das outras capas aparece no máximo uma vez.
+    let (reading, others): (Vec<_>, Vec<_>) = snapshot.books.iter().skip(1)
+        .partition(|book| current_status(book, statuses) == ReadingStatus::Reading);
+    let mut out = Vec::new();
+    out.extend(shelf(ReadingStatus::Reading.label(lang), shelf_count(reading.len()), reading));
+    out.extend(shelf("Outros itens recentes", shelf_count(others.len()), others));
+    out
 }
 
 fn home_shelves_from(snapshot: &Snapshot, shelves: Vec<Shelf>) -> Vec<Shelf> {
@@ -288,7 +302,7 @@ pub fn library_shelves_with_statuses(
 ) -> Vec<Shelf> {
     let mut out: Vec<_> = ReadingStatus::ALL.iter().filter_map(|&status| {
         let books = filtered_with_statuses(snapshot, &Filter::ReadingStatus(status), None, statuses);
-        shelf(status.label(lang), plural(books.len(), "livro", "livros"), books)
+        shelf(status.label(lang), shelf_count(books.len()), books)
     }).collect();
     out.extend(collection_shelves(snapshot));
     out
@@ -310,7 +324,7 @@ impl Size {
         match self {
             Size::Any => "Qualquer",
             Size::Short => "Até 200 p.",
-            Size::Medium => "200 a 400 p.",
+            Size::Medium => "201 a 400 p.",
             Size::Long => "Mais de 400 p.",
         }
     }
@@ -658,6 +672,23 @@ mod presentation_tests {
         assert_eq!(shelves.iter().find(|s| s.title == "Paused").unwrap().books, [1]);
         let paused = Filter::ReadingStatus(ReadingStatus::Paused);
         assert!(filtered_with_statuses(&snapshot, &paused, Some(&BTreeSet::from([2])), &statuses).is_empty());
+    }
+
+    #[test]
+    fn home_prioritizes_reading_without_repeating_the_feature_or_hiding_the_preview_limit() {
+        let mut snapshot = tests_snapshot();
+        let statuses = ReadingStatuses::from([(1, ReadingStatus::Reading), (3, ReadingStatus::Reading)]);
+        let home = home_shelves_with_statuses(&snapshot, &statuses, UiLanguage::Pt);
+        assert_eq!(home[0].books, [3]);
+        assert_eq!(home[1].books, [2]);
+
+        snapshot.books.truncate(1);
+        assert!(home_shelves_with_statuses(&snapshot, &statuses, UiLanguage::Pt).is_empty());
+        snapshot.books.extend((2..=28).map(|id| Book { id, ..book(None) }));
+        let library = library_shelves_with_statuses(&snapshot, &statuses, UiLanguage::Pt);
+        let shelf = library.iter().find(|s| s.title == "Quero ler").unwrap();
+        assert_eq!(shelf.books.len(), SHELF_LIMIT);
+        assert!(shelf.subtitle.contains("24 de 26 itens"));
     }
 
     /// LA-2: o filtro por grupo e os chips, que só aparecem com mais de um grupo no acervo.

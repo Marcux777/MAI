@@ -132,12 +132,14 @@ dispensado, porque o fluxo é sequencial e de uma tarefa por vez, sem estado con
   - No modo de seleção:
     - a Biblioteca mostra sempre a grade, sem prateleiras;
     - cada cartão ganha uma caixa, e clicar no cartão marca ou desmarca em vez de abrir;
-    - a barra mostra "N selecionados", "Marcar todos" (todos os itens do filtro e da busca atuais, não só
-      os que cabem na tela), "Limpar", "Exportar .bib" (ativo com N ≥ 1) e "Concluir".
+    - a barra mostra o total marcado e quantos estão fora do filtro. "Marcar todos" inclui todos os resultados
+      da busca e do filtro atuais e fica inativo quando todos eles já estão marcados.
+    - "Limpar" desmarca tudo. "Exportar" inclui todos os marcados, inclusive os de fora do filtro. A partir de
+      51 itens, a barra explica o limite de 50 no lugar de "Citar" e "Fichamento". "Sair da seleção" encerra o modo.
   - O estado da seleção (`mai-desktop-core::Selection`, conjunto de ids) sobrevive à troca de filtro e
     de busca e se apaga ao sair do modo.
   - A cada recarga do acervo, a seleção perde os ids que não existem mais.
-  - Marcar e desmarcar não reconstrói a página: só a caixa e o contador mudam.
+  - Marcar e desmarcar atualiza só a caixa e a barra, sem reconstruir a página.
 - **DB-8 (arquivo):** `mai-app::export_bibtex(ids, destino)`.
   - Garante as chaves de citação que faltam (DB-9). É a única escrita no banco.
   - Monta o texto (DB-9 e DB-10).

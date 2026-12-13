@@ -58,11 +58,12 @@ impl App {
             return;
         }
         let session = Arc::clone(&self.enrich);
-        let app = Rc::clone(self);
+        let origin = self.session();
         self.background(async move {
             let saved = gio::spawn_blocking(move || library.download_missing_covers(&session, COVER_BATCH))
                 .await
                 .unwrap_or(0);
+            let Some(app) = origin.upgrade() else { return };
             if saved > 0 {
                 app.refresh();
             }
@@ -85,7 +86,8 @@ impl App {
         let key = self.environment.google_key.clone();
         let busy = Arc::clone(&self.research_busy);
         busy.store(true, Ordering::SeqCst);
-        let app = Rc::clone(self);
+        let origin = self.session();
+        let on_error = Arc::clone(&busy);
         self.background(async move {
             let found = gio::spawn_blocking(move || {
                 let extractor = mai_app::local_extractor();
@@ -98,7 +100,10 @@ impl App {
                 found
             })
             .await;
-            app.research_busy.store(false, Ordering::SeqCst);
+            if found.is_err() {
+                on_error.store(false, Ordering::SeqCst);
+            }
+            let Some(app) = origin.upgrade() else { return };
             let message = match found {
                 Ok(Ok(mai_app::SearchState::Identified)) => {
                     "Livro identificado. Só os campos que estavam vazios foram preenchidos.".to_string()

@@ -10,14 +10,19 @@ use mai_app::{AppError, OrganizationPreview, ProposedStatus, DEFAULT_ORGANIZE_TE
 use mai_desktop_core::organize as words;
 
 use crate::app::{App, OrganizerGate};
-use crate::widgets::{button, hbox, label, vbox};
+use crate::widgets::{close_on_escape, hbox, label, text_menu, vbox};
 
 pub(super) fn open(app: &Rc<App>) {
     let Some(library) = app.library() else { return };
     let roots = library.config().library_dirs.clone();
+    if roots.is_empty() {
+        app.choose_again(Some(library.config().clone()));
+        return;
+    }
     let window = gtk::Window::builder().title("Prévia do organizador").transient_for(app.window()).modal(true)
-        .destroy_with_parent(true).default_width(740).default_height(530).build();
+        .destroy_with_parent(true).default_width(740).default_height(600).build();
     window.add_css_class("mai");
+    close_on_escape(&window);
     window.set_widget_name("organize-preview");
     let page = vbox(12);
     page.set_margin_top(16);
@@ -25,30 +30,22 @@ pub(super) fn open(app: &Rc<App>) {
     page.set_margin_start(20);
     page.set_margin_end(20);
     window.set_child(Some(&page));
-    page.append(&label("Prévia da organização dos ebooks", &["h2"]));
-
-    if roots.is_empty() {
-        page.append(&label("Escolha uma pasta de organização nas configurações do acervo antes de gerar a prévia.", &["muted"]));
-        let (weak_app, weak_window) = (Rc::downgrade(app), window.downgrade());
-        let configure = button("Configurações do acervo", &["primary"], move || {
-            if let (Some(app), Some(window)) = (weak_app.upgrade(), weak_window.upgrade()) {
-                window.close();
-                app.choose_again();
-            }
-        });
-        configure.set_halign(gtk::Align::Start);
-        page.append(&configure);
-        window.present();
-        return;
-    }
 
     let root_labels: Vec<_> = roots.iter().map(|p| p.to_string_lossy()).collect();
     let names: Vec<_> = root_labels.iter().map(|p| p.as_ref()).collect();
-    let destination = gtk::DropDown::from_strings(&names);
-    destination.set_widget_name("organize-destination");
-    destination.update_property(&[gtk::accessible::Property::Label("Pasta de destino")]);
     page.append(&label("Pasta de destino", &["strong"]));
-    page.append(&destination);
+    let destination = if let [only] = names.as_slice() {
+        let path = label(only, &[]);
+        path.set_selectable(true);
+        page.append(&path);
+        None
+    } else {
+        let menu = text_menu(&names, names.len() > 6);
+        menu.set_widget_name("organize-destination");
+        menu.update_property(&[gtk::accessible::Property::Label("Pasta de destino")]);
+        page.append(&menu);
+        Some(menu)
+    };
 
     let template = gtk::Entry::builder().hexpand(true).max_length(512).text(DEFAULT_ORGANIZE_TEMPLATE).build();
     template.set_widget_name("organize-template");
@@ -104,7 +101,9 @@ pub(super) fn open(app: &Rc<App>) {
     };
     let on_template_change = refresh_hint.clone();
     template.connect_changed(move |_| on_template_change());
-    destination.connect_selected_notify(move |_| refresh_hint());
+    if let Some(menu) = &destination {
+        menu.connect_selected_notify(move |_| refresh_hint());
+    }
 
     let weak_button = generate.downgrade();
     template.connect_activate(move |_| {
@@ -116,7 +115,8 @@ pub(super) fn open(app: &Rc<App>) {
     let weak_window = window.downgrade();
     generate.connect_clicked(move |button| {
         let Some(app) = weak_app.upgrade() else { return };
-        let Some(root) = roots.get(destination.selected() as usize).cloned() else { return };
+        let selected = destination.as_ref().map_or(0, |menu| menu.selected() as usize);
+        let Some(root) = roots.get(selected).cloned() else { return };
         let pattern = template.text().to_string();
         move_button.set_visible(false);
         move_note.set_visible(false);
@@ -124,7 +124,7 @@ pub(super) fn open(app: &Rc<App>) {
         model.splice(0, model.n_items(), &[]);
         note.set_text("Gerando a prévia…");
         button.set_sensitive(false);
-        destination.set_sensitive(false);
+        if let Some(menu) = &destination { menu.set_sensitive(false); }
         template.set_sensitive(false);
 
         let (button, destination, template, note, model, library, weak_window) =
@@ -136,7 +136,7 @@ pub(super) fn open(app: &Rc<App>) {
             let response = gio::spawn_blocking(move || library.preview_organization(&root, &pattern)).await;
             if !weak_window.upgrade().is_some_and(|window| window.is_visible()) { return; }
             button.set_sensitive(true);
-            destination.set_sensitive(true);
+            if let Some(menu) = &destination { menu.set_sensitive(true); }
             template.set_sensitive(true);
             match response {
                 Ok(Ok(preview)) => {
