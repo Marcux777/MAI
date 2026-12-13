@@ -49,6 +49,23 @@ pub fn button(text: &str, classes: &[&str], clicked: impl Fn() + 'static) -> gtk
     classed(button, classes)
 }
 
+/// Esc só fecha a janela se o controle em foco não consumiu a tecla.
+pub fn close_on_escape(window: &gtk::Window) {
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Bubble);
+    let weak = window.downgrade();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        if key == gdk::Key::Escape {
+            if let Some(window) = weak.upgrade() {
+                window.close();
+            }
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    window.add_controller(keys);
+}
+
 /// Linha que quebra quando falta largura.
 pub fn flow(spacing: u32) -> gtk::FlowBox {
     gtk::FlowBox::builder()

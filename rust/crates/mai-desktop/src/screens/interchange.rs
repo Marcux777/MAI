@@ -1,7 +1,7 @@
 //! A confirmação usa a prévia original, mesmo se o arquivo mudar enquanto a janela está aberta.
 use crate::{
     app::App,
-    widgets::{button, hbox, label, vbox},
+    widgets::{button, close_on_escape, hbox, label, vbox},
 };
 use gtk::{gio, prelude::*};
 use gtk4 as gtk;
@@ -41,44 +41,83 @@ pub(super) fn choose(app: &Rc<App>, ids: Option<Vec<i64>>) {
     } else {
         "Escolha o formato do arquivo em UTF-8. Você poderá conferir os registros antes de importar."
     };
-    let mut buttons = vec!["Cancelar", FORMATS[0].1, FORMATS[1].1, FORMATS[2].1, FORMATS[3].1, FORMATS[4].1, "Pacote privado…"];
+    let mut choices = FORMATS.to_vec();
+    choices.push((FileFormat::Package, "Pacote privado…", ""));
     if !export {
-        buttons.push("Captura do navegador…");
+        choices.push((FileFormat::Web, "Captura do navegador…", "maiweb"));
     }
-    let dialog = gtk::AlertDialog::builder()
-        .message(title)
-        .detail(detail)
-        .buttons(buttons)
-        .cancel_button(0)
+    let dialog = gtk::Window::builder()
+        .title(title)
+        .transient_for(app.window())
+        .destroy_with_parent(true)
+        .default_width(440)
         .modal(true)
         .build();
-    let weak = Rc::downgrade(app);
-    dialog.choose(Some(app.window()), gio::Cancellable::NONE, move |answer| {
-        let (Some(app), Ok(index)) = (weak.upgrade(), answer) else {
-            return;
-        };
-        if index == 7 && !export {
-            pick(&app, lib, None, title, (FileFormat::Web, "Captura MAI", "maiweb"));
-            return;
-        }
-        if index==6 {
-            let detail=if export{
-                "As notas privadas, estantes e cópias dos PDFs selecionados sairão do acervo. Escolha um nome novo para a pasta. Compartilhe somente com quem pode ler o material."
-            }else{
-                "Escolha o RDF da pasta do pacote. A prévia incluirá notas, estantes e PDFs da subpasta files. Só confirme se confiar na origem."
+    dialog.add_css_class("mai");
+    close_on_escape(&dialog);
+    let list = vbox(6);
+    list.set_margin_top(16);
+    list.set_margin_bottom(16);
+    list.set_margin_start(20);
+    list.set_margin_end(20);
+    let help = label(detail, &["muted"]);
+    help.set_margin_bottom(6);
+    list.append(&help);
+    let ids = Rc::new(ids);
+    for choice in choices {
+        let weak = dialog.downgrade();
+        let app = Rc::downgrade(app);
+        let (lib, ids) = (lib.clone(), ids.clone());
+        list.append(&button(choice.1, &[], move || {
+            let (Some(app), Some(window)) = (app.upgrade(), weak.upgrade()) else {
+                return;
             };
-            let dialog=gtk::AlertDialog::builder().message("Transferir também dados privados?").detail(detail).buttons(["Cancelar","Incluir notas, estantes e PDFs"]).cancel_button(0).default_button(0).modal(true).build();
-            let next=app.clone();
-            dialog.choose(Some(app.window()),gio::Cancellable::NONE,move|reply|{
-                if matches!(reply,Ok(1)){pick(&next,lib,ids,title,(FileFormat::Package,"Pacote Zotero RDF",""));}
-            });
-            return;
+            window.close();
+            let (lib, ids) = (lib.clone(), ids.as_ref().clone());
+            if choice.0 == FileFormat::Web {
+                pick(&app, lib, None, title, (FileFormat::Web, "Captura MAI", "maiweb"));
+            } else if choice.0 == FileFormat::Package {
+                let detail = if export {
+                    "As notas privadas, estantes e cópias dos PDFs selecionados sairão do acervo. Escolha um nome novo para a pasta. Compartilhe somente com quem pode ler o material."
+                } else {
+                    "Escolha o RDF da pasta do pacote. A prévia incluirá notas, estantes e PDFs da subpasta files. Só confirme se confiar na origem."
+                };
+                let confirm = gtk::AlertDialog::builder()
+                    .message("Transferir também dados privados?")
+                    .detail(detail)
+                    .buttons(["Cancelar", "Incluir notas, estantes e PDFs"])
+                    .cancel_button(0)
+                    .default_button(0)
+                    .modal(true)
+                    .build();
+                let next = app.clone();
+                confirm.choose(Some(app.window()), gio::Cancellable::NONE, move |reply| {
+                    if matches!(reply, Ok(1)) {
+                        pick(
+                            &next,
+                            lib,
+                            ids,
+                            title,
+                            (FileFormat::Package, "Pacote Zotero RDF", ""),
+                        );
+                    }
+                });
+            } else {
+                pick(&app, lib, ids, title, choice);
+            }
+        }));
+    }
+    let weak = dialog.downgrade();
+    let cancel = button("Cancelar", &[], move || {
+        if let Some(window) = weak.upgrade() {
+            window.close();
         }
-        let Some(&(format, name, ext)) = FORMATS.get((index - 1) as usize) else {
-            return;
-        };
-        pick(&app,lib,ids,title,(format,name,ext));
     });
+    cancel.set_halign(gtk::Align::End);
+    cancel.set_margin_top(8);
+    list.append(&cancel);
+    dialog.set_child(Some(&list));
+    dialog.present();
 }
 
 fn pick(
@@ -116,6 +155,7 @@ fn pick(
             let handle = next.clone();
             next.background(async move {
                 let count = ids.len();
+                let destination = path.display().to_string();
                 let source = lib.clone();
                 let result =
                     gio::spawn_blocking(move || source.export_references(format, &ids, &path))
@@ -124,6 +164,15 @@ fn pick(
                     return;
                 }
                 match result {
+                    Ok(Ok(notes)) if notes.is_empty() => {
+                        let total = mai_desktop_core::plural(count, "referência", "referências");
+                        gtk::AlertDialog::builder()
+                            .message("Exportação concluída")
+                            .detail(format!("{total} em {name}\n{destination}"))
+                            .modal(true)
+                            .build()
+                            .show(Some(handle.window()));
+                    }
                     Ok(Ok(notes)) => {
                         let text = notes
                             .into_iter()
@@ -210,6 +259,8 @@ fn report(app: &Rc<App>, title: &str, text: &str, confirm: Option<(Arc<Library>,
         .default_width(660)
         .default_height(470)
         .build();
+    window.add_css_class("mai");
+    close_on_escape(&window);
     window.set_widget_name(if confirm.is_some() {
         "import-preview"
     } else {
