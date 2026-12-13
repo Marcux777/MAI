@@ -20,7 +20,7 @@ fn isolated() -> (tempfile::TempDir, Server) {
             edit: false,
             text: false,
             annotations: false,
-            organize: false, bibliography: false,
+            organize: false, bibliography: false, notes: false,
             attach: None,
             lookup: |_| panic!("consulta externa inesperada"),
         },
@@ -334,7 +334,7 @@ fn attachment_capabilities_and_inbox_are_narrow() {
         s.allow_add = mask & 1 != 0;
         s.allow_pdf = mask & 2 != 0;
         s.attach = (mask & 4 != 0).then(Vec::new);
-        let listed = tools::list(s.allow_add, s.allow_pdf, s.attach.is_some(), s.edit, s.text, s.annotations, s.organize, s.bibliography);
+        let listed = tools::list(s.allow_add, s.allow_pdf, s.attach.is_some(), s.edit, s.text, s.annotations, s.organize, s.bibliography, s.notes);
         assert_eq!(
             listed
                 .iter()
@@ -459,7 +459,7 @@ fn editing_requires_both_grants_and_a_current_revision() {
         let revision = lib.bibliography(id).unwrap().revision;
         let patch = json!({"edition_id":id,"revision":revision,"changes":{"title":"Edição atualizada","abstract":"Privado"}});
         assert_eq!(
-            tools::list(false, false, false, s.edit, s.text, s.annotations, s.organize, s.bibliography)
+            tools::list(false, false, false, s.edit, s.text, s.annotations, s.organize, s.bibliography, s.notes)
                 .iter()
                 .filter(|t| bibliography::is_tool(t["name"].as_str().unwrap()))
                 .count(),
@@ -516,7 +516,7 @@ fn indexed_text_is_separate_from_pdf_and_requires_both_grants() {
         s.allow_pdf = !s.text;
         let mode = if mask & 2 != 0 { "read,text" } else { "read,pdf" };
         let _bridge = DesktopBridge::start(&s.dirs, &lib, Arc::default(), mode).unwrap();
-        assert_eq!(tools::list(false,s.allow_pdf,false,false, s.text, s.annotations, s.organize, s.bibliography).iter().any(|v|v["name"]==tool), s.text);
+        assert_eq!(tools::list(false,s.allow_pdf,false,false, s.text, s.annotations, s.organize, s.bibliography, s.notes).iter().any(|v|v["name"]==tool), s.text);
         let result = s.call(tool, &args);
         if mask != 3 { assert!(result.is_err()); continue; }
         let r = result.unwrap();
@@ -640,5 +640,53 @@ fn evidence_links_require_both_capabilities_and_hide_trashed_targets(){
         assert!(link.is_ok());assert_eq!(read().unwrap()["relations"][0]["source"],source);
         let edge=read().unwrap();assert_eq!(edge["relations"][0]["creator"],"user");assert_eq!(edge["relations"][0]["origin"],"agent");
         lib.discard(source).unwrap();assert_eq!(read().unwrap()["relations"],json!([]));
+    }
+}
+
+#[test]
+fn notes_need_both_grants_and_return_no_private_text() {
+    use std::sync::Arc;
+    let (_tmp, mut s) = isolated();
+    let lib = Arc::new(Library::create(&s.dirs, s.dirs.default_db()).unwrap());
+    DesktopConfig {
+        dark: None,
+        library: Some(lib.config().clone()),
+    }
+    .save(&s.dirs.config_file())
+    .unwrap();
+    let file = s.dirs.home.join("nota.txt");
+    std::fs::write(&file, "Fonte").unwrap();
+    lib.import_selected_file(&file, &crate::local_extractor(), &[]);
+    let id = lib.snapshot().unwrap().books[0].id;
+    lib.change_note(id, None, Some("Nota pessoal")).unwrap();
+    let call = "mai_create_note";
+    let args = json!({"edition_id":id,"body":"Comentário de IA"});
+    for mask in 0..4 {
+        s.notes = mask & 1 != 0;
+        let mode = if mask & 2 != 0 { "read,notes" } else { "read" };
+        let _bridge = DesktopBridge::start(&s.dirs, &lib, Arc::default(), mode).unwrap();
+        let out = s.call(call, &json!({"edition_id":id,"body":""}));
+        if mask != 3 {
+            assert!(!out.unwrap_err().contains("Texto inválido"));
+            continue;
+        }
+        assert!(out.unwrap_err().contains("Texto inválido"));
+        assert!(notes::create(&lib, &args, |_| false).is_err());
+        assert_eq!(lib.private_notes(id).unwrap().len(), 1);
+        let result =
+            notes::create(&lib, &args, |preview| preview.contains("Comentário de IA")).unwrap();
+        assert_eq!(result, json!({"id":result["id"],"status":"added"}));
+        let notes = lib.private_notes(id).unwrap();
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[1].origin, "agent");
+        assert!(s
+            .call(call, &json!({"edition_id":id,"body":"á".repeat(2001)}))
+            .is_err());
+        assert!(notes::create(&lib, &args, |_| {
+            lib.discard(id).unwrap();
+            true
+        })
+        .is_err());
+        assert!(s.call(call, &args).is_err());
     }
 }

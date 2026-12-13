@@ -37,6 +37,8 @@ struct Request {
     organize: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     bibliography: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    notes: bool,
     attach: Option<Vec<String>>,
 }
 
@@ -114,6 +116,7 @@ pub(super) fn forward(
         annotations: server.annotations,
         organize: server.organize,
         bibliography: server.bibliography,
+        notes: server.notes,
         attach: server.attach.clone(),
     };
     send(&mut stream, &req, MAX_LINE).map_err(|_| FAILED)?;
@@ -135,6 +138,7 @@ struct Worker {
     annotations: bool,
     organize: bool,
     bibliography: bool,
+    notes: bool,
     attach: Option<Vec<String>>,
 }
 
@@ -150,17 +154,19 @@ impl Worker {
             annotations,
             organize,
             bibliography,
+            notes,
             attach,
         } = request;
         let attach = attachments::intersection(attach, self.attach.as_deref());
         let add = add && self.add;
+        let notes = notes && self.notes;
         let bibliography = (bibliography || edit) && (self.bibliography || self.edit);
         let edit = edit && self.edit;
         let text = text && self.text;
         let annotations = annotations && self.annotations;
         let organize = organize && self.organize;
         let pdf = pdf && self.pdf;
-        if !tools::available(&name, add, pdf, attach.is_some(), edit, text, annotations, organize, bibliography)
+        if !tools::available(&name, add, pdf, attach.is_some(), edit, text, annotations, organize, bibliography, notes)
             || !args.is_object()
             || (tools::single_argument(&name) && args.as_object().is_none_or(|o| o.len() != 1))
         {
@@ -187,6 +193,7 @@ impl Worker {
             annotations,
             organize,
             bibliography,
+            notes,
             attach,
             phase: Phase::Ready,
             lookup: |_| Err(crate::AppError::Offline),
@@ -233,6 +240,8 @@ impl DesktopBridge {
         online: Arc<AtomicBool>,
         mode: &str,
     ) -> io::Result<Self> {
+        let notes = mode.ends_with(",notes");
+        let mode = mode.strip_suffix(",notes").unwrap_or(mode);
         let bibliography = mode.ends_with(",bibliography");
         let mode = mode.strip_suffix(",bibliography").unwrap_or(mode);
         let organize = mode.ends_with(",organize");
@@ -288,6 +297,7 @@ impl DesktopBridge {
             annotations,
             organize,
             bibliography,
+            notes,
             attach,
         };
         std::thread::Builder::new()
@@ -355,7 +365,7 @@ mod tests {
             edit: false,
             text: false,
             annotations: false,
-            organize: false, bibliography: false,
+            organize: false, bibliography: false, notes: false,
             attach: None,
         };
         for mask in 0..32 {
@@ -371,7 +381,7 @@ mod tests {
                 edit: false,
                 text: false,
                 annotations: false,
-                organize: false, bibliography: false,
+                organize: false, bibliography: false, notes: false,
                 attach: None,
             });
             if active {
@@ -398,7 +408,7 @@ mod tests {
                         edit: false,
                         text: false,
                         annotations: false,
-                        organize: false, bibliography: false,
+                        organize: false, bibliography: false, notes: false,
                         attach: None,
                     })
                     .unwrap_err();
@@ -417,7 +427,7 @@ mod tests {
                     edit: false,
                     text: false,
                     annotations: false,
-                    organize: false, bibliography: false,
+                    organize: false, bibliography: false, notes: false,
                     attach: None,
                 })
                 .unwrap_err(),
@@ -435,7 +445,7 @@ mod tests {
             edit: false,
             text: false,
             annotations: false,
-            organize: false, bibliography: false,
+            organize: false, bibliography: false, notes: false,
             attach: None,
             phase: Phase::Ready,
             lookup: |_| panic!(),
