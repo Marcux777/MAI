@@ -19,6 +19,7 @@ fn isolated() -> (tempfile::TempDir, Server) {
             allow_pdf: false,
             edit: false,
             text: false,
+            annotations: false,
             attach: None,
             lookup: |_| panic!("consulta externa inesperada"),
         },
@@ -332,7 +333,7 @@ fn attachment_capabilities_and_inbox_are_narrow() {
         s.allow_add = mask & 1 != 0;
         s.allow_pdf = mask & 2 != 0;
         s.attach = (mask & 4 != 0).then(Vec::new);
-        let listed = tools::list(s.allow_add, s.allow_pdf, s.attach.is_some(), s.edit, s.text);
+        let listed = tools::list(s.allow_add, s.allow_pdf, s.attach.is_some(), s.edit, s.text, s.annotations);
         assert_eq!(
             listed
                 .iter()
@@ -442,7 +443,7 @@ fn editing_requires_both_grants_and_a_current_revision() {
         let revision = lib.bibliography(id).unwrap().revision;
         let patch = json!({"edition_id":id,"revision":revision,"changes":{"title":"Edição atualizada","abstract":"Privado"}});
         assert_eq!(
-            tools::list(false, false, false, s.edit, s.text)
+            tools::list(false, false, false, s.edit, s.text, s.annotations)
                 .iter()
                 .filter(|t| bibliography::is_tool(t["name"].as_str().unwrap()))
                 .count(),
@@ -499,7 +500,7 @@ fn indexed_text_is_separate_from_pdf_and_requires_both_grants() {
         s.allow_pdf = !s.text;
         let mode = if mask & 2 != 0 { "read,text" } else { "read,pdf" };
         let _bridge = DesktopBridge::start(&s.dirs, &lib, Arc::default(), mode).unwrap();
-        assert_eq!(tools::list(false,s.allow_pdf,false,false,s.text).iter().any(|v|v["name"]==tool),s.text);
+        assert_eq!(tools::list(false,s.allow_pdf,false,false, s.text, s.annotations).iter().any(|v|v["name"]==tool), s.text);
         let result = s.call(tool, &args);
         if mask != 3 { assert!(result.is_err()); continue; }
         let r = result.unwrap();
@@ -511,4 +512,36 @@ fn indexed_text_is_separate_from_pdf_and_requires_both_grants() {
     }
     drop(lib);
     assert_eq!(s.call(tool,&args).unwrap()["total"],1);
+}
+
+#[test]
+fn annotation_grants_are_independent_and_restricted_to_indexed_text() {
+    use std::sync::Arc;
+    let (_tmp, mut s) = isolated();
+    let lib = Arc::new(Library::create(&s.dirs, s.dirs.default_db()).unwrap());
+    DesktopConfig {dark:None, library:Some(lib.config().clone())}.save(&s.dirs.config_file()).unwrap();
+    let path=s.dirs.home.join("fonte.txt");
+    std::fs::write(&path,"Dados e método.").unwrap();
+    lib.import_selected_file(&path,&crate::local_extractor(),&[]);
+    let row=lib.pool().read(mai_db::fulltext::sources).unwrap().remove(0);
+    let get=json!({"edition_ids":[row.edition]});
+    let add=json!({"edition_id":row.edition,"file_id":row.id,"unit":1,"quote":"método","color":"blue","comment":"Modelo","field":"Método"});
+    lib.change_note(row.edition,None,Some("Segredo")).unwrap();
+    lib.update_text_index(|_,_|{}).unwrap();
+    for mask in 0..16 {
+        s.annotations=mask&1!=0;
+        s.text=mask&2!=0;
+        let mode=["read","read,annotations","read,text","read,text,annotations"][mask>>2];
+        let _bridge=DesktopBridge::start(&s.dirs,&lib,Arc::default(),mode).unwrap();
+        assert_eq!(s.call("mai_evidence_matrix",&get).is_ok(),mask&5==5);
+        assert_eq!(s.call("mai_annotate",&add).is_ok(),mask==15);
+    }
+    drop(lib);
+    let results=s.call("mai_evidence_matrix",&get).unwrap();
+    assert_eq!(results["rows"][0]["analyst"],"agent");
+    assert!(!results.to_string().contains("Segredo"));
+    assert!(!results.to_string().contains(&row.sha));
+    let lib=Library::open(&s.dirs,DesktopConfig::load(&s.dirs.config_file()).unwrap().library.unwrap()).unwrap();
+    lib.clear_text_index().unwrap();drop(lib);
+    assert!(s.call("mai_annotate",&add).unwrap_err().contains("índice"));
 }

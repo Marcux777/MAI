@@ -31,6 +31,8 @@ struct Request {
     edit: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     text: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    annotations: bool,
     attach: Option<Vec<String>>,
 }
 
@@ -105,6 +107,7 @@ pub(super) fn forward(
         pdf: server.allow_pdf,
         edit: server.edit,
         text: server.text,
+        annotations: server.annotations,
         attach: server.attach.clone(),
     };
     send(&mut stream, &req, MAX_LINE).map_err(|_| FAILED)?;
@@ -123,6 +126,7 @@ struct Worker {
     pdf: bool,
     edit: bool,
     text: bool,
+    annotations: bool,
     attach: Option<Vec<String>>,
 }
 
@@ -135,14 +139,16 @@ impl Worker {
             pdf,
             edit,
             text,
+            annotations,
             attach,
         } = request;
         let attach = attachments::intersection(attach, self.attach.as_deref());
         let add = add && self.add;
         let edit = edit && self.edit;
         let text = text && self.text;
+        let annotations = annotations && self.annotations;
         let pdf = pdf && self.pdf;
-        if !tools::available(&name, add, pdf, attach.is_some(), edit, text)
+        if !tools::available(&name, add, pdf, attach.is_some(), edit, text, annotations)
             || !args.is_object()
             || (tools::single_argument(&name) && args.as_object().is_none_or(|o| o.len() != 1))
         {
@@ -166,6 +172,7 @@ impl Worker {
             allow_pdf: pdf,
             edit,
             text,
+            annotations,
             attach,
             phase: Phase::Ready,
             lookup: |_| Err(crate::AppError::Offline),
@@ -212,6 +219,8 @@ impl DesktopBridge {
         online: Arc<AtomicBool>,
         mode: &str,
     ) -> io::Result<Self> {
+        let annotations = mode.ends_with(",annotations");
+        let mode = mode.strip_suffix(",annotations").unwrap_or(mode);
         let text = mode.ends_with(",text");
         let mode = mode.strip_suffix(",text").unwrap_or(mode);
         let edit = mode.ends_with(",edit");
@@ -258,6 +267,7 @@ impl DesktopBridge {
             pdf,
             edit,
             text,
+            annotations,
             attach,
         };
         std::thread::Builder::new()
@@ -324,6 +334,7 @@ mod tests {
             pdf: false,
             edit: false,
             text: false,
+            annotations: false,
             attach: None,
         };
         for mask in 0..32 {
@@ -338,6 +349,7 @@ mod tests {
                 pdf,
                 edit: false,
                 text: false,
+                annotations: false,
                 attach: None,
             });
             if active {
@@ -363,6 +375,7 @@ mod tests {
                         pdf,
                         edit: false,
                         text: false,
+                        annotations: false,
                         attach: None,
                     })
                     .unwrap_err();
@@ -380,6 +393,7 @@ mod tests {
                     pdf: false,
                     edit: false,
                     text: false,
+                    annotations: false,
                     attach: None,
                 })
                 .unwrap_err(),
@@ -396,6 +410,7 @@ mod tests {
             allow_pdf: true,
             edit: false,
             text: false,
+            annotations: false,
             attach: None,
             phase: Phase::Ready,
             lookup: |_| panic!(),
