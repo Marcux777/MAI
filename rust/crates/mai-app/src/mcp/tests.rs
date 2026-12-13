@@ -18,6 +18,7 @@ fn isolated() -> (tempfile::TempDir, Server) {
             allow_add: false,
             allow_pdf: false,
             edit: false,
+            text: false,
             attach: None,
             lookup: |_| panic!("consulta externa inesperada"),
         },
@@ -331,7 +332,7 @@ fn attachment_capabilities_and_inbox_are_narrow() {
         s.allow_add = mask & 1 != 0;
         s.allow_pdf = mask & 2 != 0;
         s.attach = (mask & 4 != 0).then(Vec::new);
-        let listed = tools::list(s.allow_add, s.allow_pdf, s.attach.is_some(), s.edit);
+        let listed = tools::list(s.allow_add, s.allow_pdf, s.attach.is_some(), s.edit, s.text);
         assert_eq!(
             listed
                 .iter()
@@ -441,7 +442,7 @@ fn editing_requires_both_grants_and_a_current_revision() {
         let revision = lib.bibliography(id).unwrap().revision;
         let patch = json!({"edition_id":id,"revision":revision,"changes":{"title":"Edição atualizada","abstract":"Privado"}});
         assert_eq!(
-            tools::list(false, false, false, s.edit)
+            tools::list(false, false, false, s.edit, s.text)
                 .iter()
                 .filter(|t| bibliography::is_tool(t["name"].as_str().unwrap()))
                 .count(),
@@ -479,4 +480,35 @@ fn editing_requires_both_grants_and_a_current_revision() {
     }
     drop(lib);
     assert_eq!(s.call(get, &args).unwrap()["fields"]["abstract"], "Privado");
+}
+
+#[test]
+fn indexed_text_is_separate_from_pdf_and_requires_both_grants() {
+    use std::sync::Arc;
+    let (_tmp, mut s) = isolated();
+    let lib = Arc::new(Library::create(&s.dirs, s.dirs.default_db()).unwrap());
+    DesktopConfig { dark: None, library: Some(lib.config().clone()) }.save(&s.dirs.config_file()).unwrap();
+    let path = s.dirs.home.join("pesquisa.txt");
+    std::fs::write(&path, "Dados para classificação").unwrap();
+    lib.import_file(&path, &crate::local_extractor(), &[]);
+    assert_eq!(lib.update_text_index(|_,_|{}).unwrap().indexed, 1);
+    let tool = "mai_search_text";
+    let args = json!({"query":"classificacao","unit":1});
+    for mask in 0..4 {
+        s.text = mask & 1 != 0;
+        s.allow_pdf = !s.text;
+        let mode = if mask & 2 != 0 { "read,text" } else { "read,pdf" };
+        let _bridge = DesktopBridge::start(&s.dirs, &lib, Arc::default(), mode).unwrap();
+        assert_eq!(tools::list(false,s.allow_pdf,false,false,s.text).iter().any(|v|v["name"]==tool),s.text);
+        let result = s.call(tool, &args);
+        if mask != 3 { assert!(result.is_err()); continue; }
+        let r = result.unwrap();
+        assert_eq!(r["total"],1);
+        assert_eq!(r["hits"][0]["excerpt"],"Dados para classificação");
+        assert!(!r.to_string().contains("pesquisa.txt"));
+        assert!(s.call(tool,&json!({"query":"dados","path":"x"})).is_err());
+        assert!(s.call("mai_add_article",&json!({"identifier":"1706.03762"})).is_err());
+    }
+    drop(lib);
+    assert_eq!(s.call(tool,&args).unwrap()["total"],1);
 }

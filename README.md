@@ -132,6 +132,8 @@ resenhas, leitor interno, importar CSV e aplicar a organização pela interface.
 
 Escolha arquivos TXT e HTML em UTF-8 diretamente no seletor da biblioteca. Eles ficam fora do monitor de pastas e das consultas automáticas a catálogos. A extração local de HTML e EPUB ignora scripts, estilos e cabeçalhos. Como a MAI lê o texto do arquivo sem renderizar CSS, o índice e os trechos compartilhados podem incluir texto oculto no navegador. Confira a origem antes de indexar ou permitir acesso por agentes.
 
+A ferramenta `mai_search_text` exige `mai-mcp --allow-text` e, com a janela aberta, o sufixo `,text` no desktop, por exemplo `MAI_MCP=read,text mai-desktop`. A autorização permite enviar ao modelo trechos de todos os formatos indexados, inclusive PDF, que podem permanecer no histórico. A leitura direta de páginas continua dependendo de `--allow-pdf`. A busca retorna até 20 unidades por vez, com até 400 caracteres por trecho. Use `offset` para avançar. Remova as opções e reinicie para revogar.
+
 ### Intercâmbio de referências
 
 Na **Biblioteca**, clique em **Importar referências…** e escolha CSL-JSON, RIS, BibTeX, BibLaTeX ou Zotero RDF (metadados). Confira na prévia os títulos, recusas e avisos. Ao confirmar, um conflito de DOI, ISBN, PMID ou chave impede a gravação daquela referência. Uma entrada sem identificador pode se repetir. O relatório final indica o resultado por linha.
