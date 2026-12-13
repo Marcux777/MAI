@@ -334,3 +334,13 @@ CREATE INDEX IF NOT EXISTS idx_match_event_edition ON match_event(edition_id);
 CREATE INDEX IF NOT EXISTS idx_org_manifest_status ON organize_manifest(status);
 CREATE INDEX IF NOT EXISTS idx_org_op_manifest ON organize_op(manifest_id);
 CREATE INDEX IF NOT EXISTS idx_org_op_status ON organize_op(status);
+
+-- Notas privadas da edição. Um corpo importado pode conter marcação e nunca é executado.
+CREATE TABLE IF NOT EXISTS reference_note (
+  id INTEGER PRIMARY KEY,
+  edition_id INTEGER NOT NULL REFERENCES edition(id) ON DELETE CASCADE,
+  body TEXT NOT NULL CHECK(length(body) BETWEEN 1 AND 65536),
+  origin TEXT NOT NULL CHECK(origin IN ('zotero','user','agent')),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_reference_note_edition ON reference_note(edition_id);

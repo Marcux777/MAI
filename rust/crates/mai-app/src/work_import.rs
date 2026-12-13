@@ -335,6 +335,10 @@ impl Library {
         self.store_pdf(edition, source.to_str(), replace, ("copy", None), |sink| local_pdf(source, sink))
     }
 
+    pub(crate) fn attach_migrated_pdf(&self, edition: i64, file: fs::File) -> Result<AttachOutcome, AppError> {
+        self.store_pdf(edition, None, None, ("copy", None), |sink| copy_pdf(file, sink, None))
+    }
+
     pub(crate) fn attach_inbox_pdf(&self, edition: i64, file: fs::File) -> Result<AttachOutcome, AppError> {
         self.store_pdf(edition, None, None, ("inbox", None), |sink| copy_pdf(file, sink, None))
     }

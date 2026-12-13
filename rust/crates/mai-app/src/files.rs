@@ -79,7 +79,7 @@ impl Library {
         all
     }
 
-    fn open_in_folders(&self, path: &Path) -> Result<std::fs::File, FileRefusal> {
+    pub(crate) fn open_in_folders(&self, path: &Path) -> Result<std::fs::File, FileRefusal> {
         match open_regular_in_roots(&self.folders(), path) {
             Ok((file, _)) => Ok(file),
             Err(RuntimeError::ForbiddenRoot) => Err(FileRefusal::OutsideFolders),

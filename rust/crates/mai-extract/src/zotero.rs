@@ -12,7 +12,8 @@ use quick_xml::{
 use std::collections::HashMap;
 type Error = &'static str;
 const INVALID: Error = "Documento Zotero RDF inválido.";
-const NS: [(&str, &str); 8] = [
+const NS: [(&str, &str); 9] = [
+    ("mai", "urn:mai:interchange:1#"),
     ("rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#"),
     ("bib", "http://purl.org/net/biblio#"),
     ("dc", "http://purl.org/dc/elements/1.1/"),
@@ -511,3 +512,5 @@ mod tests {
         assert!(parse(rdf.trim_end_matches("</rdf:RDF>").as_bytes()).is_err());
     }
 }
+
+pub mod package;

@@ -1,6 +1,7 @@
 pub mod article;
 pub mod books;
 pub mod bibliography;
+pub mod notes;
 pub mod catalog_lock;
 pub mod collections;
 pub mod csl;

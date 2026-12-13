@@ -1601,6 +1601,7 @@ pub fn merge_editions_tx(conn: &Connection, keep_id: i64, drop_id: i64) -> Resul
     conn.execute("UPDATE organize_op SET edition_id = ?1 WHERE edition_id = ?2", params![keep_id, drop_id])
         .map_err(storage)?;
 
+    conn.execute("UPDATE reference_note SET edition_id = ?1 WHERE edition_id = ?2", params![keep_id, drop_id]).map_err(storage)?;
     conn.execute("DELETE FROM edition WHERE id = ?1", params![drop_id]).map_err(storage)?;
     // Com B apagado, A ganha a chave de citação se recebeu o registro dele.
     crate::csl::ensure_key_from_record_tx(conn, keep_id)?;

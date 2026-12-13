@@ -1,4 +1,5 @@
 //! Prévia imutável, gravação por referência e saída sem substituir arquivos.
+mod package;
 use crate::{AppError, Library};
 use mai_core::{
     domain::BookPatch,
@@ -13,6 +14,7 @@ use std::{io::Read, path::Path};
 pub enum FileFormat {
     Text(Format),
     Zotero,
+    Package,
 }
 
 impl From<Format> for FileFormat {
@@ -24,6 +26,7 @@ impl From<Format> for FileFormat {
 pub struct Preview {
     catalog: (u64, u64),
     rows: Vec<Row>,
+    plan: Option<package::Plan>,
 }
 
 impl Preview {
@@ -53,12 +56,19 @@ impl Library {
         file.take(LIMIT as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| AppError::Io)?;
+        let mut plan = None;
         let rows = match format.into() {
+            FileFormat::Package => {
+                let (rows, private) = package::preview(dir, &bytes)?;
+                plan = Some(private);
+                Ok(rows)
+            }
             FileFormat::Text(f) => f.parse(&bytes),
             FileFormat::Zotero => mai_extract::zotero::parse(&bytes),
         }
         .map_err(AppError::BookInput)?;
         Ok(Preview {
+            plan,
             catalog: self.pool().catalog_lock().dev_ino(),
             rows,
         })
@@ -73,7 +83,7 @@ impl Library {
             .rows
             .into_iter()
             .enumerate()
-            .map(|(index, row)| {
+            .map(|(index, mut row)| {
                 let result = row.item.and_then(|item| {
                     let f = &item.fields;
                     let legacy = crate::catalog_entry::legacy_isbn10(&f["ISBN"]);
@@ -88,6 +98,10 @@ impl Library {
                             state.fields = f.clone();
                             state.record = item.record.clone();
                             bibliography::save_tx(conn, id, &state, f, legacy.as_deref())?;
+                            if let Some(plan) = &preview.plan {
+                                let ext = plan.metadata(index);
+                                mai_db::notes::restore_tx(conn, id, &ext.notes, &ext.shelves)?;
+                            }
                             Ok(id)
                         })
                         .map_err(|e| match e {
@@ -101,6 +115,9 @@ impl Library {
                             _ => "Falha ao gravar a referência.",
                         })
                 });
+                if let (Some(plan), Ok(id)) = (&preview.plan, result) {
+                    plan.attach(self, index, id, &mut row.warnings);
+                }
                 Outcome {
                     position: index + 1,
                     result,
@@ -120,6 +137,9 @@ impl Library {
             return Err(AppError::Export("selecione de 1 a 5 mil referências"));
         }
         let format = format.into();
+        if format == FileFormat::Package {
+            return package::export(self, ids, dest);
+        }
         if matches!(format, FileFormat::Text(Format::BibTex | Format::BibLaTex)) {
             self.pool().write_immediate(|conn| {
                 for &id in ids {
@@ -136,7 +156,7 @@ impl Library {
                 FileFormat::Text(f) => f
                     .encode(index, &state.fields, &state.record, &mut output)
                     .map_err(AppError::Export)?,
-                FileFormat::Zotero => {
+                FileFormat::Zotero | FileFormat::Package => {
                     if index == 0 {
                         output.extend_from_slice(mai_extract::zotero::start().as_bytes());
                     }
@@ -159,30 +179,35 @@ impl Library {
         }
         match format {
             FileFormat::Text(f) => f.finish(&mut output),
-            FileFormat::Zotero => output.extend_from_slice(b"</rdf:RDF>"),
+            FileFormat::Zotero | FileFormat::Package => output.extend_from_slice(b"</rdf:RDF>"),
         }
         if output.len() > LIMIT {
             return Err(AppError::Export("Arquivo acima de 16 MiB."));
         }
-        let dir = open_dir_anchored(dest.parent().ok_or(AppError::Io)?, &[], false)
-            .map_err(|_| AppError::Io)?;
-        let name = dest
-            .file_name()
-            .and_then(|x| x.to_str())
-            .ok_or(AppError::Export("nome de arquivo inválido"))?;
-        let mut staged =
-            StagedUploadFile::create_private(dir, &format!("{}.part", uuid::Uuid::new_v4()))
-                .map_err(|_| AppError::Io)?;
-        staged
-            .write_all(&output)
-            .and_then(|()| staged.sync_all())
-            .map_err(|_| AppError::Io)?;
-        staged.publish(name).map_err(|_| {
-            AppError::Export("escolha um nome novo numa pasta com permissão de escrita")
-        })?;
-        staged.persist();
+        save_new(dest, &output)?;
         Ok(warnings)
     }
+}
+
+fn save_new(dest: &Path, output: &[u8]) -> Result<(), AppError> {
+    let dir = open_dir_anchored(dest.parent().ok_or(AppError::Io)?, &[], false)
+        .map_err(|_| AppError::Io)?;
+    let name = dest
+        .file_name()
+        .and_then(|x| x.to_str())
+        .ok_or(AppError::Export("nome de arquivo inválido"))?;
+    let mut staged =
+        StagedUploadFile::create_private(dir, &format!("{}.part", uuid::Uuid::new_v4()))
+            .map_err(|_| AppError::Io)?;
+    staged
+        .write_all(output)
+        .and_then(|()| staged.sync_all())
+        .map_err(|_| AppError::Io)?;
+    staged.publish(name).map_err(|_| {
+        AppError::Export("escolha um nome novo numa pasta com permissão de escrita")
+    })?;
+    staged.persist();
+    Ok(())
 }
 
 #[cfg(test)]
@@ -271,5 +296,46 @@ mod tests {
         symlink(&output, &link).unwrap();
         assert!(lib.preview_references(Format::Csl, &link).is_err());
         assert!(lib.export_references(Format::Csl, &[id], &link).is_err());
+    }
+}
+
+pub use mai_db::notes::Note;
+impl Library {
+    pub fn private_notes(&self, edition: i64) -> Result<Vec<Note>, AppError> {
+        self.pool()
+            .read(|c| mai_db::notes::list(c, edition))
+            .map_err(Into::into)
+    }
+    pub fn change_note(
+        &self,
+        edition: i64,
+        old: Option<&Note>,
+        text: Option<&str>,
+    ) -> Result<(), AppError> {
+        if old.is_some_and(|n| n.edition != edition) || (old.is_none() && text.is_none()) {
+            return Err(AppError::BookInput("Escolha a nota desta edição."));
+        }
+        if text.is_some_and(|v| {
+            v.trim().is_empty()
+                || v.len() > 65536
+                || v.chars()
+                    .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
+        }) {
+            return Err(AppError::BookInput(
+                "Informe uma nota de até 64 KiB sem caracteres de controle.",
+            ));
+        }
+        self.pool()
+            .write_immediate(|c| match (old, text) {
+                (Some(n), _) => mai_db::notes::change_tx(c, n, text),
+                (None, Some(body)) => mai_db::notes::add_tx(c, edition, body, "user").map(|_| ()),
+                _ => Err(PortError::InvalidInput("Nota ausente.".into())),
+            })
+            .map_err(|e| match e {
+                PortError::Conflict(_) => {
+                    AppError::BookInput("A nota mudou. Reabra a ficha antes de continuar.")
+                }
+                _ => e.into(),
+            })
     }
 }
