@@ -208,3 +208,11 @@ pub fn key_conflict(conn: &Connection, id: i64, key: &str) -> Result<bool, PortE
         |r| r.get(0),
     ).map_err(storage)
 }
+
+pub fn by_key(conn: &Connection, key: &str) -> Result<i64, PortError> {
+    conn.query_row("SELECT id FROM active_edition WHERE citation_key=?1", [key], |r| r.get(0))
+        .map_err(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => PortError::NotFound("chave".into()),
+            other => storage(other),
+        })
+}

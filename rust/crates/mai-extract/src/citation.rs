@@ -19,6 +19,24 @@ pub fn render(
     records: &[u8],
     count: usize,
 ) -> Result<(String, String), &'static str> {
+    let group = (1..=count.min(51)).collect::<Vec<_>>();
+    render_groups(styles, style, records, count, &[group])
+}
+
+pub fn render_groups(
+    styles: &Path,
+    style: usize,
+    records: &[u8],
+    count: usize,
+    groups: &[Vec<usize>],
+) -> Result<(String, String), &'static str> {
+    if !(1..=200).contains(&groups.len())
+        || groups
+            .iter()
+            .any(|g| g.is_empty() || g.len() > 50 || g.iter().any(|i| *i == 0 || *i > count))
+    {
+        return Err("Grupos de citação inválidos.");
+    }
     let (_, name) = STYLES.get(style).ok_or("Estilo inválido.")?;
     if !(1..=50).contains(&count) || records.len() > 1024 * 1024 {
         return Err("Selecione até 50 referências e 1 MiB.");
@@ -38,7 +56,7 @@ pub fn render(
         return Err("Estilo local incompatível. Confira a versão pelo scripts/fetch-csl.");
     }
     let dir = private_tempdir().map_err(|_| IO)?;
-    let result = run(dir.path(), &bytes, records, count);
+    let result = run(dir.path(), &bytes, records, groups);
     dir.close()
         .map_err(|_| "Falha ao limpar a pasta privada de citações.")?;
     result
@@ -47,18 +65,24 @@ fn run(
     dir: &Path,
     style: &[u8],
     records: &[u8],
-    count: usize,
+    groups: &[Vec<usize>],
 ) -> Result<(String, String), &'static str> {
     let refs = dir.join("refs.json");
     let csl = dir.join("style.csl");
     let input = dir.join("input.md");
-    let tags = (1..=count)
-        .map(|i| format!("@mai{i}"))
-        .collect::<Vec<_>>()
-        .join("; ");
+    let mut markdown = String::new();
+    for (index, group) in groups.iter().enumerate() {
+        let tags = group
+            .iter()
+            .map(|i| format!("@mai{i}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        markdown.push_str(&format!("MAI{} [{tags}]\n\n", index + 1));
+    }
+    markdown.push_str("MAI-BIB\n");
     fs::write(&refs, records).map_err(|_| IO)?;
     fs::write(&csl, style).map_err(|_| IO)?;
-    fs::write(&input, format!("[{tags}]\n")).map_err(|_| IO)?;
+    fs::write(&input, markdown).map_err(|_| IO)?;
     let text = run_command_with_timeout(
         "prlimit",
         &[
@@ -89,7 +113,23 @@ fn run(
     if text.len() > 256 * 1024 || text.contains('\0') {
         return Err(FAILED);
     }
-    let (cite, bib) = text.trim().split_once("\n\n").ok_or(FAILED)?;
+    let (body, bib) = text.trim().split_once("\n\nMAI-BIB\n\n").ok_or(FAILED)?;
+    let mut lines = body.split("\n\n");
+    let mut values = Vec::new();
+    for index in 1..=groups.len() {
+        let value = lines
+            .next()
+            .and_then(|v| v.strip_prefix(&format!("MAI{index} ")))
+            .ok_or(FAILED)?;
+        if value.trim().is_empty() || value.contains('\n') {
+            return Err(FAILED);
+        }
+        values.push(value);
+    }
+    if lines.next().is_some() {
+        return Err(FAILED);
+    }
+    let cite = values.join("\n");
     if cite.trim().is_empty() || bib.trim().is_empty() {
         return Err(FAILED);
     }
@@ -104,7 +144,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(render(dir.path(), 0, b"[]", 1).unwrap_err(), MISSING);
         fs::write(dir.path().join(STYLES[0].1), b"<style/>").unwrap();
-        assert!(render(dir.path(),0,b"[]",1).unwrap_err().contains("incompatível"));
-        assert!(render(dir.path(),0,b"[]",51).is_err());
+        assert!(render(dir.path(), 0, b"[]", 1)
+            .unwrap_err()
+            .contains("incompatível"));
+        assert!(render(dir.path(), 0, b"[]", 51).is_err());
     }
 }
