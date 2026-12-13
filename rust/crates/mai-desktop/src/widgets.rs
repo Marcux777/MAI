@@ -83,20 +83,30 @@ pub fn button(text: &str, classes: &[&str], clicked: impl Fn() + 'static) -> gtk
     classed(button, classes)
 }
 
+/// Feche o menu antes de abrir outra janela, para devolver o foco ao controle correto.
+pub fn menu_entry(popover: &gtk::Popover, name: &str, text: &str, action: impl Fn() + 'static) -> gtk::Button {
+    let pop = popover.downgrade();
+    let entry = button(text, &["flat"], move || {
+        if let Some(pop) = pop.upgrade() {
+            pop.popdown();
+            action();
+        }
+    });
+    entry.set_widget_name(name);
+    entry
+}
+
 /// Menu de ações que não precisam ocupar a barra inteira.
 pub fn action_menu(app: &Rc<App>, title: &str, entries: &[(&str, &str, fn(&Rc<App>))]) -> gtk::MenuButton {
     let popover = gtk::Popover::new();
     let column = vbox(4);
     for &(name, text, action) in entries {
-        let (app, pop) = (Rc::downgrade(app), popover.downgrade());
-        let entry = button(text, &["flat"], move || {
-            if let (Some(app), Some(pop)) = (app.upgrade(), pop.upgrade()) {
-                pop.popdown();
+        let app = Rc::downgrade(app);
+        column.append(&menu_entry(&popover, name, text, move || {
+            if let Some(app) = app.upgrade() {
                 action(&app);
             }
-        });
-        entry.set_widget_name(name);
-        column.append(&entry);
+        }));
     }
     popover.set_child(Some(&column));
     gtk::MenuButton::builder().label(title).popover(&popover).valign(gtk::Align::Center).build()

@@ -944,7 +944,19 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
         settle()?;
         if !quote.is_mapped() || submit.is_sensitive() { return Err("limpar a busca não restaurou os destaques".into()); }
         capture(&matrix,&out.join("fichamento.png"))?;
-        click(&matrix, "matrix-edit")?;
+        let action = |matrix: &gtk::Window, name: &str| -> Result<(),String> {
+            let menu = find(matrix.upcast_ref(), "matrix-actions")
+                .and_then(|v|v.downcast::<gtk::MenuButton>().ok()).ok_or("menu de ações ausente")?;
+            menu.popup();
+            settle()?;
+            if !find(matrix.upcast_ref(), name).is_some_and(|v| v.is_mapped()) {
+                return Err(format!("ação não visível no menu: {name}"));
+            }
+            click(matrix, name)?;
+            if menu.is_active() {return Err("o menu ficou aberto atrás da janela".into());}
+            Ok(())
+        };
+        action(&matrix, "matrix-edit")?;
         let edit = window("highlight-window")?;
         let color = menu(&edit, "highlight-color")?;
         if save(&edit)?.is_sensitive() || menu(&edit, "highlight-field")?.is_sensitive() {
@@ -976,7 +988,7 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
         if edit.is_visible() || !matrix.is_visible() || !reader.is_visible() || !app.window().is_visible() {
             return Err("descarte fechou outra janela".into());
         }
-        click(&matrix, "matrix-edit")?;
+        action(&matrix, "matrix-edit")?;
         let edit = window("highlight-window")?;
         let note = comment(&edit)?;
         if note.text(&note.start_iter(), &note.end_iter(), true) != original {
@@ -992,7 +1004,7 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
             return Err("a cor do destaque não mudou na página já aberta".into());
         }
         let matrix = window("matrix-window")?;
-        click(&matrix, "matrix-edit")?;
+        action(&matrix, "matrix-edit")?;
         let edit = window("highlight-window")?;
         let note = comment(&edit)?;
         if note.text(&note.start_iter(), &note.end_iter(), true) != revised
@@ -1008,7 +1020,7 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
         println!("PASS rascunho, validação, descarte, edição e reabertura de destaque");
         click(&reader, "reader-matrix")?;
         let matrix = window("matrix-window")?;
-        click(&matrix,"matrix-link")?;click(&window("relation-window")?,"relation-save")?;
+        action(&matrix,"matrix-link")?;click(&window("relation-window")?,"relation-save")?;
         let graph=window("graph-window")?;
         if graph.transient_for().as_ref() != Some(&reader) {
             return Err("relações sem vínculo com o leitor".into());

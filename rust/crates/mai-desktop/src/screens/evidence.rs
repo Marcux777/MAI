@@ -1,6 +1,6 @@
 use crate::{
     app::App,
-    widgets::{button, close_on_escape, hbox, label, tag, vbox},
+    widgets::{button, close_on_escape, hbox, label, menu_entry, tag, vbox},
 };
 use gtk::{gio, pango, prelude::*};
 use gtk4 as gtk;
@@ -236,13 +236,6 @@ pub(super) fn edit(app: &Rc<App>, parent: &gtk::Window, target: Target, done: im
     w.set_child(Some(&body));
     w.present();
 }
-fn author(who: &str) -> &'static str {
-    if who == "agent" {
-        "IA"
-    } else {
-        "Pessoa"
-    }
-}
 pub(super) fn matrix(app: &Rc<App>, ids: Vec<i64>, term: String, offset: usize) {
     matrix_in(app, app.window(), ids, term, offset)
 }
@@ -366,49 +359,56 @@ pub(super) fn matrix_in(
         }
         let after_delete = if items.len() == 1 { offset.saturating_sub(EVIDENCE_PAGE) } else { offset };
         for item in items {
+            let row = vbox(5);
+            let header = hbox(8);
             let title = label(
                 &format!(
-                    "{} · {} · unidade {} · destaque de {}",
+                    "{} · {} · unidade {} · {}",
                     item.title,
                     item.field,
                     item.unit,
-                    author(&item.creator)
+                    if item.creator == "agent" { "destaque de IA" } else { "destaque manual" }
                 ),
                 &["strong"],
             );
-            rows.append(&title);
+            title.set_hexpand(true);
+            header.append(&title);
+            row.append(&header);
             let quote = label(&item.quote, &[]);
             quote.set_widget_name("matrix-quote");
             quote.set_selectable(true);
-            rows.append(&quote);
+            row.append(&quote);
             if !item.comment.is_empty() {
-                let note = label(
-                    &format!("Comentário de {} · {}", author(&item.analyst), item.comment),
-                    &["muted"],
-                );
+                let origin = if item.analyst == "agent" { "Comentário de IA" } else { "Comentário manual" };
+                let note = label(&format!("{origin} · {}", item.comment), &["muted"]);
                 note.set_selectable(true);
-                rows.append(&note);
+                row.append(&note);
             }
-            let actions = hbox(8);
-            let (next, weak, source) = (a.clone(), w.downgrade(), item.clone());
-            let link = button("Relacionar…", &["chip"], move || {
-                if let Some(w) = weak.upgrade() {
-                    super::graph::link(&next, &w, source.clone())
-                }
-            });
-            link.set_widget_name("matrix-link");
-            actions.append(&link);
             if item.linked {
                 let (a, weak, old) = (a.clone(), w.downgrade(), item.clone());
-                actions.append(&button("Conferir e abrir", &["chip"], move || {
+                let open = button("Abrir no leitor", &["chip"], move || {
                     if let Some(w) = weak.upgrade() {
                         w.close();
                         super::reader::follow(&a, old.clone())
                     }
-                }));
+                });
+                open.set_tooltip_text(Some("Conferir o trecho no anexo e abrir no leitor"));
+                header.append(&open);
             } else {
-                actions.append(&label("Sem vínculo", &["muted"]))
+                header.append(&tag("Sem vínculo", &["muted"]))
             }
+            let popover = gtk::Popover::new();
+            let actions = vbox(4);
+            popover.set_child(Some(&actions));
+            let menu = gtk::MenuButton::builder().label("Ações").popover(&popover).valign(gtk::Align::Center).build();
+            menu.set_widget_name("matrix-actions");
+            menu.update_property(&[
+                gtk::accessible::Property::Label(&format!(
+                    "Ações do destaque de {} em {}, unidade {}", item.field, item.title, item.unit
+                )),
+                gtk::accessible::Property::Description("Editar, relacionar ou excluir este destaque"),
+            ]);
+            header.append(&menu);
             let (next, weak, old, go, t) = (
                 a.clone(),
                 w.downgrade(),
@@ -416,16 +416,20 @@ pub(super) fn matrix_in(
                 reopen.clone(),
                 term.clone(),
             );
-            let edit_highlight = button("Editar", &["chip"], move || {
+            actions.append(&menu_entry(&popover, "matrix-edit", "Editar…", move || {
                 if let Some(w) = weak.upgrade() {
                     let (go, t) = (go.clone(), t.clone());
                     edit(&next, &w, Target::Existing(old.clone()), move || {
                         go(t.clone(), offset)
                     })
                 }
-            });
-            edit_highlight.set_widget_name("matrix-edit");
-            actions.append(&edit_highlight);
+            }));
+            let (next, weak, source) = (a.clone(), w.downgrade(), item.clone());
+            actions.append(&menu_entry(&popover, "matrix-link", "Relacionar…", move || {
+                if let Some(w) = weak.upgrade() {
+                    super::graph::link(&next, &w, source.clone())
+                }
+            }));
             let (next, weak, go, t, lib) = (
                 a.clone(),
                 w.downgrade(),
@@ -433,7 +437,7 @@ pub(super) fn matrix_in(
                 term.clone(),
                 lib.clone(),
             );
-            actions.append(&button("Excluir…", &["chip"], move || {
+            actions.append(&menu_entry(&popover, "matrix-delete", "Excluir…", move || {
                 if let Some(w) = weak.upgrade() {
                     let (next, go, t, lib, old) = (
                         next.clone(),
@@ -473,7 +477,7 @@ pub(super) fn matrix_in(
                         });
                 }
             }));
-            rows.append(&actions);
+            rows.append(&row);
             rows.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         }
         let results = gtk::ScrolledWindow::builder()
