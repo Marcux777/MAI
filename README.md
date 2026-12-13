@@ -127,14 +127,14 @@ O progresso por página ou porcentagem e o registro manual de sessões ficam na 
 
 Para medir o tempo, escolha **Iniciar cronômetro** em **Leitura**. Use **Pausar** e **Retomar** quando precisar. Confira a data e a página inicial, informe a página atual e escolha **Salvar sessão**. O tempo das pausas fica de fora. **Descartar sessão** fecha o cronômetro sem gravar.
 
-Ainda não disponíveis (aparecem assim nas telas): histórico de releituras, fila, metas, desafios, humor,
-resenhas, leitor interno, importar CSV e aplicar a organização pela interface.
+Em **Desafios**, acompanhe quantos itens de cada estante foram lidos. **Ver estante** abre a lista na Biblioteca.
+A fila personalizada, as metas anuais, as conquistas, o humor, a resenha por leitura e a importação de histórico em CSV continuam pendentes.
 
 ### Documentos de texto
 
 Na ficha, **Mover para a lixeira** retira a edição da biblioteca ativa. Na biblioteca, **Organizar → Lixeira** permite restaurá-la ou confirmar a exclusão definitiva dos dados da edição no banco atual. Nenhuma das opções apaga arquivos no disco. Backups anteriores podem restaurar os dados até que você os apague.
 
-Use **Ler na MAI** na ficha ou **Ler** na busca para abrir anexos em abas. O sumário usa a primeira linha de cada página, documento EPUB ou bloco. A posição e os marcadores ficam no banco até a remoção ou substituição do anexo. Backups anteriores permanecem. Para PDFs, instale Poppler e `prlimit` (util-linux). A opção **OCR** usa Tesseract com os dados de português ou inglês em uma página por vez. O texto reconhecido aparece para seleção e não é salvo automaticamente.
+Use **Ler na MAI** na ficha para abrir o primeiro anexo compatível. Em **Arquivo e metadados**, escolha qual anexo ler ou use **Abrir no sistema**. A opção **Ler** na busca também abre o anexo no leitor da MAI. O sumário usa a primeira linha de cada página, documento EPUB ou bloco. A posição e os marcadores ficam no banco até a remoção ou substituição do anexo. Backups anteriores permanecem. Para PDFs, instale Poppler e `prlimit` (util-linux). A opção **OCR** usa Tesseract com os dados de português ou inglês em uma página por vez. O texto reconhecido aparece para seleção e não é salvo automaticamente.
 
 Na biblioteca, abra **Buscar nos anexos** e confirme **Atualizar índice**. O texto fica no banco local e nos backups. Confira as falhas e as unidades sem texto. Use **Limpar índice** para remover o conteúdo pesquisável do banco atual. Os arquivos e backups anteriores permanecem. Salve os filtros com um nome e use **Abrir** para repetir a busca após atualizar o índice.
 
@@ -229,7 +229,7 @@ rust/target/release/mai-api                      # API em http://127.0.0.1:8000
 ### Estantes personalizadas
 
 Use **Organizar → Gerenciar estantes** na Biblioteca para criar, renomear ou excluir estantes, inclusive dentro de outra estante.
-Na ficha, **Estantes deste livro** permite escolher várias. Excluir uma estante remove as subestantes e os vínculos,
+Na ficha, **Escolher estantes** permite marcar várias. A opção fica em **Planejamento** para itens em **Quero ler** e em **Visão geral** para os demais. Excluir uma estante remove as subestantes e os vínculos,
 enquanto as edições e os arquivos permanecem no acervo.
 
 ## OCR (PDF escaneado)
@@ -255,7 +255,7 @@ Os testes precisam de `pdftotext` (pacote `poppler-utils`); o teste de tela prec
 Para detalhes de implementação veja `db/schema.sql` (DDL completo) e o workspace `rust/`.
 
 - Pré-visualize a organização com `mai-organize preview --root <destino>` ou `POST /organize/preview`, aplique com `mai-organize apply <manifesto>` / `POST /organize/apply/{id}` e reverta com `mai-organize rollback <manifesto>` / `POST /organize/rollback/{id}`.
-- Na tela Dados do desktop, **Organizador de arquivos → Ver prévia** compara os caminhos atuais com os sugeridos numa pasta de organização já configurada. A prévia do desktop só consulta o acervo. Aplicar e desfazer continuam disponíveis pela CLI e pela API.
+- Em **Configurações** no desktop, **Organizador de arquivos → Ver prévia** compara os caminhos atuais com os sugeridos numa pasta de organização já configurada. A prévia só consulta o acervo. A aplicação pede confirmação. Para reverter, use **Desfazer** em **Organizações feitas**.
 
 ### Capturar no navegador
 

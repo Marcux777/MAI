@@ -120,8 +120,9 @@ popover modelbutton:hover, popover row:hover { background: @raised; }
 .hero-side { border-left: 1px solid @line; }
 .hero-side > box { padding: 18px 22px; border-bottom: 1px solid @line; }
 .hero-side > box:last-child { border-bottom: none; }
-.book-hero { background: @raised; border-radius: 8px; border: 1px solid @line; border-bottom: 3px double @gilt; padding: 28px 28px 0 28px; }
-.book-hero stackswitcher { border-bottom: none; margin-top: 18px; }
+.book-hero { background: @raised; border-radius: 8px; border: 1px solid @line; border-bottom: 3px double @gilt; padding: 18px 22px 0 22px; }
+.book-hero .hero-title { font-size: 32px; }
+.book-hero stackswitcher { border-bottom: none; margin-top: 12px; }
 .reading-summary { background: alpha(@gilt, .10); border: 1px solid @line; border-radius: 6px; padding: 12px 14px; }
 .reading-summary progressbar trough, .reading-summary progressbar progress { min-height: 12px; border-radius: 6px; }
 .banner { background: @leather; color: @on_leather; border: 3px double alpha(@gilt, .7); border-radius: 8px; padding: 22px 28px; }

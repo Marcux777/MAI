@@ -4,12 +4,12 @@ Esta etapa organiza os controles da ficha conforme o status da leitura mais rece
 
 | Status | Área mostrada na ficha | Situação |
 | --- | --- | --- |
-| Quero ler | Planejamento: indicação de associação a metas e desafios | A associação depende da implementação de RF-DES. Não há botão que simule uma gravação inexistente. |
+| Quero ler | Planejamento com estantes e acesso ao progresso | O vínculo com uma estante é independente do status. Metas formais continuam pendentes. |
 | Lendo | Data de início, barra e edição do progresso | Data e progresso são salvos na leitura atual. |
-| Lido | Data de término e avaliação por estrelas | Data fica na leitura atual; a nota existente pertence à edição. Resenha por leitura, citações e humor são mostrados como pendentes. |
+| Lido | Data de término e avaliação por estrelas | Data fica na leitura atual; a nota existente pertence à edição. Resenha por leitura e humor continuam pendentes. |
 | Pausado/Abandonado | Visão geral | Nenhum controle de progresso ou avaliação é oferecido fora do status pertinente. |
 
-Visão geral e Arquivo e metadados são abas comuns a todos os status. Ao mudar o status, a ficha seleciona a área pertinente e remove as áreas de outros status. A mudança de status não apaga datas nem progresso já salvos. Quando a ficha é aberta a partir da biblioteca, sua área inicial acompanha o status atual.
+Visão geral e Arquivo e metadados são abas comuns a todos os status. O cabeçalho oferece o leitor interno para o primeiro anexo compatível. A aba de arquivos permite escolher outro anexo ou abri-lo no aplicativo do sistema. Ao mudar o status, a ficha seleciona a área pertinente e remove as áreas de outros status. A mudança de status não apaga datas nem progresso já salvos. Quando a ficha é aberta a partir da biblioteca, sua área inicial acompanha o status atual.
 
 Na Visão geral, a sinopse e o total de páginas vêm dos metadados locais da edição. A ficha mostra a média pública e o número de avaliadores com a fonte identificada, separados da nota pessoal da aba Leitura concluída. Google Books e Open Library podem fornecer esses números na identificação do livro; valores ausentes aparecem como “Não informado”. A lista de gêneros, assuntos e etiquetas reúne as categorias obtidas do catálogo e as etiquetas locais já associadas à edição, sem atribuir uma origem falsa a cada item. A área de resenhas online abre a página correspondente do catálogo identificado ou a página da Open Library pelo ISBN. A disponibilidade de resenhas depende do catálogo e da conexão; textos de terceiros não são copiados para o banco, pois as APIs públicas de metadados não os fornecem de modo confiável. Os vínculos externos são validados antes de abrir o navegador.
 
