@@ -5,7 +5,7 @@ use crate::{
 use gtk::{gio, prelude::*};
 use gtk4 as gtk;
 use mai_app::{annotations::Annotation, graph::{KINDS, RELATIONS_PAGE}};
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 fn dialog(parent: &gtk::Window, title: &str) -> (gtk::Window, gtk::Box) {
     let w = gtk::Window::builder()
         .transient_for(parent)
@@ -25,7 +25,7 @@ fn dialog(parent: &gtk::Window, title: &str) -> (gtk::Window, gtk::Box) {
     (w, body)
 }
 pub(super) fn link(app: &Rc<App>, parent: &gtk::Window, note: Annotation) {
-    let Some(lib) = app.library() else { return };
+    let session = app.session();
     let Some(snapshot) = app.state.borrow().snapshot.clone() else {
         return;
     };
@@ -70,7 +70,6 @@ pub(super) fn link(app: &Rc<App>, parent: &gtk::Window, note: Annotation) {
     }
     body.append(&error);
     let weak = w.downgrade();
-    let next = app.clone();
     let parent = parent.downgrade();
     let save = button("Registrar relação", &["primary"], move || {
         let (Some(w), Some((dest, _)), Some(&kind)) = (
@@ -83,30 +82,28 @@ pub(super) fn link(app: &Rc<App>, parent: &gtk::Window, note: Annotation) {
         if !w.is_visible() || !w.is_sensitive() {
             return;
         }
-        if !next.library().is_some_and(|v| Arc::ptr_eq(&v, &lib)) {
+        let Some((next, lib)) = session.active() else {
             w.close();
             return;
-        }
-        let (source, dest, id, lib, error, a, p) = (
+        };
+        let (source, dest, id, error, origin, p) = (
             note.edition_id,
             *dest,
             note.id.clone(),
-            lib.clone(),
             error.clone(),
-            next.clone(),
+            session.clone(),
             parent.clone(),
         );
         w.set_sensitive(false);
         w.set_deletable(false);
         next.background(async move {
-            let expected = lib.clone();
             let result =
                 gio::spawn_blocking(move || lib.link_evidence(source, dest, &id, kind, false))
                     .await;
-            if !w.is_visible() || !a.library().is_some_and(|v| Arc::ptr_eq(&v, &expected)) {
+            let Some(a) = origin.upgrade().filter(|_| w.is_visible()) else {
                 w.close();
                 return;
-            }
+            };
             w.set_sensitive(true);
             w.set_deletable(true);
             match result {
@@ -149,16 +146,13 @@ fn visit(app: &Rc<App>, graph: &gtk::Window, id: i64) {
 fn open_in(app: &Rc<App>, parent: &gtk::Window, id: i64, offset: usize) {
     let Some(lib) = app.library() else { return };
     let parent = parent.downgrade();
-    let a = app.clone();
+    let session = app.session();
     app.background(async move {
-        let source = lib.clone();
         let result = gio::spawn_blocking(move || {
-            Ok::<_, mai_app::AppError>((source.detail(id)?.title, source.relation_page(id, offset)?))
+            Ok::<_, mai_app::AppError>((lib.detail(id)?.title, lib.relation_page(id, offset)?))
         })
         .await;
-        if !a.library().is_some_and(|v| Arc::ptr_eq(&v, &lib)) {
-            return;
-        }
+        let Some(a) = session.upgrade() else { return };
         let (title, (edges, more)) = match result {
             Ok(Ok(data)) => data,
             Ok(Err(e)) => return a.fail(e.message()),
@@ -214,12 +208,9 @@ fn open_in(app: &Rc<App>, parent: &gtk::Window, id: i64, offset: usize) {
             );
             info.set_hexpand(true);
             line.append(&info);
-            let (weak, a, source) = (w.downgrade(), a.clone(), lib.clone());
+            let (weak, origin) = (w.downgrade(), session.clone());
             let visit = button("Abrir ficha", &["chip"], move || {
-                if let Some(w) = weak
-                    .upgrade()
-                    .filter(|_| a.library().is_some_and(|v| Arc::ptr_eq(&v, &source)))
-                {
+                if let (Some(w), Some(a)) = (weak.upgrade(), origin.upgrade()) {
                     visit(&a, &w, dest);
                 }
             });
@@ -244,9 +235,9 @@ fn open_in(app: &Rc<App>, parent: &gtk::Window, id: i64, offset: usize) {
             rows.grab_focus();
         }
         let nav = hbox(8);
-        let (weak, next) = (w.downgrade(), a.clone());
+        let (weak, origin) = (w.downgrade(), session.clone());
         let related = button("Trabalhos semelhantes…", &[], move || {
-            if let Some(parent) = weak.upgrade() {
+            if let (Some(parent), Some(next)) = (weak.upgrade(), origin.upgrade()) {
                 similar(&next, &parent, id)
             }
         });
@@ -260,9 +251,9 @@ fn open_in(app: &Rc<App>, parent: &gtk::Window, id: i64, offset: usize) {
             ("Próxima", more, offset + RELATIONS_PAGE),
         ] {
             if visible {
-                let (weak, a, parent) = (w.downgrade(), a.clone(), parent.clone());
+                let (weak, origin, parent) = (w.downgrade(), session.clone(), parent.clone());
                 nav.append(&button(name, &[], move || {
-                    if let Some(w) = weak.upgrade() {
+                    if let (Some(w), Some(a)) = (weak.upgrade(), origin.upgrade()) {
                         w.close();
                         open_in(&a, &parent, id, start)
                     }
@@ -290,12 +281,11 @@ fn similar(app: &Rc<App>, parent: &gtk::Window, id: i64) {
             .build(),
     );
     w.present();
-    let a = app.clone();
+    let session = app.session();
     let parent = parent.downgrade();
     app.background(async move {
-        let source = lib.clone();
-        let result = gio::spawn_blocking(move || source.similar(id)).await;
-        if !w.is_visible() || !a.library().is_some_and(|v| Arc::ptr_eq(&v, &lib)) {
+        let result = gio::spawn_blocking(move || lib.similar(id)).await;
+        if !w.is_visible() || session.upgrade().is_none() {
             w.close();
             return;
         }
@@ -339,12 +329,10 @@ fn similar(app: &Rc<App>, parent: &gtk::Window, id: i64) {
             );
             score.set_hexpand(true);
             line.append(&score);
-            let (a, parent, lib) = (a.clone(), parent.clone(), lib.clone());
+            let (origin, parent) = (session.clone(), parent.clone());
             line.append(&button("Abrir ficha", &["chip"], move || {
-                if a.library().is_some_and(|v| Arc::ptr_eq(&v, &lib)) {
-                    if let Some(w) = parent.upgrade() {
-                        visit(&a, &w, r.edition_id);
-                    }
+                if let (Some(a), Some(w)) = (origin.upgrade(), parent.upgrade()) {
+                    visit(&a, &w, r.edition_id);
                 }
             }));
             rows.append(&line);

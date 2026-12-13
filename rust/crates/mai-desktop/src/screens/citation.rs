@@ -5,13 +5,14 @@ use crate::{
 use gtk::{gio, prelude::*};
 use gtk4 as gtk;
 use mai_app::citation::STYLES;
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 pub(super) fn open(app: &Rc<App>, ids: Vec<i64>) {
     if !(1..=50).contains(&ids.len()) {
         return app.fail("Selecione de 1 a 50 edições.".into());
     }
-    let Some(lib) = app.library() else { return };
+    let session = app.session();
+    if session.upgrade().is_none() { return; }
     let w = gtk::Window::builder()
         .title("Citação e bibliografia")
         .transient_for(app.window())
@@ -71,34 +72,33 @@ pub(super) fn open(app: &Rc<App>, ids: Vec<i64>) {
             dirty.remove(&c)
         }
     });
-    let (weak, a) = (w.downgrade(), app.clone());
+    let weak = w.downgrade();
     let generate = button("Gerar", &["primary"], move || {
-        let Some(w) = weak.upgrade() else { return };
-        if !a.library().is_some_and(|v| Arc::ptr_eq(&lib, &v)) {
+        let Some(w) = weak.upgrade().filter(|w| w.is_visible() && w.is_sensitive()) else { return };
+        let Some((a, source)) = session.active() else {
             w.close();
             return;
-        }
+        };
         w.set_sensitive(false);
         error.set_visible(false);
         status.set_text("Gerando…");
         while let Some(c) = out.first_child() {
             out.remove(&c)
         }
-        let (ids, source, style, folder, error, out) = (
+        let (ids, style, folder, error, out) = (
             ids.clone(),
-            lib.clone(),
             styles.selected() as usize,
             a.environment.dirs.data.join("csl"),
             error.clone(),
             out.clone(),
         );
-        let (next, expected) = (a.clone(), lib.clone());
+        let session = session.clone();
         let status = status.clone();
         a.background(async move {
             let result = gio::spawn_blocking(move || source.cite(&ids, style, &folder)).await;
             status.set_text("");
             w.set_sensitive(true);
-            if !w.is_visible() || !next.library().is_some_and(|v| Arc::ptr_eq(&expected, &v)) {
+            if !w.is_visible() || session.upgrade().is_none() {
                 w.close();
                 return;
             }
@@ -126,7 +126,9 @@ pub(super) fn open(app: &Rc<App>, ids: Vec<i64>) {
                 value.set_selectable(true);
                 let clipboard = w.clipboard();
                 let status = status.clone();
+                let origin = session.clone();
                 let copy = button(action, &["chip"], move || {
+                    if origin.upgrade().is_none() { return; }
                     clipboard.set_text(&text);
                     status.set_text(&format!("{title} copiada."));
                 });

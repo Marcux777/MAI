@@ -339,6 +339,111 @@ fn book_shots(app: &std::rc::Rc<App>, out: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Conserva controles e o seletor nativo de A para entregar eventos antigos em B.
+#[allow(deprecated)]
+fn session_shots(app: &std::rc::Rc<App>, dirs: &AppDirs, root: &Path, out: &Path) -> Result<(), String> {
+    gtk::glib::set_prgname(Some("mai-desktop-shots"));
+    gtk::glib::set_application_name("MAI");
+    let main = app.window().upcast_ref::<gtk::Widget>();
+    let settle = || -> Result<(), String> {
+        if !app.pump_until_settled(Duration::from_millis(320)) { return Err("janela ocupada".into()); }
+        app.error_message().map_or(Ok(()), Err)
+    };
+    let button = |name: &str| find(main, name).and_then(|b| b.downcast::<gtk::Button>().ok())
+        .ok_or_else(|| format!("botão ausente: {name}"));
+    let count = |expected: &str| -> Result<(), String> {
+        let label = find(main, "selection-count").and_then(|v| v.downcast::<gtk::Label>().ok())
+            .ok_or("contador ausente")?;
+        if label.text() != expected { return Err(format!("seleção inesperada: {}", label.text())); }
+        Ok(())
+    };
+    let first = mai_app::fixtures::synthetic_library(dirs).map_err(|e| e.message())?;
+    let config = first.config().clone();
+    app.use_library(first);
+    settle()?;
+    app.go(Screen::Library);
+    settle()?;
+    button("select-mode")?.emit_clicked();
+    settle()?;
+    let all = button("select-all")?;
+    all.emit_clicked();
+    settle()?;
+    let exit = button("select-mode")?;
+    let clear = button("select-clear")?;
+    let pdf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fixtures/pdf_parity/acentos.pdf")
+        .canonicalize().map_err(|e| e.to_string())?;
+    let home = root.join("other");
+    std::fs::DirBuilder::new().mode(0o700).create(&home).map_err(|e| e.to_string())?;
+    let other = AppDirs { config: home.join("config"), data: home.join("data"), home };
+    let second = mai_app::Library::create(&other, other.default_db()).map_err(|e| e.message())?;
+    let second_config = second.config().clone();
+    second.import_file(&pdf, &mai_app::local_extractor(), &[]);
+    if !app.enqueue(vec![pdf]) { return Err("não enfileirou o PDF".into()); }
+    settle()?;
+    count("14 itens marcados")?;
+    if find(main, "import-status").is_none() { return Err("sem resumo em A".into()); }
+    let menu = find(main, "selection-export").and_then(|b| b.downcast::<gtk::MenuButton>().ok())
+        .ok_or("menu Exportar ausente")?;
+    menu.popup();
+    settle()?;
+    button("export-bib")?.emit_clicked();
+    settle()?;
+    let chooser = gtk::Window::list_toplevels().into_iter()
+        .filter_map(|w| w.downcast::<gtk::FileChooserDialog>().ok()).find(|w| w.is_visible())
+        .ok_or("seletor de destino ausente")?;
+    chooser.set_current_folder(Some(&gtk::gio::File::for_path(root))).map_err(|e| e.to_string())?;
+    chooser.set_current_name("antigo.bib");
+    settle()?;
+    let target = root.join("antigo.bib");
+    if chooser.file().and_then(|file| file.path()).as_ref() != Some(&target) {
+        return Err("destino de teste não selecionado".into());
+    }
+    app.use_library(second);
+    settle()?;
+    // A biblioteca anterior precisa estar disponível mesmo com o diálogo retido.
+    let reopened = mai_app::Library::open(dirs, config).map_err(|e| e.message())?;
+    chooser.response(gtk::ResponseType::Accept);
+    settle()?;
+    if chooser.is_visible() || target.exists() { return Err("destino antigo ainda ativo".into()); }
+    app.go(Screen::Library);
+    settle()?;
+    if find(main, "selection-bar").is_some() || find(main, "import-status").is_some()
+        || find(main, "book-1").is_none() {
+        return Err("biblioteca B sem item comum ou com seleção ou resumo de A".into());
+    }
+    exit.emit_clicked();
+    button("select-mode")?.emit_clicked();
+    all.emit_clicked();
+    settle()?;
+    count("Nenhum item marcado")?;
+    button("select-all")?.emit_clicked();
+    clear.emit_clicked();
+    settle()?;
+    count("1 item marcado")?;
+    capture(app.window(), &out.join("selecao-nova.png"))?;
+    button("cite-open")?.emit_clicked();
+    settle()?;
+    let citation = gtk::Window::list_toplevels().into_iter()
+        .filter_map(|w| w.downcast::<gtk::Window>().ok())
+        .find(|w| w.widget_name() == "cite-window" && w.is_visible())
+        .ok_or("janela de citação ausente")?;
+    let generate = find(citation.upcast_ref(), "cite-generate")
+        .and_then(|b| b.downcast::<gtk::Button>().ok()).ok_or("Gerar ausente")?;
+    app.use_library(reopened);
+    settle()?;
+    // A janela ociosa de B não segura a trava e o clique tardio não pede citações a A.
+    println!("Citação de B ainda visível ao reabrir o banco: {}", citation.is_visible());
+    let _available = mai_app::Library::open(&other, second_config).map_err(|e| e.message())?;
+    generate.emit_clicked();
+    if citation.is_visible() { return Err("Gerar ainda ativo após a troca".into()); }
+    settle()?;
+    app.go(Screen::Library);
+    settle()?;
+    if find(main, "selection-bar").is_some() { return Err("seleção reapareceu em A".into()); }
+    println!("PASS seleção na atualização, troca, eventos antigos, destino BibTeX, citação e reabertura");
+    Ok(())
+}
+
 fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
     let dirs = AppDirs {
@@ -387,6 +492,10 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
         Ok(())
     };
     shot("00-escolha-escuro")?;
+    if std::env::args().nth(2).as_deref() == Some("--sessions") {
+        resize(900, 700);
+        return session_shots(&app, &dirs, &root, out);
+    }
     if std::env::args().nth(2).as_deref() == Some("--book") {
         app.use_library(mai_app::Library::create(&dirs, dirs.default_db()).map_err(|e|e.message())?);
         resize(900, 700);

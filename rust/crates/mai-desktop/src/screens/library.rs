@@ -39,7 +39,7 @@ fn library_filter(app: &Rc<App>, snapshot: &Snapshot, current: &Filter) -> gtk::
     menu.update_property(&[gtk::accessible::Property::Label("Filtrar por status, tipo, estante ou etiqueta")]);
     menu.set_tooltip_text(Some("Pesquise por status, tipo, estante ou etiqueta"));
     menu.set_selected(choices.iter().position(|(f, _)| f == current).unwrap_or(0) as u32);
-    let weak = Rc::downgrade(app);
+    let weak = app.session();
     menu.connect_selected_notify(move |menu| {
         if let (Some(app), Some((wanted, _))) = (weak.upgrade(), choices.get(menu.selected() as usize)) {
             app.state.borrow_mut().filter = wanted.clone();
@@ -84,7 +84,7 @@ fn grid(app: &Rc<App>, books: Vec<&Book>, count: Option<SelectionBar>) -> gtk::W
     let strings: Vec<&str> = ids.iter().map(String::as_str).collect();
     let model = gtk::NoSelection::new(Some(gtk::StringList::new(&strings)));
     let factory = gtk::SignalListItemFactory::new();
-    let weak = Rc::downgrade(app);
+    let weak = app.session();
     factory.connect_bind(move |_, item| {
         let (Some(app), Some(item)) = (weak.upgrade(), item.downcast_ref::<gtk::ListItem>()) else {
             return;
@@ -121,7 +121,7 @@ fn grid(app: &Rc<App>, books: Vec<&Book>, count: Option<SelectionBar>) -> gtk::W
             mark.add_css_class("select-mark");
             mark.update_property(&[gtk::accessible::Property::Label(&format!("Marcar {}", book.title))]);
             mark.set_active(app.state.borrow().selection.contains(book.id));
-            let (weak, count, id) = (Rc::downgrade(&app), count.clone(), book.id);
+            let (weak, count, id) = (weak.clone(), count.clone(), book.id);
             mark.connect_toggled(move |mark| {
                 let Some(app) = weak.upgrade() else { return };
                 {
@@ -200,8 +200,9 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     top.append(&organize);
     let selecting = app.state.borrow().selection.is_active();
     let select = {
-        let app = Rc::clone(app);
+        let session = app.session();
         button(if selecting { "Sair da seleção" } else { "Selecionar" }, &["chip"], move || {
+            let Some(app) = session.upgrade() else { return };
             {
                 let mut state = app.state.borrow_mut();
                 if state.selection.is_active() {
@@ -242,7 +243,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     order_menu.set_widget_name("library-order");
     order_menu.update_property(&[gtk::accessible::Property::Label("Ordenar itens por")]);
     order_menu.set_selected(BookOrder::ALL.iter().position(|&choice| choice == order).unwrap_or_default() as u32);
-    let weak = Rc::downgrade(app);
+    let weak = app.session();
     order_menu.connect_selected_notify(move |menu| {
         if let (Some(app), Some(&choice)) = (weak.upgrade(), BookOrder::ALL.get(menu.selected() as usize)) {
             app.state.borrow_mut().book_order = choice;
@@ -326,8 +327,9 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> Selecti
         state.selection.len() - visible.iter().filter(|&&id| state.selection.contains(id)).count()
     };
     let all = {
-        let app = Rc::clone(app);
+        let session = app.session();
         button("Marcar todos", &["chip"], move || {
+            let Some(app) = session.upgrade() else { return };
             app.state.borrow_mut().selection.mark_all(visible.iter().copied());
             app.render();
         })
@@ -338,8 +340,9 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> Selecti
     let actions = hbox(8);
     bar.append(&actions);
     let clear = {
-        let app = Rc::clone(app);
+        let session = app.session();
         button("Limpar", &["chip"], move || {
+            let Some(app) = session.upgrade() else { return };
             app.state.borrow_mut().selection.clear();
             app.render();
         })
@@ -356,13 +359,15 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> Selecti
     export.set_widget_name("selection-export");
     actions.append(&export);
     let research = hbox(8);
-    let next = app.clone();
+    let session = app.session();
     research.append(&button("Fichamento…", &["chip"], move || {
+        let Some(next) = session.upgrade() else { return };
         let ids = next.state.borrow().selection.ids();
         super::evidence::matrix(&next, ids, String::new(), 0);
     }));
-    let next = app.clone();
+    let session = app.session();
     let cite = button("Citar…", &["chip"], move || {
+        let Some(next) = session.upgrade() else { return };
         let ids = next.state.borrow().selection.citation_order();
         super::citation::open(&next, ids);
     });
@@ -386,20 +391,20 @@ fn export_bib(app: &Rc<App>) {
         app.fail("Marque ao menos um item para exportar.".into());
         return;
     }
-    let Some(library) = app.library() else { return };
+    let session = app.session();
     let dialog = gtk::FileDialog::builder()
         .title("Exportar referências (.bib)")
         .accept_label("Exportar")
         .initial_name("referencias-mai.bib")
         .build();
-    let weak = Rc::downgrade(app);
     dialog.save(Some(app.window()), gio::Cancellable::NONE, move |picked| {
-        let (Some(app), Ok(file)) = (weak.upgrade(), picked) else { return };
+        let (Some((app, library)), Ok(file)) = (session.active(), picked) else { return };
         let Some(path) = file.path() else { return };
-        let handle = Rc::clone(&app);
         app.background(async move {
             let shown = path.display().to_string();
-            match gio::spawn_blocking(move || library.export_bibtex(&ids, &path)).await {
+            let result = gio::spawn_blocking(move || library.export_bibtex(&ids, &path)).await;
+            let Some(handle) = session.upgrade() else { return };
+            match result {
                 Ok(Ok(output)) => {
                     let entries = output.text.matches("\n@").count() + usize::from(output.text.starts_with('@'));
                     let mut detail = format!("{} em {shown}.", core::plural(entries, "referência", "referências"));

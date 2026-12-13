@@ -79,7 +79,7 @@ fn frame() -> gtk::Box {
     body
 }
 pub(super) fn edit(app: &Rc<App>, parent: &gtk::Window, target: Target, done: impl Fn() + 'static) {
-    let Some(lib) = app.library() else { return };
+    if app.library().is_none() { return; }
     let w = gtk::Window::builder()
         .title("Destaque e comentário")
         .transient_for(parent)
@@ -171,25 +171,25 @@ pub(super) fn edit(app: &Rc<App>, parent: &gtk::Window, target: Target, done: im
     color.connect_selected_notify(draft.listener());
     field.connect_selected_notify(draft.listener());
     buffer.connect_changed(draft.listener());
-    let a = app.clone();
+    let origin = app.session();
     let done = Rc::new(done);
     save.connect_clicked(move |_| {
         if !draft.begin() {
             return;
         }
-        if !a.library().is_some_and(|l| Arc::ptr_eq(&l, &lib)) {
+        let Some((a, lib)) = origin.active() else {
             draft.finish(false);
             error.set_text("O acervo mudou. Copie suas alterações antes de fechar.");
             return;
-        }
+        };
         let buffer = comment.buffer();
         let note = buffer
             .text(&buffer.start_iter(), &buffer.end_iter(), true)
             .to_string();
         let color = COLORS[color.selected() as usize];
         let field = FIELDS[field.selected() as usize];
-        let (lib, target, done, error) = (lib.clone(), target.clone(), done.clone(), error.clone());
-        let (draft, next, source) = (draft.clone(), a.clone(), lib.clone());
+        let (target, done, error) = (target.clone(), done.clone(), error.clone());
+        let (draft, session) = (draft.clone(), origin.clone());
         a.background(async move {
             let revised = match &target {
                 Target::Existing(old) => Some(old.id.clone()),
@@ -216,7 +216,7 @@ pub(super) fn edit(app: &Rc<App>, parent: &gtk::Window, target: Target, done: im
             let message = match result {
                 Ok(Ok(())) => {
                     draft.finish(true);
-                    if next.library().is_some_and(|l| Arc::ptr_eq(&l, &source)) {
+                    if let Some(next) = session.upgrade() {
                         if let Some(id) = revised {
                             update_color(&next, &id, Some(color));
                         }
@@ -249,14 +249,11 @@ pub(super) fn matrix_in(
 ) {
     let Some(lib) = app.library() else { return };
     let parent = parent.downgrade();
-    let a = app.clone();
+    let session = app.session();
     let (sources, filter) = (ids.clone(), term.clone());
     app.background(async move {
-        let source = lib.clone();
-        let result = gio::spawn_blocking(move || source.evidence_page(&sources, &filter, offset)).await;
-        if !a.library().is_some_and(|l| Arc::ptr_eq(&l, &lib)) {
-            return;
-        }
+        let result = gio::spawn_blocking(move || lib.evidence_page(&sources, &filter, offset)).await;
+        let Some(a) = session.upgrade() else { return };
         let (items, more) = match result {
             Ok(Ok(v)) => v,
             Ok(Err(e)) => return a.fail(e.message()),
@@ -301,12 +298,14 @@ pub(super) fn matrix_in(
             .build();
         bar.append(&search);
         let reopen = Rc::new({
-            let a = a.clone();
+            let origin = session.clone();
             let weak = w.downgrade();
             move |term: String, offset| {
                 if let Some(w) = weak.upgrade().filter(|w| w.is_visible()) {
                     w.close();
-                    matrix_in(&a, &parent, ids.clone(), term, offset)
+                    if let Some(a) = origin.upgrade() {
+                        matrix_in(&a, &parent, ids.clone(), term, offset)
+                    }
                 }
             }
         });
@@ -385,11 +384,13 @@ pub(super) fn matrix_in(
                 row.append(&note);
             }
             if item.linked {
-                let (a, weak, old) = (a.clone(), w.downgrade(), item.clone());
+                let (origin, weak, old) = (session.clone(), w.downgrade(), item.clone());
                 let open = button("Abrir no leitor", &["chip"], move || {
                     if let Some(w) = weak.upgrade() {
                         w.close();
-                        super::reader::follow(&a, old.clone())
+                        if let Some(a) = origin.upgrade() {
+                            super::reader::follow(&a, old.clone())
+                        }
                     }
                 });
                 open.set_tooltip_text(Some("Conferir o trecho no anexo e abrir no leitor"));
@@ -409,41 +410,39 @@ pub(super) fn matrix_in(
                 gtk::accessible::Property::Description("Editar, relacionar ou excluir este destaque"),
             ]);
             header.append(&menu);
-            let (next, weak, old, go, t) = (
-                a.clone(),
+            let (origin, weak, old, go, t) = (
+                session.clone(),
                 w.downgrade(),
                 item.clone(),
                 reopen.clone(),
                 term.clone(),
             );
             actions.append(&menu_entry(&popover, "matrix-edit", "Editar…", move || {
-                if let Some(w) = weak.upgrade() {
+                if let (Some(next), Some(w)) = (origin.upgrade(), weak.upgrade()) {
                     let (go, t) = (go.clone(), t.clone());
                     edit(&next, &w, Target::Existing(old.clone()), move || {
                         go(t.clone(), offset)
                     })
                 }
             }));
-            let (next, weak, source) = (a.clone(), w.downgrade(), item.clone());
+            let (origin, weak, source) = (session.clone(), w.downgrade(), item.clone());
             actions.append(&menu_entry(&popover, "matrix-link", "Relacionar…", move || {
-                if let Some(w) = weak.upgrade() {
+                if let (Some(next), Some(w)) = (origin.upgrade(), weak.upgrade()) {
                     super::graph::link(&next, &w, source.clone())
                 }
             }));
-            let (next, weak, go, t, lib) = (
-                a.clone(),
+            let (origin, weak, go, t) = (
+                session.clone(),
                 w.downgrade(),
                 reopen.clone(),
                 term.clone(),
-                lib.clone(),
             );
             actions.append(&menu_entry(&popover, "matrix-delete", "Excluir…", move || {
-                if let Some(w) = weak.upgrade() {
-                    let (next, go, t, lib, old) = (
-                        next.clone(),
+                if let Some(w) = weak.upgrade().filter(|_| origin.upgrade().is_some()) {
+                    let (session, go, t, old) = (
+                        origin.clone(),
                         go.clone(),
                         t.clone(),
-                        lib.clone(),
                         item.clone(),
                     );
                     gtk::AlertDialog::builder()
@@ -453,22 +452,16 @@ pub(super) fn matrix_in(
                         .default_button(0)
                         .build()
                         .choose(Some(&w), None::<&gio::Cancellable>, move |choice| {
-                            if choice != Ok(1)
-                                || !next.library().is_some_and(|l| Arc::ptr_eq(&lib, &l))
-                            {
-                                return;
-                            }
-                            let a = next.clone();
+                            if choice != Ok(1) { return; }
+                            let Some((next, lib)) = session.active() else { return };
                             next.background(async move {
-                                let (source, id) = (lib.clone(), old.id.clone());
-                                match gio::spawn_blocking(move || lib.revise_annotation(&old, None))
-                                    .await
-                                {
+                                let id = old.id.clone();
+                                let result = gio::spawn_blocking(move || lib.revise_annotation(&old, None)).await;
+                                let Some(a) = session.upgrade() else { return };
+                                match result {
                                     Ok(Ok(())) => {
-                                        if a.library().is_some_and(|l| Arc::ptr_eq(&l, &source)) {
-                                            update_color(&a, &id, None);
-                                            go(t, after_delete);
-                                        }
+                                        update_color(&a, &id, None);
+                                        go(t, after_delete);
                                     }
                                     Ok(Err(e)) => a.fail(e.message()),
                                     Err(_) => a.fail("Falha ao excluir.".into()),

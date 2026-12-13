@@ -68,6 +68,25 @@ pub(crate) struct Imports {
     pub results: Vec<ImportResult>,
 }
 
+/// Um controle antigo não mantém a trava do banco nem passa a atuar em outra abertura.
+#[derive(Clone)]
+pub(crate) struct LibrarySession {
+    app: std::rc::Weak<App>,
+    library: std::sync::Weak<Library>,
+}
+
+impl LibrarySession {
+    pub(crate) fn upgrade(&self) -> Option<Rc<App>> {
+        self.active().map(|(app, _)| app)
+    }
+
+    pub(crate) fn active(&self) -> Option<(Rc<App>, Arc<Library>)> {
+        let app = self.app.upgrade()?;
+        let active = app.library()?;
+        self.library.ptr_eq(&Arc::downgrade(&active)).then_some((app, active))
+    }
+}
+
 pub(crate) struct State {
     pub config: DesktopConfig,
     /// Configuração ilegível: nada é gravado nesta sessão.
@@ -405,6 +424,13 @@ impl App {
         self.state.borrow().library.clone()
     }
 
+    pub(crate) fn session(self: &Rc<Self>) -> LibrarySession {
+        LibrarySession {
+            app: Rc::downgrade(self),
+            library: self.library().as_ref().map(Arc::downgrade).unwrap_or_default(),
+        }
+    }
+
     pub(crate) fn dark(&self) -> bool {
         self.state.borrow().config.dark.unwrap_or(true)
     }
@@ -513,6 +539,40 @@ impl App {
         }
     }
 
+    /// Os IDs de edição só têm sentido na sessão em que foram escolhidos.
+    /// Chamar após as travas de importação e organização, nunca ao filtrar ou atualizar.
+    fn leave_library(&self, state: &mut State) {
+        self.load.borrow_mut().next();
+        self.detail_turn.borrow_mut().next();
+        self.search_turn.borrow_mut().next();
+        if let Some(run) = state.metadata.take() {
+            run.cancel();
+        }
+        state.bridge = None;
+        self.close_reader();
+        self.opener.borrow_mut().take();
+        state.library = None;
+        state.snapshot = None;
+        state.selection.stop();
+        state.imports = Imports::default();
+        state.quick = None;
+        state.research = None;
+        state.detail = None;
+        state.similar.clear();
+        state.book_tab = "geral".into();
+        state.found = None;
+        state.search.clear();
+        state.filter = Filter::All;
+        state.discover = Discover::default();
+        state.reading_statuses = Rc::default();
+        state.reading_progresses = Rc::default();
+        state.item_kinds = Rc::default();
+        state.organizations.clear();
+        state.review_pending = None;
+        state.organizer = OrganizerGate::Checking;
+        state.screen = Screen::Home;
+    }
+
     /// Abre ou cria fora da thread da interface e passa a usar o resultado.
     fn acquire(
         self: &Rc<Self>,
@@ -521,21 +581,15 @@ impl App {
     ) {
         {
             let mut state = self.state.borrow_mut();
-            if state.busy || state.imports.running {
+            if state.busy || state.imports.running || self.organizing.get() {
                 return;
             }
             state.busy = true;
             state.error = None;
             // A trava do acervo anterior é solta antes de abrir outro.
-            if let Some(run) = state.metadata.take() {
-                run.cancel();
-            }
-            state.bridge = None;
-            self.close_reader();
-            state.library = None;
-            state.snapshot = None;
-            state.detail = None;
+            self.leave_library(&mut state);
         }
+        self.search.set_text("");
         self.render();
         let app = Rc::clone(self);
         let dirs = self.environment.dirs.clone();
@@ -609,21 +663,16 @@ impl App {
     }
 
     pub fn use_library(self: &Rc<Self>, library: Library) {
-        self.drop_metadata();
         {
             let mut state = self.state.borrow_mut();
+            if state.busy || state.imports.running || self.organizing.get() {
+                return;
+            }
+            self.leave_library(&mut state);
             state.config.library = Some(library.config().clone());
-            state.bridge = None;
-            self.close_reader();
             state.library = Some(Arc::new(library));
             state.chooser = Chooser::default();
-            state.screen = Screen::Home;
-            state.filter = Filter::All;
-            state.discover = Discover::default();
-            state.found = None;
-            state.search.clear();
             state.error = None;
-            state.quick = None;
         }
         self.search.set_text("");
         self.save_config();
@@ -636,14 +685,11 @@ impl App {
     pub(crate) fn reconcile_organizer(self: &Rc<Self>) {
         let Some(library) = self.library() else { return };
         self.state.borrow_mut().organizer = OrganizerGate::Checking;
-        let which = Arc::as_ptr(&library) as usize;
-        let app = Rc::clone(self);
+        let session = self.session();
         self.background(async move {
             let outcome = gio::spawn_blocking(move || library.reconcile_on_open()).await;
             // O acervo pode ter sido trocado enquanto o reparo rodava.
-            if app.library().map(|current| Arc::as_ptr(&current) as usize) != Some(which) {
-                return;
-            }
+            let Some(app) = session.upgrade() else { return };
             app.state.borrow_mut().organizer = match outcome {
                 Ok(Ok(())) => OrganizerGate::Ready,
                 Ok(Err(mai_app::AppError::Reconcile(code))) => OrganizerGate::Blocked(code.to_owned()),
@@ -667,21 +713,16 @@ impl App {
     pub(crate) fn choose_again(self: &Rc<Self>, form: Option<LibraryConfig>) {
         {
             let mut state = self.state.borrow_mut();
-            if state.imports.running || self.organizing.get() {
+            if state.busy || state.imports.running || self.organizing.get() {
                 state.error = Some("Espere a importação ou a organização terminar para trocar de acervo.".into());
             } else {
-                if let Some(run) = state.metadata.take() {
-                    run.cancel();
-                }
-                state.bridge = None;
-                self.close_reader();
-                state.library = None;
-                state.snapshot = None;
-                state.detail = None;
+                self.leave_library(&mut state);
                 state.chooser = Chooser { focus_destination: form.is_some(), form, ..Chooser::default() };
                 state.error = None;
-                state.quick = None;
             }
+        }
+        if self.library().is_none() {
+            self.search.set_text("");
         }
         self.render();
     }
@@ -700,14 +741,14 @@ impl App {
                 let kinds = library.item_kinds()?;
                 let history = library.organization_history().unwrap_or_default();
                 let pending = library.review_pending().ok();
-                Ok::<_, mai_app::AppError>((snapshot, statuses, progresses, kinds, found, history, pending))
+                Ok::<_, mai_app::AppError>((snapshot, statuses, progresses, kinds, search, found, history, pending))
             })
             .await;
             if !app.load.borrow().is_current(ticket) {
                 return;
             }
             match read {
-                Ok(Ok((snapshot, statuses, progresses, kinds, found, history, pending))) => {
+                Ok(Ok((snapshot, statuses, progresses, kinds, search, found, history, pending))) => {
                     {
                         let mut state = app.state.borrow_mut();
                         state.selection.prune(snapshot.books.iter().map(|b| b.id));
@@ -717,7 +758,7 @@ impl App {
                         state.item_kinds = Rc::new(kinds);
                         state.organizations = history;
                         state.review_pending = pending;
-                        if !state.search.is_empty() && found.is_some() {
+                        if state.search == search {
                             state.found = found;
                         }
                     }
@@ -801,8 +842,8 @@ impl App {
     }
 
     fn run_search(self: &Rc<Self>, text: String) {
+        let Some(library) = self.library() else { return };
         let text = text.trim().to_string();
-        let ticket = self.search_turn.borrow_mut().next();
         {
             let mut state = self.state.borrow_mut();
             if state.search == text {
@@ -813,11 +854,11 @@ impl App {
                 state.found = None;
             }
         }
+        let ticket = self.search_turn.borrow_mut().next();
         if text.is_empty() {
             self.render();
             return;
         }
-        let Some(library) = self.library() else { return };
         let app = Rc::clone(self);
         self.background(async move {
             let found = gio::spawn_blocking(move || library.search(&text)).await;
@@ -887,7 +928,7 @@ impl App {
             .title("Adicionar arquivos (os originais ficam no lugar)")
             .filters(&filters)
             .build();
-        let weak = Rc::downgrade(self);
+        let weak = self.session();
         dialog.open_multiple(Some(&self.window), gio::Cancellable::NONE, move |chosen| {
             let (Some(app), Ok(list)) = (weak.upgrade(), chosen) else { return };
             let paths = (0..list.n_items())
@@ -1012,7 +1053,7 @@ impl App {
         line.set_hexpand(true);
         head.append(&line);
         if pending == 0 {
-            let weak = Rc::downgrade(self);
+            let weak = self.session();
             head.append(&widgets::button("Fechar", &[], move || {
                 if let Some(app) = weak.upgrade() {
                     app.state.borrow_mut().imports.results.clear();

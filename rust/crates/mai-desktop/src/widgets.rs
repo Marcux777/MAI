@@ -101,7 +101,7 @@ pub fn action_menu(app: &Rc<App>, title: &str, entries: &[(&str, &str, fn(&Rc<Ap
     let popover = gtk::Popover::new();
     let column = vbox(4);
     for &(name, text, action) in entries {
-        let app = Rc::downgrade(app);
+        let app = app.session();
         column.append(&menu_entry(&popover, name, text, move || {
             if let Some(app) = app.upgrade() {
                 action(&app);

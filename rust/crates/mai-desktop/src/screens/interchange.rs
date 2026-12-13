@@ -6,9 +6,9 @@ use crate::{
 use gtk::{gio, prelude::*};
 use gtk4 as gtk;
 use mai_app::interchange::FileFormat;
-use mai_app::{interchange::Preview, Library};
+use mai_app::interchange::Preview;
 use mai_core::interchange::Format;
-use std::{path::PathBuf, rc::Rc, sync::Arc};
+use std::{path::PathBuf, rc::Rc};
 
 const FORMATS: [(FileFormat, &str, &str); 5] = [
     (FileFormat::Text(Format::Csl), "CSL-JSON", "json"),
@@ -18,18 +18,14 @@ const FORMATS: [(FileFormat, &str, &str); 5] = [
     (FileFormat::Zotero, "Zotero RDF", "rdf"),
 ];
 
-fn current(app: &Rc<App>, library: &Arc<Library>) -> bool {
-    app.library().is_some_and(|lib| Arc::ptr_eq(&lib, library))
-}
-
 pub(super) fn choose(app: &Rc<App>, ids: Option<Vec<i64>>) {
     if ids.as_ref().is_some_and(Vec::is_empty) {
         app.fail("Marque ao menos um item para exportar.".into());
         return;
     }
-    let Some(lib) = app.library() else {
+    if app.library().is_none() {
         return;
-    };
+    }
     let export = ids.is_some();
     let title = if export {
         "Exportar referências"
@@ -66,16 +62,16 @@ pub(super) fn choose(app: &Rc<App>, ids: Option<Vec<i64>>) {
     let ids = Rc::new(ids);
     for choice in choices {
         let weak = dialog.downgrade();
-        let app = Rc::downgrade(app);
-        let (lib, ids) = (lib.clone(), ids.clone());
+        let app = app.session();
+        let ids = ids.clone();
         list.append(&button(choice.1, &[], move || {
             let (Some(app), Some(window)) = (app.upgrade(), weak.upgrade()) else {
                 return;
             };
             window.close();
-            let (lib, ids) = (lib.clone(), ids.as_ref().clone());
+            let ids = ids.as_ref().clone();
             if choice.0 == FileFormat::Web {
-                pick(&app, lib, None, title, (FileFormat::Web, "Captura MAI", "maiweb"));
+                pick(&app, None, title, (FileFormat::Web, "Captura MAI", "maiweb"));
             } else if choice.0 == FileFormat::Package {
                 let detail = if export {
                     "As notas privadas, estantes e cópias dos PDFs selecionados sairão do acervo. Escolha um nome novo para a pasta. Compartilhe somente com quem pode ler o material."
@@ -90,12 +86,11 @@ pub(super) fn choose(app: &Rc<App>, ids: Option<Vec<i64>>) {
                     .default_button(0)
                     .modal(true)
                     .build();
-                let next = app.clone();
+                let session = app.session();
                 confirm.choose(Some(app.window()), gio::Cancellable::NONE, move |reply| {
-                    if matches!(reply, Ok(1)) {
+                    if let (Some(next), Ok(1)) = (session.upgrade(), reply) {
                         pick(
                             &next,
-                            lib,
                             ids,
                             title,
                             (FileFormat::Package, "Pacote Zotero RDF", ""),
@@ -103,7 +98,7 @@ pub(super) fn choose(app: &Rc<App>, ids: Option<Vec<i64>>) {
                     }
                 });
             } else {
-                pick(&app, lib, ids, title, choice);
+                pick(&app, ids, title, choice);
             }
         }));
     }
@@ -122,18 +117,14 @@ pub(super) fn choose(app: &Rc<App>, ids: Option<Vec<i64>>) {
 
 fn pick(
     app: &Rc<App>,
-    lib: Arc<Library>,
     ids: Option<Vec<i64>>,
     title: &str,
     (format, name, ext): (FileFormat, &'static str, &str),
 ) {
-    if !current(&app, &lib) {
-        return;
-    }
     let file = gtk::FileDialog::builder()
         .title(format!("{title} · {name}"))
         .build();
-    let next = app.clone();
+    let session = app.session();
     if let Some(ids) = ids {
         let suggested = if format == FileFormat::Package {
             "pacote-mai".to_owned()
@@ -142,27 +133,18 @@ fn pick(
         };
         file.set_initial_name(Some(&suggested));
         file.save(Some(app.window()), gio::Cancellable::NONE, move |picked| {
-            let Ok(file) = picked else {
-                return;
-            };
+            let (Some((next, lib)), Ok(file)) = (session.active(), picked) else { return };
             let Some(path) = file.path() else {
                 next.fail("Escolha uma pasta local.".into());
                 return;
             };
-            if !current(&next, &lib) {
-                return;
-            }
-            let handle = next.clone();
             next.background(async move {
                 let count = ids.len();
                 let destination = path.display().to_string();
-                let source = lib.clone();
                 let result =
-                    gio::spawn_blocking(move || source.export_references(format, &ids, &path))
+                    gio::spawn_blocking(move || lib.export_references(format, &ids, &path))
                         .await;
-                if !current(&handle, &lib) {
-                    return;
-                }
+                let Some(handle) = session.upgrade() else { return };
                 match result {
                     Ok(Ok(notes)) if notes.is_empty() => {
                         let total = mai_desktop_core::plural(count, "referência", "referências");
@@ -192,16 +174,12 @@ fn pick(
         });
     } else {
         file.open(Some(app.window()), gio::Cancellable::NONE, move |picked| {
-            let Ok(file) = picked else {
-                return;
-            };
+            let (Some(next), Ok(file)) = (session.upgrade(), picked) else { return };
             let Some(path) = file.path() else {
                 next.fail("Escolha um arquivo local.".into());
                 return;
             };
-            if current(&next, &lib) {
-                preview(&next, format, path);
-            }
+            preview(&next, format, path);
         });
     }
 }
@@ -210,13 +188,10 @@ pub(crate) fn preview(app: &Rc<App>, format: FileFormat, path: PathBuf) {
     let Some(lib) = app.library() else {
         return;
     };
-    let next = app.clone();
+    let session = app.session();
     app.background(async move {
-        let source = lib.clone();
-        let result = gio::spawn_blocking(move || source.preview_references(format, &path)).await;
-        if !current(&next, &lib) {
-            return;
-        }
+        let result = gio::spawn_blocking(move || lib.preview_references(format, &path)).await;
+        let Some(next) = session.upgrade() else { return };
         match result {
             Ok(Ok(batch)) => {
                 let mut text = String::new();
@@ -236,7 +211,7 @@ pub(crate) fn preview(app: &Rc<App>, format: FileFormat, path: PathBuf) {
                     text.push('\n');
                 }
                 let total = batch.rows().len();
-                let confirm = (valid > 0).then_some((lib, batch));
+                let confirm = (valid > 0).then_some(batch);
                 report(
                     &next,
                     &format!("Prévia · {valid} de {total} para importar"),
@@ -250,7 +225,7 @@ pub(crate) fn preview(app: &Rc<App>, format: FileFormat, path: PathBuf) {
     });
 }
 
-fn report(app: &Rc<App>, title: &str, text: &str, confirm: Option<(Arc<Library>, Preview)>) {
+fn report(app: &Rc<App>, title: &str, text: &str, confirm: Option<Preview>) {
     let window = gtk::Window::builder()
         .title(title)
         .transient_for(app.window())
@@ -311,27 +286,22 @@ fn report(app: &Rc<App>, title: &str, text: &str, confirm: Option<(Arc<Library>,
             }
         },
     ));
-    if let Some((lib, batch)) = confirm {
+    if let Some(batch) = confirm {
         let pending = std::cell::RefCell::new(Some(batch));
         let weak = window.downgrade();
-        let app = Rc::downgrade(app);
+        let origin = app.session();
         let commit = button("Importar referências válidas", &["primary"], move || {
-            let (Some(window), Some(app), Some(batch)) =
-                (weak.upgrade(), app.upgrade(), pending.borrow_mut().take())
+            let (Some(window), Some(batch)) =
+                (weak.upgrade().filter(|w| w.is_visible()), pending.borrow_mut().take())
             else {
                 return;
             };
             window.close();
-            if !current(&app, &lib) {
-                app.fail("O acervo mudou. Refaça a prévia.".into());
-                return;
-            }
-            let (source, check, next) = (lib.clone(), lib.clone(), app.clone());
+            let Some((app, source)) = origin.active() else { return };
+            let session = origin.clone();
             app.background(async move {
                 let result = gio::spawn_blocking(move || source.import_references(batch)).await;
-                if !current(&next, &check) {
-                    return;
-                }
+                let Some(next) = session.upgrade() else { return };
                 match result {
                     Ok(Ok(rows)) => {
                         let mut text = String::new();
