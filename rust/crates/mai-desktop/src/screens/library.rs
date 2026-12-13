@@ -51,13 +51,26 @@ fn library_filter(app: &Rc<App>, snapshot: &Snapshot, current: &Filter) -> gtk::
 
 struct SelectionBar {
     count: gtk::Label,
+    outside: usize,
+    visible: usize,
+    all: gtk::Button,
     actions: gtk::Box,
+    research: gtk::Box,
+    limit: gtk::Label,
 }
 
 impl SelectionBar {
     fn update(&self, selection: &core::Selection) {
-        self.count.set_text(&selection.summary());
+        let mut summary = selection.summary();
+        if self.outside > 0 {
+            summary.push_str(&format!("\n{} fora do filtro", self.outside));
+        }
+        self.count.set_text(&summary);
+        self.all.set_sensitive(selection.len().saturating_sub(self.outside) < self.visible);
         self.actions.set_sensitive(!selection.is_empty());
+        let too_many = selection.len() > 50;
+        self.research.set_visible(!too_many);
+        self.limit.set_visible(too_many);
     }
 }
 
@@ -188,7 +201,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     let selecting = app.state.borrow().selection.is_active();
     let select = {
         let app = Rc::clone(app);
-        button(if selecting { "Concluir seleção" } else { "Selecionar" }, &["chip"], move || {
+        button(if selecting { "Sair da seleção" } else { "Selecionar" }, &["chip"], move || {
             {
                 let mut state = app.state.borrow_mut();
                 if state.selection.is_active() {
@@ -306,7 +319,12 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> Selecti
     count.set_wrap(false);
     count.set_width_chars(19);
     bar.append(&count);
-    let any_visible = !visible.is_empty();
+    // Entre duas renderizações só os itens visíveis podem mudar de marcação.
+    let total = visible.len();
+    let outside = {
+        let state = app.state.borrow();
+        state.selection.len() - visible.iter().filter(|&&id| state.selection.contains(id)).count()
+    };
     let all = {
         let app = Rc::clone(app);
         button("Marcar todos", &["chip"], move || {
@@ -316,7 +334,6 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> Selecti
     };
     all.set_widget_name("select-all");
     all.set_tooltip_text(Some("Marcar todos os resultados do filtro e da busca atuais"));
-    all.set_sensitive(any_visible);
     bar.append(&all);
     let actions = hbox(8);
     bar.append(&actions);
@@ -338,8 +355,9 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> Selecti
     ]);
     export.set_widget_name("selection-export");
     actions.append(&export);
+    let research = hbox(8);
     let next = app.clone();
-    actions.append(&button("Fichamento…", &["chip"], move || {
+    research.append(&button("Fichamento…", &["chip"], move || {
         let ids = next.state.borrow().selection.ids();
         super::evidence::matrix(&next, ids, String::new(), 0);
     }));
@@ -349,9 +367,14 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> Selecti
         super::citation::open(&next, ids);
     });
     cite.set_widget_name("cite-open");
-    actions.append(&cite);
+    research.append(&cite);
+    actions.append(&research);
+    let limit = label("Para citar ou fichar, marque até 50 itens.", &["muted", "small"]);
+    limit.set_wrap(false);
+    limit.set_widget_name("selection-limit");
+    actions.append(&limit);
     header.append(&bar);
-    let controls = SelectionBar { count, actions };
+    let controls = SelectionBar { count, outside, visible: total, all, actions, research, limit };
     controls.update(&app.state.borrow().selection);
     controls
 }
@@ -389,6 +412,7 @@ fn export_bib(app: &Rc<App>) {
                     gtk::AlertDialog::builder()
                         .message("Arquivo .bib gravado")
                         .detail(detail)
+                        .buttons(["Fechar"])
                         .modal(true)
                         .build()
                         .show(Some(handle.window()));
