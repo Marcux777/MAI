@@ -7,6 +7,7 @@ pub mod collections;
 pub mod csl;
 pub mod fts;
 pub mod fulltext;
+pub mod text_query;
 pub mod identify;
 pub mod organize;
 pub mod pool;

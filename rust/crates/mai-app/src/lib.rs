@@ -15,6 +15,7 @@ mod enrich;
 mod error;
 mod files;
 pub mod fulltext;
+pub mod text_query;
 mod import;
 mod library;
 pub mod mcp;

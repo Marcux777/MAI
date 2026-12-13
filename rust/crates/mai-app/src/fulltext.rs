@@ -20,7 +20,7 @@ impl Coverage {
         format!("{} de {} arquivos indexados · {} alterações detectadas · {} indexados agora · {} unidades de leitura · {} sem texto · {} pendentes · {} sem suporte · {} falhas",self.indexed,self.total,self.changed,self.refreshed,self.units,self.blank,self.pending,self.unsupported,self.errors.len())
     }
 }
-fn open(lib: &Library, s: &Source) -> Result<(File, String), &'static str> {
+pub(crate) fn open(lib: &Library, s: &Source) -> Result<(File, String), &'static str> {
     if s.drm || s.sha.len() != 64 {
         return Err("Protegido ou sem hash.");
     }
