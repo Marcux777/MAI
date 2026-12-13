@@ -370,3 +370,19 @@ CREATE TABLE IF NOT EXISTS saved_query (
   name TEXT PRIMARY KEY,
   filters TEXT NOT NULL CHECK(json_valid(filters))
 );
+
+CREATE TABLE IF NOT EXISTS reader_state (
+  file_id INTEGER PRIMARY KEY REFERENCES file(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL CHECK(position BETWEEN 1 AND 5000)
+);
+CREATE TABLE IF NOT EXISTS reader_mark (
+  file_id INTEGER NOT NULL REFERENCES reader_state(file_id) ON DELETE CASCADE,
+  unit INTEGER NOT NULL CHECK(unit BETWEEN 1 AND 5000),
+  PRIMARY KEY(file_id,unit)
+);
+CREATE TRIGGER IF NOT EXISTS trg_reader_identity AFTER UPDATE OF edition_id,sha256,drm,ext ON file
+WHEN NEW.edition_id IS NOT OLD.edition_id OR NEW.sha256 IS NOT OLD.sha256
+  OR NEW.drm IS NOT OLD.drm OR NEW.ext IS NOT OLD.ext
+BEGIN
+  DELETE FROM reader_state WHERE file_id=OLD.id;
+END;
