@@ -83,20 +83,21 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
     words.append(&label(&about.join(" · "), &["muted"]));
     let actions = hbox(10);
     let next = Rc::clone(app);
-    if let Some(file) = detail.files.iter().find(|file| readable(file)) {
+    let shortcut = if let Some(file) = detail.files.iter().find(|file| readable(file)) {
         let file_id = file.id;
         let read = button("Ler na MAI", &["primary"], move || {
             super::reader::open(&next, id, file_id, None)
         });
         read.set_tooltip_text(Some(&file.path));
         read.set_widget_name("reader-primary");
-        actions.append(&read);
+        read
     } else if let Some(file) = detail.files.first() {
         let file_id = file.id;
-        actions.append(&button("Abrir no sistema", &["primary"], move || next.open_file(file_id)));
+        button("Abrir no sistema", &["primary"], move || next.open_file(file_id))
     } else {
-        actions.append(&button("Anexar PDF…", &[], move || choose_pdf(&next, id, false, None)));
-    }
+        button("Anexar PDF…", &[], move || choose_pdf(&next, id, false, None))
+    };
+    actions.append(&shortcut);
     actions.append(&super::cover::menu(app, detail, book.cover_path.is_some()));
     // Mantém as posições das duas opções que a ficha já oferecia.
     const STATUSES: [ReadingStatus; 5] = [
@@ -217,9 +218,12 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         target
     } else { &tab };
     pages.set_visible_child_name(selected);
+    // A aba de arquivos já oferece a ação no anexo certo.
+    shortcut.set_visible(selected != "arquivo");
     let weak = Rc::downgrade(app);
     pages.connect_visible_child_name_notify(move |stack| {
         if let (Some(app), Some(name)) = (weak.upgrade(), stack.visible_child_name()) {
+            shortcut.set_visible(name.as_str() != "arquivo");
             app.state.borrow_mut().book_tab = name.to_string();
         }
     });
@@ -547,7 +551,7 @@ fn choose_pdf(app: &Rc<App>, edition: i64, link: bool, old: Option<mai_core::dom
             mai_app::AttachOutcome::Attached => Ok(()),
             mai_app::AttachOutcome::SameFile(Some(_)) => Err(mai_app::AppError::BookInput("Este PDF já está no acervo.")),
             mai_app::AttachOutcome::SameFile(None) => Err(mai_app::AppError::BookInput(
-                "Este PDF já tem uma cópia sem vínculo. Escolha a cópia do acervo para vinculá-la.",
+                "Este PDF foi desvinculado. Selecione o mesmo arquivo de antes. Use “Anexar PDF” para a cópia do acervo ou “Vincular PDF” para o original.",
             )),
         });
     });
@@ -555,9 +559,10 @@ fn choose_pdf(app: &Rc<App>, edition: i64, link: bool, old: Option<mai_core::dom
 
 fn confirm_unlink(app: &Rc<App>, edition: i64, file: mai_core::domain::FileRow) {
     let Some(library) = app.library() else { return };
+    let action = if file.origin.as_deref() == Some("linked") { "Vincular PDF" } else { "Anexar PDF" };
     let dialog = gtk::AlertDialog::builder()
         .message("Desvincular este arquivo da ficha?")
-        .detail(format!("O arquivo continuará em disco. Para usá-lo de novo, escolha o mesmo arquivo e a mesma modalidade.\n\n{}", file.path))
+        .detail(format!("O arquivo ficará no disco. Para usá-lo de novo, clique em “{action}” e selecione este arquivo.\n\n{}", file.path))
         .modal(true).buttons(["Cancelar", "Desvincular"]).cancel_button(0).default_button(0).build();
     let next = Rc::clone(app);
     app.background(async move {
@@ -567,6 +572,57 @@ fn confirm_unlink(app: &Rc<App>, edition: i64, file: mai_core::domain::FileRow) 
             next.write(move |library| library.unlink_file(edition, &file));
         }
     });
+}
+
+fn file_controls(app: &Rc<App>, edition: i64, file: &FileRow, pdf: bool) -> gtk::Box {
+    let controls = hbox(8);
+    let file_id = file.id;
+    let internal = readable(file);
+    if internal {
+        let session = app.session();
+        let read = button("Ler na MAI", &[], move || {
+            if let Some(app) = session.upgrade() {
+                super::reader::open(&app, edition, file_id, None);
+            }
+        });
+        read.set_widget_name("reader-open");
+        controls.append(&read);
+    }
+    let session = app.session();
+    let open = move || {
+        if let Some(app) = session.upgrade() {
+            app.open_file(file_id);
+        }
+    };
+    if !pdf {
+        controls.append(&button("Abrir no sistema", &[], open));
+        return controls;
+    }
+    let popover = gtk::Popover::new();
+    let actions = vbox(4);
+    if internal {
+        actions.append(&widgets::menu_entry(&popover, "file-open", "Abrir no sistema", open));
+    } else {
+        controls.append(&button("Abrir no sistema", &[], open));
+    }
+    let (session, old) = (app.session(), file.clone());
+    actions.append(&widgets::menu_entry(&popover, "file-replace", "Substituir PDF…", move || {
+        if let Some(app) = session.upgrade() {
+            choose_pdf(&app, edition, false, Some(old.clone()));
+        }
+    }));
+    let (session, old) = (app.session(), file.clone());
+    actions.append(&widgets::menu_entry(&popover, "file-unlink", "Desvincular…", move || {
+        if let Some(app) = session.upgrade() {
+            confirm_unlink(&app, edition, old.clone());
+        }
+    }));
+    popover.set_child(Some(&actions));
+    let menu = gtk::MenuButton::builder().label("Ações").popover(&popover).valign(gtk::Align::Center).build();
+    menu.set_widget_name("file-actions");
+    menu.update_property(&[gtk::accessible::Property::Label(&format!("Ações do arquivo {}", file.path))]);
+    controls.append(&menu);
+    controls
 }
 
 fn files(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
@@ -612,22 +668,7 @@ fn files(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
         }
         info.append(&label(&facts.join(" · "), &["muted", "small"]));
         row.append(&info);
-        let controls = hbox(8);
-        let (next, file_id) = (Rc::clone(app), file.id);
-        controls.append(&button("Abrir no sistema", &[], move || next.open_file(file_id)));
-        if readable(file) {
-            let next = app.clone();
-            let read = button("Ler na MAI", &[], move || super::reader::open(&next, edition, file_id, None));
-            read.set_widget_name("reader-open");
-            controls.append(&read);
-        }
-        if pdf_ids.contains(&file_id) {
-            let (next, old) = (Rc::clone(app), file.clone());
-            controls.append(&button("Substituir PDF…", &[], move || choose_pdf(&next, edition, false, Some(old.clone()))));
-            let (next, old) = (Rc::clone(app), file.clone());
-            controls.append(&button("Desvincular…", &[], move || confirm_unlink(&next, edition, old.clone())));
-        }
-        info.append(&controls);
+        info.append(&file_controls(app, edition, file, pdf_ids.contains(&file.id)));
         list.append(&row);
     }
     column.append(&list);
