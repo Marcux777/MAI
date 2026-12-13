@@ -31,15 +31,28 @@ pub fn link(
  SELECT a.id,?2,?4,?5 FROM annotation a JOIN active_edition e ON e.id=a.edition_id JOIN active_edition t ON t.id=?2
  WHERE a.edition_id=?1 AND a.id=?3 AND e.id<>t.id",params![source,target,note,kind,origin]).map(|n|n==1).map_err(storage)
 }
+pub const RELATIONS_PAGE: usize = 20;
+
 pub fn edges(c: &Connection, id: i64, offset: usize) -> Result<Vec<Edge>, PortError> {
+    read_edges(c, id, offset, RELATIONS_PAGE)
+}
+
+pub fn edge_page(c: &Connection, id: i64, offset: usize) -> Result<(Vec<Edge>, bool), PortError> {
+    let mut rows = read_edges(c, id, offset, RELATIONS_PAGE + 1)?;
+    let more = rows.len() > RELATIONS_PAGE;
+    rows.truncate(RELATIONS_PAGE);
+    Ok((rows, more))
+}
+
+fn read_edges(c: &Connection, id: i64, offset: usize, limit: usize) -> Result<Vec<Edge>, PortError> {
     let mut q=c.prepare("SELECT a.edition_id,r.target,r.kind,r.origin,substr(coalesce(e.title,w.title),1,300),a.id,a.unit,a.quote,a.field,a.analyst,a.creator
  FROM citation_edge r JOIN annotation a ON a.id=r.note_id
  JOIN active_edition e ON e.id=CASE WHEN a.edition_id=?1 THEN r.target ELSE a.edition_id END
  JOIN work w ON w.id=e.work_id
  WHERE (a.edition_id=?1 OR r.target=?1) AND EXISTS(SELECT 1 FROM active_edition WHERE id=?1)
- ORDER BY a.edition_id,r.target,r.kind,r.note_id LIMIT 20 OFFSET ?2").map_err(storage)?;
+ ORDER BY a.edition_id,r.target,r.kind,r.note_id LIMIT ?3 OFFSET ?2").map_err(storage)?;
     let rows = q
-        .query_map(params![id, offset], |r| {
+        .query_map(params![id, offset, limit], |r| {
             Ok(Edge {
                 source: r.get(0)?,
                 target: r.get(1)?,

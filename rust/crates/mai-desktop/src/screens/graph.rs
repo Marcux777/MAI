@@ -4,7 +4,7 @@ use crate::{
 };
 use gtk::{gio, prelude::*};
 use gtk4 as gtk;
-use mai_app::{annotations::Annotation, graph::KINDS};
+use mai_app::{annotations::Annotation, graph::{KINDS, RELATIONS_PAGE}};
 use std::{rc::Rc, sync::Arc};
 fn dialog(parent: &gtk::Window, title: &str) -> (gtk::Window, gtk::Box) {
     let w = gtk::Window::builder()
@@ -153,13 +153,13 @@ fn open_in(app: &Rc<App>, parent: &gtk::Window, id: i64, offset: usize) {
     app.background(async move {
         let source = lib.clone();
         let result = gio::spawn_blocking(move || {
-            Ok::<_, mai_app::AppError>((source.detail(id)?.title, source.relations(id, offset)?))
+            Ok::<_, mai_app::AppError>((source.detail(id)?.title, source.relation_page(id, offset)?))
         })
         .await;
         if !a.library().is_some_and(|v| Arc::ptr_eq(&v, &lib)) {
             return;
         }
-        let (title, edges) = match result {
+        let (title, (edges, more)) = match result {
             Ok(Ok(data)) => data,
             Ok(Err(e)) => return a.fail(e.message()),
             Err(_) => return a.fail("Falha ao abrir relações.".into()),
@@ -167,20 +167,23 @@ fn open_in(app: &Rc<App>, parent: &gtk::Window, id: i64, offset: usize) {
         let Some(parent) = parent.upgrade().filter(|w| w.is_visible()) else {
             return;
         };
+        if offset > 0 && edges.is_empty() {
+            return open_in(&a, &parent, id, 0);
+        }
         let (w, body) = dialog(&parent, "Referências e relações locais");
         w.set_widget_name("graph-window");
-        w.set_default_height(500);
         body.append(&label(&title, &["strong"]));
-        body.append(&label(
-            "Relações registradas a partir de destaques no fichamento.",
-            &["muted"],
-        ));
+        if edges.is_empty() {
+            body.append(&label(
+                "Ainda não há relações para esta obra. No fichamento, abra Ações em um destaque e escolha Relacionar.",
+                &["muted"],
+            ));
+        } else {
+            w.set_default_height(500);
+            body.append(&label("Relações registradas no fichamento.", &["muted"]));
+        }
         let rows = vbox(12);
         rows.set_margin_end(10);
-        let count = edges.len();
-        if edges.is_empty() {
-            rows.append(&label("Nenhuma relação nesta página.", &[]))
-        }
         for edge in edges {
             let outgoing = edge.source == id;
             let dest = if outgoing { edge.target } else { edge.source };
@@ -229,13 +232,17 @@ fn open_in(app: &Rc<App>, parent: &gtk::Window, id: i64, offset: usize) {
             rows.append(&line);
             rows.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         }
-        body.append(
-            &gtk::ScrolledWindow::builder()
-                .vexpand(true)
-                .hscrollbar_policy(gtk::PolicyType::Never)
-                .child(&rows)
-                .build(),
-        );
+        if rows.first_child().is_some() {
+            body.append(
+                &gtk::ScrolledWindow::builder()
+                    .vexpand(true)
+                    .hscrollbar_policy(gtk::PolicyType::Never)
+                    .child(&rows)
+                    .build(),
+            );
+            rows.set_focusable(true);
+            rows.grab_focus();
+        }
         let nav = hbox(8);
         let (weak, next) = (w.downgrade(), a.clone());
         let related = button("Trabalhos semelhantes…", &[], move || {
@@ -245,9 +252,12 @@ fn open_in(app: &Rc<App>, parent: &gtk::Window, id: i64, offset: usize) {
         });
         related.set_widget_name("similar-open");
         nav.append(&related);
+        if more || offset > 0 {
+            nav.append(&crate::widgets::tag(&format!("Página {}", 1 + offset / RELATIONS_PAGE), &["muted"]));
+        }
         for (name, visible, start) in [
-            ("Anterior", offset > 0, offset.saturating_sub(20)),
-            ("Próxima", count == 20, offset + 20),
+            ("Anterior", offset > 0, offset.saturating_sub(RELATIONS_PAGE)),
+            ("Próxima", more, offset + RELATIONS_PAGE),
         ] {
             if visible {
                 let (weak, a, parent) = (w.downgrade(), a.clone(), parent.clone());
@@ -260,8 +270,6 @@ fn open_in(app: &Rc<App>, parent: &gtk::Window, id: i64, offset: usize) {
             }
         }
         body.append(&nav);
-        rows.set_focusable(true);
-        rows.grab_focus();
         w.present();
     });
 }

@@ -1,5 +1,5 @@
 use crate::{AppError, Library};
-pub use mai_db::graph::Edge;
+pub use mai_db::graph::{Edge, RELATIONS_PAGE};
 pub const KINDS: [&str; 5] = ["cita", "contesta", "usa", "melhora", "reproduz"];
 impl Library {
     pub fn similar(&self, id: i64) -> Result<mai_core::similarity::Results, AppError> {
@@ -40,10 +40,20 @@ impl Library {
         }
         Ok(())
     }
-    pub fn relations(&self, id: i64, offset: usize) -> Result<Vec<Edge>, AppError> {
+    fn validate_relations(&self, id: i64, offset: usize) -> Result<(), AppError> {
         if offset > i64::MAX as usize || !self.active(id)? {
             return Err(AppError::NotFound);
         }
+        Ok(())
+    }
+    pub fn relation_page(&self, id: i64, offset: usize) -> Result<(Vec<Edge>, bool), AppError> {
+        self.validate_relations(id, offset)?;
+        self.pool()
+            .read(|c| mai_db::graph::edge_page(c, id, offset))
+            .map_err(Into::into)
+    }
+    pub fn relations(&self, id: i64, offset: usize) -> Result<Vec<Edge>, AppError> {
+        self.validate_relations(id, offset)?;
         self.pool()
             .read(|c| mai_db::graph::edges(c, id, offset))
             .map_err(Into::into)
@@ -118,8 +128,29 @@ mod tests {
             .write_immediate(|c| mai_db::books::merge_editions_tx(c, other, to))
             .unwrap();
         assert_eq!(lib.relations(from, 0).unwrap()[0].target, other);
+        // Uma página cheia só tem continuação se houver mais um vínculo ativo.
+        for i in 0..RELATIONS_PAGE {
+            let target = lib.register_book(crate::BookDraft {
+                title: format!("Referência {i}"),
+                ..Default::default()
+            }).unwrap();
+            link(from, target).unwrap();
+        }
+        let (first, more) = lib.relation_page(from, 0).unwrap();
+        assert!(more);
+        assert_eq!(first.len(), RELATIONS_PAGE);
+        assert_eq!(lib.relations(from, 0).unwrap().len(), RELATIONS_PAGE);
+        let (last, more) = lib.relation_page(from, RELATIONS_PAGE).unwrap();
+        assert!(!more);
+        assert_eq!(last.len(), 1);
+        assert_eq!(lib.relation_page(last[0].target, 0).unwrap().0[0].source, from);
+        lib.discard(last[0].target).unwrap();
+        let (page, more) = lib.relation_page(from, 0).unwrap();
+        assert!(!more);
+        assert_eq!(page.len(), RELATIONS_PAGE);
         let note = lib.evidence(&[from], "", 0).unwrap().remove(0);
         lib.revise_annotation(&note, None).unwrap();
         assert!(lib.relations(other, 0).unwrap().is_empty());
+        assert!(lib.relation_page(from, 0).unwrap().0.is_empty());
     }
 }
