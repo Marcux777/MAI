@@ -65,3 +65,4 @@ pub use work_import::{
     find_europe_pmc_pdf, find_open_pdf, lookup_work, open_download, parse_work, AttachOutcome, PdfFetcher, PdfSource,
     RegisterOutcome, WorkMatch,
 };
+pub mod citation;
