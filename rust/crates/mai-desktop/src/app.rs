@@ -97,6 +97,7 @@ pub(crate) struct State {
     pub online_lookups: bool,
     pub preferences: mai_app::Preferences,
     pub saving_preferences: bool,
+    pub(crate) bib_dialogs: gio::Cancellable,
     bridge: Option<mai_app::mcp::DesktopBridge>,
     pub library: Option<Arc<Library>>,
     pub snapshot: Option<Rc<Snapshot>>,
@@ -299,6 +300,7 @@ impl App {
                 online_lookups,
                 preferences,
                 saving_preferences: false,
+                bib_dialogs: gio::Cancellable::new(),
                 bridge: None,
                 library: None,
                 snapshot: None,
@@ -617,6 +619,9 @@ impl App {
         if let Some(run) = state.metadata.take() {
             run.cancel();
         }
+        // A troca de acervo também encerra seletores de destino ainda abertos.
+        let pending = std::mem::replace(&mut state.bib_dialogs, gio::Cancellable::new());
+        pending.cancel();
         state.bridge = None;
         self.close_reader();
         self.opener.borrow_mut().take();

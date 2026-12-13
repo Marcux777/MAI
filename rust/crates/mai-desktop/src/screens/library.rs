@@ -397,8 +397,10 @@ fn export_bib(app: &Rc<App>) {
         .accept_label(app.tr("Exportar", "Export"))
         .initial_name("referencias-mai.bib")
         .build();
-    dialog.save(Some(app.window()), gio::Cancellable::NONE, move |picked| {
-        let (Some((app, library)), Ok(file)) = (session.active(), picked) else { return };
+    let cancel = app.state.borrow().bib_dialogs.clone();
+    dialog.save(Some(app.window()), Some(&cancel), move |picked| {
+        let Ok(file) = picked else { return };
+        let Some((app, library)) = session.active() else { return };
         let Some(path) = file.path() else { return };
         app.background(async move {
             let shown = path.display().to_string();
