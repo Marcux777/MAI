@@ -1,6 +1,6 @@
 use crate::{
     app::App,
-    widgets::{button, hbox, label, vbox},
+    widgets::{button, close_on_escape, hbox, label, vbox},
 };
 use gtk::{gio, prelude::*};
 use gtk4 as gtk;
@@ -51,7 +51,7 @@ fn frame() -> gtk::Box {
     body.set_margin_end(20);
     body
 }
-fn confirm(app: &Rc<App>, lib: Arc<Library>, title: &str, action: Action) {
+fn confirm(app: &Rc<App>, lib: Arc<Library>, title: &str, action: Action, list: Option<&gtk::Window>) {
     let permanent = matches!(action, Action::Purge(_));
     let w = gtk::Window::builder()
         .title(if permanent {
@@ -59,24 +59,36 @@ fn confirm(app: &Rc<App>, lib: Arc<Library>, title: &str, action: Action) {
         } else {
             "Mover para a lixeira?"
         })
-        .transient_for(app.window())
+        .transient_for(list.unwrap_or_else(|| app.window()))
         .modal(true)
         .destroy_with_parent(true)
         .default_width(480)
         .build();
     w.set_widget_name("trash-confirm");
+    w.add_css_class("mai");
+    close_on_escape(&w);
     let body = frame();
     body.append(&label(title, &["strong"]));
-    body.append(&label(if permanent{"Remove a referência, notas, destaques e histórico de leitura do banco atual. Os arquivos em disco e backups anteriores permanecem. A lixeira não poderá restaurar esta edição."}else{"A edição sairá da biblioteca ativa. Você pode restaurá-la com seus anexos e notas pela lixeira. Os arquivos permanecem no disco."},&[]));
+    let detail = if permanent {
+        "A MAI vai apagar a referência, as notas, os destaques e o histórico de leitura desta edição. \
+         Os arquivos em disco e as cópias de segurança permanecem. Você não poderá desfazer pela lixeira."
+    } else {
+        "Você pode restaurar esta edição com seus anexos e notas pela lixeira. Os arquivos ficam no disco."
+    };
+    body.append(&label(detail, &[]));
     let actions = hbox(10);
+    actions.set_halign(gtk::Align::End);
     let weak = w.downgrade();
-    actions.append(&button("Cancelar", &[], move || {
+    let cancel = button("Cancelar", &[], move || {
         if let Some(w) = weak.upgrade() {
             w.close()
         }
-    }));
+    });
+    cancel.set_widget_name("trash-cancel");
+    actions.append(&cancel);
     let a = app.clone();
     let weak = w.downgrade();
+    let list = list.map(|w| w.downgrade());
     let accept = button(
         if permanent {
             "Excluir definitivamente"
@@ -87,6 +99,9 @@ fn confirm(app: &Rc<App>, lib: Arc<Library>, title: &str, action: Action) {
         move || {
             if let Some(w) = weak.upgrade() {
                 w.close();
+                if let Some(list) = list.as_ref().and_then(|w| w.upgrade()) {
+                    list.close();
+                }
                 perform(&a, lib.clone(), action.clone())
             }
         },
@@ -95,6 +110,7 @@ fn confirm(app: &Rc<App>, lib: Arc<Library>, title: &str, action: Action) {
     actions.append(&accept);
     body.append(&actions);
     w.set_child(Some(&body));
+    cancel.grab_focus();
     w.present();
 }
 pub(super) fn discard(app: &Rc<App>, id: i64) {
@@ -109,7 +125,7 @@ pub(super) fn discard(app: &Rc<App>, id: i64) {
     else {
         return;
     };
-    confirm(app, lib, &format!("{title} · #{id}"), Action::Discard(id))
+    confirm(app, lib, &format!("{title} · #{id}"), Action::Discard(id), None)
 }
 pub(super) fn open(app: &Rc<App>) {
     let Some(lib) = app.library() else { return };
@@ -134,6 +150,8 @@ pub(super) fn open(app: &Rc<App>) {
             .default_height(440)
             .build();
         w.set_widget_name("trash-window");
+        w.add_css_class("mai");
+        close_on_escape(&w);
         let body = frame();
         if entries.is_empty() {
             body.append(&label("A lixeira está vazia.", &["muted"]))
@@ -156,8 +174,7 @@ pub(super) fn open(app: &Rc<App>) {
             let (next, weak, source) = (a.clone(), w.downgrade(), lib.clone());
             let purge = button("Excluir…", &[], move || {
                 if let Some(w) = weak.upgrade() {
-                    w.close();
-                    confirm(&next, source.clone(), &title, Action::Purge(item.clone()))
+                    confirm(&next, source.clone(), &title, Action::Purge(item.clone()), Some(&w))
                 }
             });
             purge.set_widget_name("trash-purge");

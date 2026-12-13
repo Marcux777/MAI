@@ -1072,11 +1072,26 @@ fn trash_shots(app:&std::rc::Rc<App>,id:i64,out:&Path)->Result<(),String>{
     for purge in [false,true]{
         app.go(Screen::Book(id));settle()?;
         click(app.window(),"trash-discard")?;
-        click(&window("trash-confirm")?,"trash-accept")?;
+        let confirm=window("trash-confirm")?;
+        let cancel_focused=|dialog:&gtk::Window|gtk::prelude::GtkWindowExt::focus(dialog)
+            .is_some_and(|control|control.widget_name()=="trash-cancel");
+        if !cancel_focused(&confirm){return Err("mover não inicia com foco em Cancelar".into())}
+        click(&confirm,"trash-accept")?;
         click(app.window(),"trash-open")?;
         let bin=window("trash-window")?;
         if !purge{capture(&bin,&out.join("lixeira.png"))?;click(&bin,"trash-restore")?}
-        else{click(&bin,"trash-purge")?;let dialog=window("trash-confirm")?;capture(&dialog,&out.join("excluir.png"))?;click(&dialog,"trash-accept")?}
+        else{
+            click(&bin,"trash-purge")?;
+            let dialog=window("trash-confirm")?;
+            if !cancel_focused(&dialog){return Err("excluir não inicia com foco em Cancelar".into())}
+            click(&dialog,"trash-cancel")?;
+            if dialog.is_visible() || !bin.is_visible(){return Err("cancelar não voltou à lixeira".into())}
+            click(&bin,"trash-purge")?;
+            let dialog=window("trash-confirm")?;
+            capture(&dialog,&out.join("excluir.png"))?;
+            click(&dialog,"trash-accept")?;
+            if bin.is_visible(){return Err("lista anterior ainda aberta".into())}
+        }
     }
     click(app.window(),"trash-open")?;
     let bin=window("trash-window")?;
