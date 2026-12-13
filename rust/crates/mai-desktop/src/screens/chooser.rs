@@ -14,12 +14,14 @@ use crate::widgets::{button, classed, hbox, label, page_title, panel, vbox};
 
 pub(crate) fn build(app: &Rc<App>) -> gtk::Widget {
     let column = vbox(20);
-    column.append(&page_title(
-        "Seu acervo",
-        "Sua biblioteca é um arquivo no seu computador. Escolha qual usar; nenhum vem marcado.",
-    ));
-    upgrade_offer(app, &column);
     let form = app.state.borrow().chooser.form.clone();
+    if form.is_none() {
+        column.append(&page_title(
+            "Seu acervo",
+            "Escolha o acervo que deseja abrir neste computador.",
+        ));
+    }
+    upgrade_offer(app, &column);
     match form {
         Some(config) => column.append(&folders(app, config)),
         None => column.append(&choices(app)),
@@ -38,6 +40,7 @@ fn ask_folders(app: &Rc<App>, db_path: PathBuf) {
     };
     {
         let mut state = app.state.borrow_mut();
+        state.chooser.focus_destination = false;
         state.chooser.form = Some(config);
         // Outro acervo escolhido: a oferta de atualização do anterior não vale mais.
         if state.chooser.upgrade_needed.as_ref().is_some_and(|old| old.db_path != db_path) {
@@ -180,6 +183,7 @@ fn field(grid: &gtk::Box, title: &str, help: &str, value: &str) -> gtk::Entry {
     block.append(&label(title, &["strong"]));
     block.append(&label(help, &["muted", "small"]));
     let entry = gtk::Entry::new();
+    entry.update_property(&[gtk::accessible::Property::Label(title), gtk::accessible::Property::Description(help)]);
     entry.set_text(value);
     block.append(&entry);
     grid.append(&block);
@@ -224,10 +228,13 @@ fn folders(app: &Rc<App>, config: LibraryConfig) -> gtk::Box {
     );
     let libraries = field(
         &column,
-        "Pastas organizadas (opcional)",
-        "Destinos usados pelo organizador.",
+        "Pastas de destino do organizador (opcional)",
+        "Separe os caminhos com ponto e vírgula.",
         &join(&config.library_dirs),
     );
+    if app.state.borrow().chooser.focus_destination {
+        libraries.connect_map(|entry| { entry.grab_focus(); });
+    }
     let actions = hbox(10);
     let open = {
         let (app, db_path) = (Rc::clone(app), config.db_path.clone());
@@ -247,7 +254,12 @@ fn folders(app: &Rc<App>, config: LibraryConfig) -> gtk::Box {
     let back = {
         let app = Rc::clone(app);
         button("Voltar", &[], move || {
-            app.state.borrow_mut().chooser.form = None;
+            {
+                let mut state = app.state.borrow_mut();
+                state.chooser.form = None;
+                state.chooser.focus_destination = false;
+                state.error = None;
+            }
             app.render();
         })
     };

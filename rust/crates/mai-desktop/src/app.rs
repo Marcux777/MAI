@@ -44,6 +44,8 @@ pub struct Environment {
 pub(crate) struct Chooser {
     /// Acervo cujas pastas o usuário está conferindo.
     pub form: Option<LibraryConfig>,
+    /// O atalho do organizador leva direto ao campo de destino.
+    pub focus_destination: bool,
     /// A última abertura parou porque o acervo precisa da atualização de estrutura.
     pub upgrade_needed: Option<LibraryConfig>,
 }
@@ -591,7 +593,7 @@ impl App {
                         mai_app::suggest_folders(&app.environment.dirs, &db_path, &app.environment.lookup);
                     {
                         let mut state = app.state.borrow_mut();
-                        state.chooser = Chooser { form: Some(config), upgrade_needed: None };
+                        state.chooser = Chooser { form: Some(config), ..Chooser::default() };
                         state.error = None;
                     }
                     app.render();
@@ -661,8 +663,8 @@ impl App {
         });
     }
 
-    /// Fecha o acervo atual e volta à tela de escolha.
-    pub(crate) fn choose_again(self: &Rc<Self>) {
+    /// Fecha o acervo e mostra a escolha ou a conferência das pastas do acervo atual.
+    pub(crate) fn choose_again(self: &Rc<Self>, form: Option<LibraryConfig>) {
         {
             let mut state = self.state.borrow_mut();
             if state.imports.running || self.organizing.get() {
@@ -676,7 +678,7 @@ impl App {
                 state.library = None;
                 state.snapshot = None;
                 state.detail = None;
-                state.chooser = Chooser::default();
+                state.chooser = Chooser { focus_destination: form.is_some(), form, ..Chooser::default() };
                 state.error = None;
                 state.quick = None;
             }

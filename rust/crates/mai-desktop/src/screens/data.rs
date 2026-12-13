@@ -81,7 +81,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     let actions = hbox(10);
     let change = {
         let app = Rc::clone(app);
-        button("Trocar de acervo ou ajustar pastas", &[], move || app.choose_again())
+        button("Trocar de acervo ou ajustar pastas", &[], move || app.choose_again(None))
     };
     actions.append(&change);
     if let Some(folder) = snapshot.db_path.parent().map(std::path::Path::to_path_buf) {
@@ -149,9 +149,14 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     column.append(&widgets::columns(20, &[import.upcast_ref(), tasks.upcast_ref()]));
 
     let organize = panel("Organizador de arquivos");
-    organize.append(&label("Veja os nomes e destinos sugeridos para os ebooks do acervo, sem mover nada.", &["muted"]));
+    let (hint, caption) = if app.library().is_some_and(|lib| lib.config().library_dirs.is_empty()) {
+        ("Indique uma pasta de destino para ver a prévia da organização.", "Configurar pastas deste acervo…")
+    } else {
+        ("Confira os nomes e destinos sugeridos antes de mover os arquivos.", "Ver prévia")
+    };
+    organize.append(&label(hint, &["muted"]));
     let handle = Rc::clone(app);
-    let preview = button("Ver prévia", &["primary"], move || super::organize_preview::open(&handle));
+    let preview = button(caption, &["primary"], move || super::organize_preview::open(&handle));
     preview.set_widget_name("open-organize-preview");
     preview.set_halign(gtk::Align::Start);
     organize.append(&preview);
