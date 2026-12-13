@@ -85,6 +85,19 @@ impl SearchGate for EveryProvider {
 }
 
 
+// A cópia gerenciada recebe um UUID. O título deve vir do nome escolhido na origem.
+struct TextTitle<'a>(&'a Path);
+
+impl FileExtractor for TextTitle<'_> {
+    fn extract(&self, _: &str) -> Result<mai_core::domain::ExtractedMetadata, PortError> {
+        Ok(mai_core::domain::ExtractedMetadata {
+            title: self.0.file_stem().and_then(|s| s.to_str()).map(str::to_owned),
+            authors: Vec::new(), identifiers: Vec::new(), language: None,
+            year: None, pages: None, format: None, drm: false,
+        })
+    }
+}
+
 impl Library {
     /// Antes da primeira importação: repara organizações interrompidas e trava a pasta de importação.
     /// Um erro bloqueia a importação e é tentado de novo na próxima.
@@ -175,6 +188,8 @@ impl Library {
         staged.publish(&final_name).map_err(|e| failed(e.sanitized_code()))?;
 
         let target = self.config.uploads_dir.join(&final_name);
+        let title = TextTitle(source);
+        let extractor = if local_text { &title as &dyn FileExtractor } else { extractor };
         let providers = if local_text { &[][..] } else { providers };
         let outcome = ingest_file_searching_blocking(
             self.pool(),
@@ -233,5 +248,6 @@ fn local_text_files_stay_out_of_automatic_online_jobs() {
         assert_eq!(library.import_file(&path, &local_extractor(), &[]).status, ImportStatus::Added);
     }
     assert_eq!(library.snapshot().unwrap().books.len(), 2);
+    assert!(library.snapshot().unwrap().books.iter().all(|b| b.title == "documento"));
     assert!(library.pending_metadata().unwrap().is_empty());
 }
