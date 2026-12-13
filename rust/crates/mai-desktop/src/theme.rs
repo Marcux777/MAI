@@ -145,12 +145,16 @@ progressbar progress { min-height: 8px; margin: 0; background: @gilt; border: no
 .plank.thin { min-height: 10px; }
 .cover { border-radius: 2px 5px 5px 2px; border-left: 8px solid rgba(0,0,0,.3); box-shadow: inset 0 3px alpha(@gilt, .45), inset 0 -3px alpha(@gilt, .45), 0 8px 18px rgba(0,0,0,.4); }
 .cover-title { color: #f6ead0; font-family: 'EB Garamond', 'Libre Baskerville', 'Noto Serif', Georgia, serif; font-weight: 700; font-size: 15px; }
-.cover-author { color: #f6ead0; font-size: 10px; }
+.cover-author { color: #f6ead0; font-size: 11px; }
 .cover-text { padding: 12px; }
+.cover-text.compact { padding: 12px 8px; }
+.cover-text.compact .cover-title { font-size: 14px; }
 .c0 { background: #6b1e1e; } .c1 { background: #7a3b1c; } .c2 { background: #23344d; } .c3 { background: #5c1f2e; }
 .c4 { background: #2f4a3a; } .c5 { background: #3d4447; } .c6 { background: #4a2b3f; } .c7 { background: #2b2a28; }
 .c8 { background: #7d2a20; } .c9 { background: #3f4a2a; } .c10 { background: #6e5228; } .c11 { background: #2a3550; }
 gridview > child { padding: 10px; background: transparent; }
+/* A margem do tema em cada caixa aninhada da grade aperta as capas e afasta a legenda. */
+gridview#full-shelf > child box { margin: 0; }
 gridview > child:focus-visible { outline: 3px solid @focus; border-radius: 10px; }
 separator { background: @line; min-height: 1px; margin: 4px 0; }
 stackswitcher { border-bottom: 2px solid @line; }

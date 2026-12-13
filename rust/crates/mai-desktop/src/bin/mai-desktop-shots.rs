@@ -459,6 +459,21 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
         app.go(screen);
         shot(&format!("{name}-900px-escuro"))?;
     }
+    // Margens do tema nas caixas aninhadas da grade já estreitaram títulos e afastaram legendas.
+    resize(900, 700);
+    app.go(Screen::Library);
+    shot("02-prateleiras-compactas")?;
+    let card_size = || find(window.upcast_ref(), &format!("book-{featured}"))
+        .filter(|w| w.width() > 0 && w.height() > 0)
+        .map(|w| (w.width(), w.height())).ok_or("cartão sem tamanho");
+    let shelf = card_size()?;
+    find(window.upcast_ref(), "view-grid").and_then(|w| w.downcast::<gtk::Button>().ok())
+        .ok_or("falta o botão Grade")?.emit_clicked();
+    shot("02-grade-compacta")?;
+    let grid = card_size()?;
+    if shelf != grid {
+        return Err(format!("cartão muda de tamanho entre prateleira {shelf:?} e grade {grid:?}"));
+    }
     Ok(())
 }
 

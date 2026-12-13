@@ -92,7 +92,7 @@ fn grid(app: &Rc<App>, books: Vec<&Book>, count: Option<SelectionBar>) -> gtk::W
                     }
                 });
                 card.set_tooltip_text(Some(&format!("{}\nClique: marcar ou desmarcar", book.title)));
-                card.update_property(&[gtk::accessible::Property::Description("Marca ou desmarca o item para exportar.")]);
+                card.update_property(&[gtk::accessible::Property::Description("Marca ou desmarca o item para citar, fichar ou exportar.")]);
                 card
             }
             None => widgets::card(&app, book),

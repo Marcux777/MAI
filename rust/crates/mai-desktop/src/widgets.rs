@@ -158,7 +158,7 @@ pub fn unavailable(items: &[&str]) -> gtk::Label {
 
 /// Largura da capa na prateleira e tamanho da capa em destaque. Na prateleira a altura vem das
 /// páginas (`core::cover_height`).
-const SHELF_WIDTH: i32 = 132;
+const SHELF_WIDTH: i32 = 140;
 const LARGE: (i32, i32) = (190, 285);
 
 fn fallback_cover(book: &Book, width: i32, height: i32) -> gtk::Box {
@@ -166,6 +166,9 @@ fn fallback_cover(book: &Book, width: i32, height: i32) -> gtk::Box {
     cover.set_size_request(width, height);
     cover.set_overflow(gtk::Overflow::Hidden);
     let text = classed(vbox(3), &["cover-text"]);
+    if width == SHELF_WIDTH {
+        text.add_css_class("compact");
+    }
     text.set_valign(gtk::Align::End);
     text.set_vexpand(true);
     for (value, class, lines) in [(&book.title, "cover-title", 5), (&book.authors, "cover-author", 2)] {
