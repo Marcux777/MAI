@@ -1,6 +1,7 @@
 //! Evidências vinculadas à versão do texto em que a seleção foi feita.
 use crate::{reader::Document, AppError, Library};
-pub use db::Annotation;
+pub use db::{Annotation, EVIDENCE_PAGE};
+pub const EVIDENCE_TERM_BYTES: usize = 400;
 use mai_db::annotations as db;
 pub const FIELDS: [&str; 11] = [
     "Nota",
@@ -121,16 +122,11 @@ impl Library {
         }
         Ok(())
     }
-    pub fn evidence(
-        &self,
-        ids: &[i64],
-        term: &str,
-        offset: usize,
-    ) -> Result<Vec<Annotation>, AppError> {
+    fn validate_evidence(ids: &[i64], term: &str, offset: usize) -> Result<(), AppError> {
         if ids.is_empty()
             || ids.len() > 50
             || ids.iter().any(|i| *i <= 0)
-            || term.len() > 400
+            || term.len() > EVIDENCE_TERM_BYTES
             || term.contains('\0')
             || offset > i64::MAX as usize
         {
@@ -138,8 +134,28 @@ impl Library {
                 "Selecione de uma a 50 edições e confira o filtro.",
             ));
         }
+        Ok(())
+    }
+    pub fn evidence(
+        &self,
+        ids: &[i64],
+        term: &str,
+        offset: usize,
+    ) -> Result<Vec<Annotation>, AppError> {
+        Self::validate_evidence(ids, term, offset)?;
         self.pool()
             .read(|c| db::list(c, ids, term, offset, None))
+            .map_err(Into::into)
+    }
+    pub fn evidence_page(
+        &self,
+        ids: &[i64],
+        term: &str,
+        offset: usize,
+    ) -> Result<(Vec<Annotation>, bool), AppError> {
+        Self::validate_evidence(ids, term, offset)?;
+        self.pool()
+            .read(|c| db::evidence_page(c, ids, term, offset))
             .map_err(Into::into)
     }
     pub fn page_notes(&self, doc: &Document, n: u32) -> Result<Vec<Annotation>, AppError> {
@@ -163,6 +179,47 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn matrix_offers_another_page_only_for_an_extra_match() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let dirs = crate::AppDirs {
+            home: home.clone(),
+            config: home.join("config"),
+            data: home.join("data"),
+        };
+        let lib = Library::create(&dirs, dirs.default_db()).unwrap();
+        let path = home.join("Lista.txt");
+        std::fs::write(&path, "X ".repeat(EVIDENCE_PAGE + 1)).unwrap();
+        lib.import_selected_file(&path, &crate::local_extractor(), &[]);
+        let source = lib.pool().read(mai_db::fulltext::sources).unwrap().remove(0);
+        let doc = lib.document(source.edition, source.id).unwrap();
+        let ids = [source.edition];
+        for i in 0..=EVIDENCE_PAGE {
+            let sel = Selection {
+                unit: 1,
+                start_byte: 2 * i,
+                quote: "X".into(),
+                color: "blue".into(),
+                field: "Nota".into(),
+                comment: if i < EVIDENCE_PAGE { "Grupo" } else { "Fim" }.into(),
+            };
+            lib.annotate(&doc, &sel, false).unwrap();
+        }
+        let (first, more) = lib.evidence_page(&ids, "", 0).unwrap();
+        assert!(more);
+        assert_eq!(first.len(), EVIDENCE_PAGE);
+        assert_eq!(lib.evidence(&ids, "", 0).unwrap().len(), EVIDENCE_PAGE);
+        let (filtered, more) = lib.evidence_page(&ids, "Grupo", 0).unwrap();
+        assert!(!more);
+        assert_eq!(filtered.len(), EVIDENCE_PAGE);
+        let (last, more) = lib.evidence_page(&ids, "", EVIDENCE_PAGE).unwrap();
+        assert!(!more);
+        assert_eq!(last.len(), 1);
+        assert_eq!(last[0].comment, "Fim");
+        assert_eq!(lib.page_notes(&doc, 1).unwrap().len(), EVIDENCE_PAGE + 1);
+    }
+
     #[test]
     fn verify_quote_authorship_conflict_and_detachment() {
         let tmp = tempfile::tempdir().unwrap();

@@ -1,11 +1,11 @@
 use crate::{
     app::App,
-    widgets::{button, close_on_escape, hbox, label, vbox},
+    widgets::{button, close_on_escape, hbox, label, tag, vbox},
 };
 use gtk::{gio, pango, prelude::*};
 use gtk4 as gtk;
 use mai_app::{
-    annotations::{Annotation, Selection, COLORS, FIELDS},
+    annotations::{Annotation, Selection, COLORS, EVIDENCE_PAGE, EVIDENCE_TERM_BYTES, FIELDS},
     reader::Document,
 };
 use std::{rc::Rc, sync::Arc};
@@ -260,11 +260,11 @@ pub(super) fn matrix_in(
     let (sources, filter) = (ids.clone(), term.clone());
     app.background(async move {
         let source = lib.clone();
-        let result = gio::spawn_blocking(move || source.evidence(&sources, &filter, offset)).await;
+        let result = gio::spawn_blocking(move || source.evidence_page(&sources, &filter, offset)).await;
         if !a.library().is_some_and(|l| Arc::ptr_eq(&l, &lib)) {
             return;
         }
-        let items = match result {
+        let (items, more) = match result {
             Ok(Ok(v)) => v,
             Ok(Err(e)) => return a.fail(e.message()),
             Err(_) => return a.fail("Falha ao consultar as evidências.".into()),
@@ -272,19 +272,34 @@ pub(super) fn matrix_in(
         let Some(parent) = parent.upgrade().filter(|w| w.is_visible()) else {
             return;
         };
+        if items.is_empty() && offset > 0 {
+            // Uma edição ou remoção pode eliminar o último resultado da página.
+            return matrix_in(&a, &parent, ids, term, 0);
+        }
+        let empty = items.is_empty() && term.is_empty();
         let w = gtk::Window::builder()
             .title("Fichamento · Matriz de evidências")
             .transient_for(&parent)
             .modal(true)
             .destroy_with_parent(true)
-            .default_width(800)
-            .default_height(580)
+            .default_width(if empty { 460 } else { 800 })
+            .default_height(if empty { -1 } else { 580 })
             .build();
         w.set_widget_name("matrix-window");
         super::draft::protect_parent(&w);
         w.add_css_class("mai");
         close_on_escape(&w);
         let body = frame();
+        if empty {
+            body.append(&label("Ainda não há destaques nesta seleção.", &["strong"]));
+            body.append(&label(
+                "Abra um anexo em “Ler na MAI”. Selecione um trecho no texto e clique em “Destacar seleção”.",
+                &["muted"],
+            ));
+            w.set_child(Some(&body));
+            w.present();
+            return;
+        }
         let bar = hbox(8);
         let search = gtk::Entry::builder()
             .placeholder_text("Trecho, comentário ou campo")
@@ -303,25 +318,53 @@ pub(super) fn matrix_in(
             }
         });
         let go = reopen.clone();
-        let submit = reopen.clone();
+        let entry = search.downgrade();
+        let submit = button("Buscar", &[], move || {
+            if let Some(entry) = entry.upgrade() {
+                go(entry.text().trim().to_owned(), 0)
+            }
+        });
+        search.set_widget_name("matrix-search");
         search.update_property(&[gtk::accessible::Property::Label("Pesquisar no fichamento")]);
-        search.connect_activate(move |entry| submit(entry.text().into(), 0));
-        bar.append(&button("Buscar", &[], move || go(search.text().into(), 0)));
+        submit.set_widget_name("matrix-submit");
+        submit.set_sensitive(false);
+        bar.append(&submit);
+        let enter = submit.clone();
+        search.connect_activate(move |_| {
+            if enter.is_sensitive() {
+                enter.emit_clicked();
+            }
+        });
+        if !term.is_empty() {
+            let go = reopen.clone();
+            let clear = button("Limpar", &[], move || go(String::new(), 0));
+            clear.set_widget_name("matrix-clear");
+            bar.append(&clear);
+        }
+        let pages = hbox(8);
+        if more || offset > 0 {
+            pages.append(&tag(&format!("Página {}", 1 + offset / EVIDENCE_PAGE), &["muted"]));
+        }
         for (name, enabled, pos) in [
-            ("Anterior", offset > 0, offset.saturating_sub(20)),
-            ("Próxima", items.len() == 20, offset + 20),
+            ("Anterior", offset > 0, offset.saturating_sub(EVIDENCE_PAGE)),
+            ("Próxima", more, offset + EVIDENCE_PAGE),
         ] {
             if enabled {
                 let go = reopen.clone();
                 let t = term.clone();
-                bar.append(&button(name, &[], move || go(t.clone(), pos)))
+                pages.append(&button(name, &[], move || go(t.clone(), pos)))
             }
         }
+        bar.append(&pages);
         body.append(&bar);
+        let hint = label("", &["muted"]);
+        hint.set_visible(false);
+        body.append(&hint);
         let rows = vbox(12);
         if items.is_empty() {
-            rows.append(&label("Nenhuma evidência encontrada.", &["muted"]))
+            rows.append(&label("Nenhum destaque corresponde à busca. Tente outro termo ou clique em Limpar.", &["muted"]))
         }
+        let after_delete = if items.len() == 1 { offset.saturating_sub(EVIDENCE_PAGE) } else { offset };
         for item in items {
             let title = label(
                 &format!(
@@ -420,7 +463,7 @@ pub(super) fn matrix_in(
                                     Ok(Ok(())) => {
                                         if a.library().is_some_and(|l| Arc::ptr_eq(&l, &source)) {
                                             update_color(&a, &id, None);
-                                            go(t, offset);
+                                            go(t, after_delete);
                                         }
                                     }
                                     Ok(Err(e)) => a.fail(e.message()),
@@ -433,13 +476,26 @@ pub(super) fn matrix_in(
             rows.append(&actions);
             rows.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         }
-        body.append(
-            &gtk::ScrolledWindow::builder()
-                .vexpand(true)
-                .hscrollbar_policy(gtk::PolicyType::Never)
-                .child(&rows)
-                .build(),
-        );
+        let results = gtk::ScrolledWindow::builder()
+            .vexpand(true)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&rows)
+            .build();
+        body.append(&results);
+        search.connect_changed(move |entry| {
+            let text = entry.text();
+            let dirty = text.trim() != term;
+            let long = text.trim().len() > EVIDENCE_TERM_BYTES;
+            submit.set_sensitive(dirty && !long);
+            pages.set_visible(!dirty);
+            results.set_visible(!dirty);
+            hint.set_visible(dirty);
+            if long {
+                hint.set_text(&format!("Reduza a busca para até {EVIDENCE_TERM_BYTES} bytes. Alguns caracteres ocupam mais de um byte."));
+            } else {
+                hint.set_text("Pressione Enter ou clique em Buscar para atualizar os destaques.");
+            }
+        });
         w.set_child(Some(&body));
         w.present();
     });

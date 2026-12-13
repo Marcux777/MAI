@@ -931,6 +931,18 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
         }
         let quote=find(matrix.upcast_ref(),"matrix-quote").and_then(|l|l.downcast::<gtk::Label>().ok()).ok_or("sem destaque")?;
         if quote.text()!="Introdução à Programação"{return Err(format!("trecho divergente {}",quote.text()))}
+        let search = find(matrix.upcast_ref(), "matrix-search").and_then(|v| v.downcast::<gtk::Entry>().ok()).ok_or("busca ausente")?;
+        let submit = find(matrix.upcast_ref(), "matrix-submit").ok_or("botão de busca ausente")?;
+        search.set_text(&"á".repeat(201));
+        search.emit_activate();
+        if submit.is_sensitive() || !matrix.is_visible() || quote.is_mapped() {
+            return Err("a busca longa fechou a matriz ou manteve resultados antigos".into());
+        }
+        search.set_text("Objetivo");
+        if !submit.is_sensitive() { return Err("correção da busca não reabilitou a consulta".into()); }
+        search.set_text("");
+        settle()?;
+        if !quote.is_mapped() || submit.is_sensitive() { return Err("limpar a busca não restaurou os destaques".into()); }
         capture(&matrix,&out.join("fichamento.png"))?;
         click(&matrix, "matrix-edit")?;
         let edit = window("highlight-window")?;

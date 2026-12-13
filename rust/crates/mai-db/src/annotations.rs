@@ -52,12 +52,36 @@ pub fn revise(
  }.map_err(storage)?;
     Ok(n == 1)
 }
+pub const EVIDENCE_PAGE: usize = 20;
+
 pub fn list(
     c: &Connection,
     ids: &[i64],
     term: &str,
     offset: usize,
     page: Option<(i64, u32)>,
+) -> Result<Vec<Annotation>, PortError> {
+    let limit = if page.is_some() { 501 } else { EVIDENCE_PAGE };
+    read(c, ids, term, offset, page, limit)
+}
+
+/// A linha adicional só informa se cabe oferecer a próxima página da matriz.
+pub fn evidence_page(
+    c: &Connection, ids: &[i64], term: &str, offset: usize,
+) -> Result<(Vec<Annotation>, bool), PortError> {
+    let mut rows = read(c, ids, term, offset, None, EVIDENCE_PAGE + 1)?;
+    let more = rows.len() > EVIDENCE_PAGE;
+    rows.truncate(EVIDENCE_PAGE);
+    Ok((rows, more))
+}
+
+fn read(
+    c: &Connection,
+    ids: &[i64],
+    term: &str,
+    offset: usize,
+    page: Option<(i64, u32)>,
+    limit: usize,
 ) -> Result<Vec<Annotation>, PortError> {
     let editions = serde_json::to_string(ids).map_err(|e| PortError::Storage(e.to_string()))?;
     let mut q=c.prepare("SELECT a.id,a.edition_id,substr(coalesce(e.title,w.title),1,300),a.file_id,a.unit,a.start_byte,a.quote,a.color,a.field,a.comment,a.creator,a.analyst,a.revision,f.id IS NOT NULL,a.sha
@@ -74,7 +98,7 @@ pub fn list(
                 term,
                 page.map(|p| p.0),
                 page.map(|p| p.1),
-                if page.is_some() { 501 } else { 20 },
+                limit,
                 offset
             ],
             |r| {
