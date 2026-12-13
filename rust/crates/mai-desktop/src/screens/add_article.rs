@@ -14,7 +14,7 @@ use mai_app::{
 use mai_desktop_core::{Kind, Screen};
 
 use crate::app::App;
-use crate::widgets::{hbox, label, vbox};
+use crate::widgets::{button, close_on_escape, hbox, label, vbox};
 
 /// Pergunta sim ou não, sobre a janela `parent`.
 async fn confirm(parent: &gtk::Window, message: String, detail: String, accept: &str) -> bool {
@@ -56,7 +56,7 @@ fn preview_text(work: &WorkMatch) -> String {
 
 /// Mostra um recado sobre a janela principal (não é erro: o cadastro deu certo).
 fn inform(app: &App, message: &str, detail: &str) {
-    gtk::AlertDialog::builder().message(message).detail(detail).modal(true).build().show(Some(app.window()));
+    gtk::AlertDialog::builder().message(message).detail(detail).buttons(["Fechar"]).modal(true).build().show(Some(app.window()));
 }
 
 pub(crate) fn open(app: &Rc<App>) {
@@ -69,12 +69,50 @@ pub(crate) fn open(app: &Rc<App>) {
         .default_width(560)
         .build();
     window.set_widget_name("add-article-window");
+    window.add_css_class("mai");
+    close_on_escape(&window);
     let content = vbox(12);
     content.set_margin_top(18);
     content.set_margin_bottom(18);
     content.set_margin_start(20);
     content.set_margin_end(20);
     content.append(&label("Artigo por DOI ou arXiv", &["h2"]));
+
+    if !app.online() {
+        let reason = if app.environment.online {
+            "A busca por identificador está desligada em Configurações → Internet."
+        } else {
+            "A busca por identificador está indisponível nesta sessão offline."
+        };
+        content.append(&label(reason, &[]));
+        content.append(&label("Você pode importar referências de um arquivo sem acessar a internet.", &["muted"]));
+        let actions = hbox(8);
+        actions.set_halign(gtk::Align::End);
+        let weak = window.downgrade();
+        actions.append(&button("Fechar", &[], move || {
+            if let Some(w) = weak.upgrade() { w.close(); }
+        }));
+        if app.environment.online {
+            let (next, weak) = (app.clone(), window.downgrade());
+            actions.append(&button("Configurações", &[], move || {
+                if let Some(w) = weak.upgrade() {
+                    w.close();
+                    next.go(Screen::Data);
+                }
+            }));
+        }
+        let (next, weak) = (app.clone(), window.downgrade());
+        actions.append(&button("Importar referências…", &["primary"], move || {
+            if let Some(w) = weak.upgrade() {
+                w.close();
+                super::interchange::choose(&next, None);
+            }
+        }));
+        content.append(&actions);
+        window.set_child(Some(&content));
+        window.present();
+        return;
+    }
 
     let row = hbox(8);
     let term = gtk::Entry::builder().hexpand(true).max_length(400).build();
@@ -142,12 +180,6 @@ pub(crate) fn open(app: &Rc<App>) {
             }
         }
     };
-    if !app.online() {
-        say("A MAI está offline ou a busca online está desligada em Configurações › Internet. Nada é enviado.");
-        search.set_sensitive(false);
-        term.set_sensitive(false);
-    }
-
     let found: Rc<RefCell<Option<WorkMatch>>> = Rc::new(RefCell::new(None));
     {
         let weak_search = search.downgrade();
