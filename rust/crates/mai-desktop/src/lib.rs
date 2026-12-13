@@ -18,5 +18,5 @@ pub use app::capture;
 
 #[cfg(feature = "shots")]
 pub fn preview_exchange(app:&std::rc::Rc<App>, path:std::path::PathBuf){
-    screens::interchange::preview(app, mai_core::interchange::Format::Ris, path);
+    screens::interchange::preview(app, mai_core::interchange::Format::Ris.into(), path);
 }

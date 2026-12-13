@@ -5,15 +5,17 @@ use crate::{
 };
 use gtk::{gio, prelude::*};
 use gtk4 as gtk;
+use mai_app::interchange::FileFormat;
 use mai_app::{interchange::Preview, Library};
 use mai_core::interchange::Format;
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
-const FORMATS: [(Format, &str, &str); 4] = [
-    (Format::Csl, "CSL-JSON", "json"),
-    (Format::Ris, "RIS", "ris"),
-    (Format::BibTex, "BibTeX", "bib"),
-    (Format::BibLaTex, "BibLaTeX", "bib"),
+const FORMATS: [(FileFormat, &str, &str); 5] = [
+    (FileFormat::Text(Format::Csl), "CSL-JSON", "json"),
+    (FileFormat::Text(Format::Ris), "RIS", "ris"),
+    (FileFormat::Text(Format::BibTex), "BibTeX", "bib"),
+    (FileFormat::Text(Format::BibLaTex), "BibLaTeX", "bib"),
+    (FileFormat::Zotero, "Zotero RDF", "rdf"),
 ];
 
 fn current(app: &Rc<App>, library: &Arc<Library>) -> bool {
@@ -48,6 +50,7 @@ pub(super) fn choose(app: &Rc<App>, ids: Option<Vec<i64>>) {
             FORMATS[1].1,
             FORMATS[2].1,
             FORMATS[3].1,
+            FORMATS[4].1,
         ])
         .cancel_button(0)
         .modal(true)
@@ -125,7 +128,7 @@ pub(super) fn choose(app: &Rc<App>, ids: Option<Vec<i64>>) {
     });
 }
 
-pub(crate) fn preview(app: &Rc<App>, format: Format, path: PathBuf) {
+pub(crate) fn preview(app: &Rc<App>, format: FileFormat, path: PathBuf) {
     let Some(lib) = app.library() else {
         return;
     };

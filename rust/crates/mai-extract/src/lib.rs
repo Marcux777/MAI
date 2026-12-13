@@ -7,6 +7,7 @@ pub mod mobi;
 pub mod ocr;
 pub mod pdf;
 pub mod pdf_text;
+pub mod zotero;
 
 use std::os::fd::BorrowedFd;
 use std::path::Path;

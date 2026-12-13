@@ -2,12 +2,24 @@
 use crate::{AppError, Library};
 use mai_core::{
     domain::BookPatch,
-    interchange::{Format, Row, LIMIT, MAX_ITEMS},
+    interchange::{self, Format, Row, LIMIT, MAX_ITEMS},
     ports::PortError,
 };
 use mai_db::{bibliography, books};
 use mai_runtime::fs_anchored::{open_dir_anchored, open_regular_in_roots, StagedUploadFile};
 use std::{io::Read, path::Path};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FileFormat {
+    Text(Format),
+    Zotero,
+}
+
+impl From<Format> for FileFormat {
+    fn from(value: Format) -> Self {
+        Self::Text(value)
+    }
+}
 
 pub struct Preview {
     catalog: (u64, u64),
@@ -26,7 +38,11 @@ pub struct Outcome {
 }
 
 impl Library {
-    pub fn preview_references(&self, format: Format, path: &Path) -> Result<Preview, AppError> {
+    pub fn preview_references(
+        &self,
+        format: impl Into<FileFormat>,
+        path: &Path,
+    ) -> Result<Preview, AppError> {
         let dir = path.parent().ok_or(AppError::Io)?;
         let (file, info) = open_regular_in_roots(&[dir.into()], path)
             .map_err(|_| AppError::BookInput("Escolha um arquivo regular sem links."))?;
@@ -37,7 +53,11 @@ impl Library {
         file.take(LIMIT as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| AppError::Io)?;
-        let rows = format.parse(&bytes).map_err(AppError::BookInput)?;
+        let rows = match format.into() {
+            FileFormat::Text(f) => f.parse(&bytes),
+            FileFormat::Zotero => mai_extract::zotero::parse(&bytes),
+        }
+        .map_err(AppError::BookInput)?;
         Ok(Preview {
             catalog: self.pool().catalog_lock().dev_ino(),
             rows,
@@ -92,14 +112,15 @@ impl Library {
 
     pub fn export_references(
         &self,
-        format: Format,
+        format: impl Into<FileFormat>,
         ids: &[i64],
         dest: &Path,
     ) -> Result<Vec<(usize, String)>, AppError> {
         if ids.is_empty() || ids.len() > MAX_ITEMS {
             return Err(AppError::Export("selecione de 1 a 5 mil referências"));
         }
-        if matches!(format, Format::BibTex | Format::BibLaTex) {
+        let format = format.into();
+        if matches!(format, FileFormat::Text(Format::BibTex | Format::BibLaTex)) {
             self.pool().write_immediate(|conn| {
                 for &id in ids {
                     mai_db::article::ensure_key_from_edition_tx(conn, id)?;
@@ -111,12 +132,38 @@ impl Library {
         let mut warnings = Vec::new();
         for (index, &id) in ids.iter().enumerate() {
             let state = self.pool().read(|conn| bibliography::read(conn, id))?;
-            let notes = format
-                .encode(index, &state.fields, &state.record, &mut output)
-                .map_err(AppError::Export)?;
+            let notes = match format {
+                FileFormat::Text(f) => f
+                    .encode(index, &state.fields, &state.record, &mut output)
+                    .map_err(AppError::Export)?,
+                FileFormat::Zotero => {
+                    if index == 0 {
+                        output.extend_from_slice(mai_extract::zotero::start().as_bytes());
+                    }
+                    let (record, mut notes) =
+                        interchange::csl_item(index + 1, &state.fields, &state.record)
+                            .map_err(AppError::Export)?;
+                    let reference = interchange::Reference {
+                        fields: state.fields,
+                        record,
+                    };
+                    let xml = mai_extract::zotero::item(index + 1, &reference, &mut notes);
+                    output.extend_from_slice(xml.as_bytes());
+                    if output.len() > LIMIT {
+                        return Err(AppError::Export("RDF acima de 16 MiB."));
+                    }
+                    notes
+                }
+            };
             warnings.extend(notes.into_iter().map(|msg| (index + 1, msg)));
         }
-        format.finish(&mut output);
+        match format {
+            FileFormat::Text(f) => f.finish(&mut output),
+            FileFormat::Zotero => output.extend_from_slice(b"</rdf:RDF>"),
+        }
+        if output.len() > LIMIT {
+            return Err(AppError::Export("Arquivo acima de 16 MiB."));
+        }
         let dir = open_dir_anchored(dest.parent().ok_or(AppError::Io)?, &[], false)
             .map_err(|_| AppError::Io)?;
         let name = dest
@@ -208,6 +255,14 @@ mod tests {
         let ris = home.join("teste.ris");
         lib.export_references(Format::Ris, &[id], &ris).unwrap();
         let imported = lib.preview_references(Format::Ris, &ris).unwrap();
+        assert_eq!(
+            imported.rows()[0].item.as_ref().unwrap().fields["DOI"],
+            "10.1000/abc"
+        );
+        let rdf = home.join("teste.rdf");
+        lib.export_references(FileFormat::Zotero, &[id], &rdf)
+            .unwrap();
+        let imported = lib.preview_references(FileFormat::Zotero, &rdf).unwrap();
         assert_eq!(
             imported.rows()[0].item.as_ref().unwrap().fields["DOI"],
             "10.1000/abc"

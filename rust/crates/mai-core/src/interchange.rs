@@ -277,3 +277,18 @@ impl Format {
         }
     }
 }
+
+impl Reference {
+    pub fn from_fields(input: &Fields) -> Result<Self, &'static str> {
+        if !input.contains_key("title") || !input.contains_key("type") {
+            return Err("Informe tipo e título.");
+        }
+        let mut fields = FIELDS
+            .iter()
+            .map(|(k, _)| (k.to_string(), String::new()))
+            .collect();
+        let mut record = json!({});
+        apply(&mut fields, &mut record, input)?;
+        Ok(Self { fields, record })
+    }
+}

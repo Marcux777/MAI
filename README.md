@@ -130,7 +130,7 @@ resenhas, leitor interno, importar CSV e aplicar a organização pela interface.
 
 ### Intercâmbio de referências
 
-Na **Biblioteca**, clique em **Importar referências…** e escolha CSL-JSON, RIS, BibTeX ou BibLaTeX. Confira na prévia os títulos, recusas e avisos. Ao confirmar, um conflito de DOI, ISBN, PMID ou chave impede a gravação daquela referência. Uma entrada sem identificador pode se repetir. O relatório final indica o resultado por linha.
+Na **Biblioteca**, clique em **Importar referências…** e escolha CSL-JSON, RIS, BibTeX, BibLaTeX ou Zotero RDF (metadados). Confira na prévia os títulos, recusas e avisos. Ao confirmar, um conflito de DOI, ISBN, PMID ou chave impede a gravação daquela referência. Uma entrada sem identificador pode se repetir. O relatório final indica o resultado por linha.
 
 Para exportar, use **Selecionar**, marque os itens e abra **Outros formatos…**. Escolha um arquivo novo. A exportação simples inclui metadados como resumo e URL. Notas pessoais e anexos ficam no acervo. O atalho **Exportar .bib…** mantém o exportador anterior.
 
