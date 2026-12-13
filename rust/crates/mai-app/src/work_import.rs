@@ -378,6 +378,16 @@ impl Library {
         self.pool().write_immediate(|conn| rows::unlink_tx(conn, edition, file)).map_err(attachment_error)
     }
 
+    pub(crate) fn attach_capture(&self, edition: i64, pdf: &[u8]) -> Result<AttachOutcome, AppError> {
+        if !pdf.starts_with(b"%PDF-") || pdf.len() > 12 * 1024 * 1024 {
+            return Err(AppError::BookInput("PDF da captura inválido."));
+        }
+        self.store_pdf(edition, None, None, ("copy", None), |sink| {
+            sink.write_all(pdf).map_err(|_| AppError::Io)?;
+            Ok(pdf.len() as u64)
+        })
+    }
+
     fn store_pdf(
         &self, edition_id: i64, source: Option<&str>, replace: Option<&FileRow>,
         origin: (&str, Option<&str>),

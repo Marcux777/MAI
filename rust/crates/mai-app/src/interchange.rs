@@ -1,5 +1,6 @@
 //! Prévia imutável, gravação por referência e saída sem substituir arquivos.
 mod package;
+mod web;
 use crate::{AppError, Library};
 use mai_core::{
     domain::BookPatch,
@@ -15,6 +16,7 @@ pub enum FileFormat {
     Text(Format),
     Zotero,
     Package,
+    Web,
 }
 
 impl From<Format> for FileFormat {
@@ -27,6 +29,7 @@ pub struct Preview {
     catalog: (u64, u64),
     rows: Vec<Row>,
     plan: Option<package::Plan>,
+    capture: Option<web::Extras>,
 }
 
 impl Preview {
@@ -57,7 +60,13 @@ impl Library {
             .read_to_end(&mut bytes)
             .map_err(|_| AppError::Io)?;
         let mut plan = None;
+        let mut capture = None;
         let rows = match format.into() {
+            FileFormat::Web => {
+                let (rows, extras) = web::parse(&bytes).map_err(AppError::BookInput)?;
+                capture = Some(extras);
+                Ok(rows)
+            }
             FileFormat::Package => {
                 let (rows, private) = package::preview(dir, &bytes)?;
                 plan = Some(private);
@@ -69,6 +78,7 @@ impl Library {
         .map_err(AppError::BookInput)?;
         Ok(Preview {
             plan,
+            capture,
             catalog: self.pool().catalog_lock().dev_ino(),
             rows,
         })
@@ -102,6 +112,9 @@ impl Library {
                                 let ext = plan.metadata(index);
                                 mai_db::notes::restore_tx(conn, id, &ext.notes, &ext.shelves)?;
                             }
+                            if let Some(note) = preview.capture.as_ref().and_then(|v|v.note.as_deref()) {
+                                mai_db::notes::add_tx(conn,id,note,"user")?;
+                            }
                             Ok(id)
                         })
                         .map_err(|e| match e {
@@ -117,6 +130,15 @@ impl Library {
                 });
                 if let (Some(plan), Ok(id)) = (&preview.plan, result) {
                     plan.attach(self, index, id, &mut row.warnings);
+                }
+                if let (Some(capture), Ok(id)) = (&preview.capture, result) {
+                    if !capture.pdf.is_empty() {
+                        match self.attach_capture(id,&capture.pdf) {
+                            Ok(crate::AttachOutcome::Attached) => (),
+                            Ok(crate::AttachOutcome::SameFile(_)) => row.warnings.push("PDF duplicado. Cópia omitida.".into()),
+                            Err(e) => row.warnings.push(format!("PDF não anexado. {}",e.message())),
+                        }
+                    }
                 }
                 Outcome {
                     position: index + 1,
@@ -153,6 +175,7 @@ impl Library {
         for (index, &id) in ids.iter().enumerate() {
             let state = self.pool().read(|conn| bibliography::read(conn, id))?;
             let notes = match format {
+                FileFormat::Web => return Err(AppError::Export("Captura é somente para importação.")),
                 FileFormat::Text(f) => f
                     .encode(index, &state.fields, &state.record, &mut output)
                     .map_err(AppError::Export)?,
@@ -178,6 +201,7 @@ impl Library {
             warnings.extend(notes.into_iter().map(|msg| (index + 1, msg)));
         }
         match format {
+            FileFormat::Web => return Err(AppError::Export("Captura é somente para importação.")),
             FileFormat::Text(f) => f.finish(&mut output),
             FileFormat::Zotero | FileFormat::Package => output.extend_from_slice(b"</rdf:RDF>"),
         }
