@@ -959,6 +959,11 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
         note.set_text(revised);
         menu(&edit, "highlight-color")?.set_selected(2);
         click(&edit, "highlight-save")?;
+        let blue = gtk::gdk::RGBA::parse("#83c0ff").map_err(|e|e.to_string())?;
+        if content("reader-text")?.buffer() != marked
+            || !marked.start_iter().tags().iter().any(|tag| tag.background_rgba().as_ref() == Some(&blue)) {
+            return Err("a cor do destaque não mudou na página já aberta".into());
+        }
         let matrix = window("matrix-window")?;
         click(&matrix, "matrix-edit")?;
         let edit = window("highlight-window")?;

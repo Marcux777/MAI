@@ -275,7 +275,7 @@ impl Session {
         let raw = self.doc.text(n).unwrap_or_default();
         let text = reading_text("reader-text", raw);
         let buffer = text.buffer();
-        super::evidence::colors(&buffer, raw, &notes);
+        super::evidence::colors(&self.app, &buffer, raw, &notes);
         let ocr = view
             .recognized
             .as_deref()

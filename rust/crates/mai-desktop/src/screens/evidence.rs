@@ -9,7 +9,36 @@ use mai_app::{
     reader::Document,
 };
 use std::{rc::Rc, sync::Arc};
-pub(super) fn colors(buffer: &gtk::TextBuffer, raw: &str, notes: &[Annotation]) {
+fn background(color: &str) -> &'static str {
+    match color {
+        "blue" => "#83c0ff",
+        "green" => "#7fdaa0",
+        "pink" => "#ffa7c6",
+        _ => "#ffd866",
+    }
+}
+
+// Só a marca do trecho muda. Não recarregar o PDF nem perder a posição na página.
+fn update_color(app: &App, id: &str, next: Option<&str>) {
+    for weak in app.reader_tags.borrow().iter() {
+        let Some(table) = weak.upgrade() else { continue };
+        let Some(tag) = table.lookup(id) else { continue };
+        if let Some(color) = next {
+            tag.set_background(Some(background(color)));
+        } else {
+            table.remove(&tag);
+        }
+    }
+}
+
+pub(super) fn colors(app: &App, buffer: &gtk::TextBuffer, raw: &str, notes: &[Annotation]) {
+    let mut tables = app.reader_tags.borrow_mut();
+    tables.retain(|weak| weak.upgrade().is_some());
+    if notes.is_empty() {
+        return;
+    }
+    tables.push(buffer.tag_table().downgrade());
+    drop(tables);
     // page_notes verifica as fronteiras UTF-8. O GTK usa caracteres. Conte cada intervalo só uma vez.
     let mut points = std::collections::BTreeMap::new();
     for a in notes {
@@ -23,14 +52,9 @@ pub(super) fn colors(buffer: &gtk::TextBuffer, raw: &str, notes: &[Annotation]) 
         previous = byte;
     }
     for a in notes {
-        let background = match a.color.as_str() {
-            "blue" => "#83c0ff",
-            "green" => "#7fdaa0",
-            "pink" => "#ffa7c6",
-            _ => "#ffd866",
-        };
         let color = gtk::TextTag::builder()
-            .background(background)
+            .name(&a.id)
+            .background(background(&a.color))
             .foreground("black")
             .build();
         buffer.tag_table().add(&color);
@@ -167,6 +191,10 @@ pub(super) fn edit(app: &Rc<App>, parent: &gtk::Window, target: Target, done: im
         let (lib, target, done, error) = (lib.clone(), target.clone(), done.clone(), error.clone());
         let (draft, next, source) = (draft.clone(), a.clone(), lib.clone());
         a.background(async move {
+            let revised = match &target {
+                Target::Existing(old) => Some(old.id.clone()),
+                Target::New(..) => None,
+            };
             let result = gio::spawn_blocking(move || match target {
                 Target::New(doc, unit, start_byte, quote) => lib
                     .annotate(
@@ -189,6 +217,9 @@ pub(super) fn edit(app: &Rc<App>, parent: &gtk::Window, target: Target, done: im
                 Ok(Ok(())) => {
                     draft.finish(true);
                     if next.library().is_some_and(|l| Arc::ptr_eq(&l, &source)) {
+                        if let Some(id) = revised {
+                            update_color(&next, &id, Some(color));
+                        }
                         done();
                     }
                     return;
@@ -382,10 +413,16 @@ pub(super) fn matrix_in(
                             }
                             let a = next.clone();
                             next.background(async move {
+                                let (source, id) = (lib.clone(), old.id.clone());
                                 match gio::spawn_blocking(move || lib.revise_annotation(&old, None))
                                     .await
                                 {
-                                    Ok(Ok(())) => go(t, offset),
+                                    Ok(Ok(())) => {
+                                        if a.library().is_some_and(|l| Arc::ptr_eq(&l, &source)) {
+                                            update_color(&a, &id, None);
+                                            go(t, offset);
+                                        }
+                                    }
                                     Ok(Err(e)) => a.fail(e.message()),
                                     Err(_) => a.fail("Falha ao excluir.".into()),
                                 }

@@ -121,6 +121,7 @@ pub struct App {
     pub(crate) window: gtk::Window,
     pub(crate) reader: glib::WeakRef<gtk::Window>,
     pub(crate) resume_reader: gtk::Button,
+    pub(crate) reader_tags: RefCell<Vec<glib::WeakRef<gtk::TextTagTable>>>,
     pub(crate) note_editor: glib::WeakRef<gtk::Window>,
     pub(crate) state: RefCell<State>,
     css: gtk::CssProvider,
@@ -250,6 +251,7 @@ impl App {
             window,
             reader: glib::WeakRef::new(),
             resume_reader,
+            reader_tags: RefCell::default(),
             note_editor: glib::WeakRef::new(),
             state: RefCell::new(State {
                 config,
@@ -502,6 +504,7 @@ impl App {
     }
 
     fn close_reader(&self) {
+        self.reader_tags.borrow_mut().clear();
         self.resume_reader.set_visible(false);
         if let Some(reader) = self.reader.upgrade() {
             reader.close();
