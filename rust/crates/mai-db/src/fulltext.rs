@@ -46,6 +46,11 @@ pub fn forget(c: &Connection, id: i64, stamp: &str) -> Result<(), PortError> {
     .map_err(storage)?;
     Ok(())
 }
+/// A limpeza alcança também arquivos de edições na lixeira, ausentes de `sources`.
+pub fn has_index(c: &Connection) -> Result<bool, PortError> {
+    c.query_row("SELECT EXISTS(SELECT 1 FROM text_index)", [], |r| r.get(0))
+        .map_err(storage)
+}
 pub fn clear(c: &Connection) -> Result<(), PortError> {
     c.execute("DELETE FROM text_index", []).map_err(storage)?;
     Ok(())

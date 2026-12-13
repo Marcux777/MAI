@@ -46,11 +46,9 @@ pub fn tag(text: &str, classes: &[&str]) -> gtk::Label {
 pub fn text_menu(values: &[&str], searchable: bool) -> gtk::DropDown {
     let menu = gtk::DropDown::from_strings(values);
     // Definir a expressão reinstala a fábrica padrão do GTK. Personalize as linhas depois.
-    if searchable {
-        menu.set_expression(Some(gtk::StringObject::this_expression("string")));
-        menu.set_enable_search(true);
-        menu.set_search_match_mode(gtk::StringFilterMatchMode::Substring);
-    }
+    menu.set_expression(Some(gtk::StringObject::this_expression("string")));
+    menu.set_enable_search(searchable);
+    menu.set_search_match_mode(gtk::StringFilterMatchMode::Substring);
     for popup in [false, true] {
         let factory = gtk::SignalListItemFactory::new();
         factory.connect_bind(move |_, item| {

@@ -633,6 +633,16 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
     app.go(Screen::Library);settle()?;
     click(app.window().upcast_ref(),"search-text")?;
     let w=window("text-window")?;
+    let control = |id: &str| find(w.upcast_ref(), id).ok_or_else(|| format!("controle ausente: {id}"));
+    let expand = |id: &str| -> Result<(), String> {
+        control(id)?.downcast::<gtk::Expander>().map_err(|_| format!("painel ausente: {id}"))?
+            .set_expanded(true);
+        settle()?;
+        Ok(())
+    };
+    if control("text-clear")?.is_sensitive() || control("text-submit")?.is_sensitive() {
+        return Err("ações disponíveis sem índice".into());
+    }
     click(&w,"text-update")?;
     let confirm=window("text-confirm")?;
     capture(&confirm,&out.join("consentimento.png"))?;
@@ -676,6 +686,25 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
         if !text.is_mapped() || !text.text().contains("Programação"){return Err("OCR ausente".into())}
         reader.close();println!("PASS leitor, marcador, renderização e OCR");return Ok(())
     }
+    expand("text-filters")?;
+    field("text-year")?.set_text("ano inválido");
+    field("text-year")?.emit_activate();
+    settle()?;
+    let status = || control("text-status")?.downcast::<gtk::Label>()
+        .map(|v| v.text()).map_err(|_| "mensagem ausente".to_string());
+    if find(w.upcast_ref(),"text-excerpt").is_some() || !status()?.contains("ano entre") {
+        return Err("ano inválido manteve resultados ou não indicou o erro".into());
+    }
+    click(&w,"text-reset")?;
+    if !field("text-year")?.text().is_empty() || field("text-query")?.text() != "programação" {
+        return Err("limpar filtros deve preservar o termo".into());
+    }
+    expand("text-saved-panel")?;
+    for id in ["text-save", "text-delete", "text-load"] {
+        if control(id)?.is_sensitive() {
+            return Err(format!("{id} disponível sem nome ou seleção"));
+        }
+    }
     field("text-query")?.set_text("ciencia de dados");
     field("text-name")?.set_text("Métodos");
     click(&w,"text-save")?;
@@ -688,7 +717,12 @@ fn text_shots(app:&std::rc::Rc<App>,out:&Path)->Result<(),String>{
     click(&w,"text-delete")?;
     if saved.model().unwrap().n_items()!=1{return Err("pesquisa ainda salva".into())}
     click(&w,"text-clear")?;click(&window("text-confirm")?,"text-accept")?;
-    click(&w,"text-submit")?;if hit().is_some(){return Err("índice não foi limpo".into())}
+    field("text-query")?.emit_activate();
+    settle()?;
+    if hit().is_some() || control("text-submit")?.is_sensitive() || control("text-clear")?.is_sensitive()
+        || !status()?.contains("Atualize o índice") {
+        return Err("índice não foi limpo ou a busca sem índice ficou ambígua".into());
+    }
     w.close();println!("PASS índice, pesquisa salva, resultado e limpeza");Ok(())
 }
 

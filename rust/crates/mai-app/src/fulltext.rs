@@ -7,6 +7,7 @@ use std::{fs::File, os::unix::fs::MetadataExt, path::Path};
 pub struct Coverage {
     pub total: usize,
     pub indexed: usize,
+    pub has_index: bool,
     pub changed: usize,
     pub refreshed: usize,
     pub units: usize,
@@ -17,7 +18,25 @@ pub struct Coverage {
 }
 impl Coverage {
     pub fn summary(&self) -> String {
-        format!("Arquivos no índice {}/{} · Alterações {} · Atualizações {} · Unidades {} · Sem texto {} · Pendências {} · Sem suporte {} · Falhas {}",self.indexed,self.total,self.changed,self.refreshed,self.units,self.blank,self.pending,self.unsupported,self.errors.len())
+        let files = if self.total == 1 { "arquivo" } else { "arquivos" };
+        let mut summary = format!("{} de {} {files} no índice", self.indexed, self.total);
+        for (n, one, many) in [
+            (self.units, "página ou bloco", "páginas ou blocos"),
+            (self.blank, "sem texto", "sem texto"),
+            (self.pending, "pendente", "pendentes"),
+            (self.changed, "alterado", "alterados"),
+            (self.refreshed, "atualizado", "atualizados"),
+            (self.unsupported, "sem suporte", "sem suporte"),
+            (self.errors.len(), "com erro", "com erro"),
+        ] {
+            if n > 0 {
+                summary.push_str(&format!(" · {n} {}", if n == 1 { one } else { many }));
+            }
+        }
+        if self.indexed == 0 && self.has_index {
+            summary.push_str(" · Há texto indexado fora dos itens ativos");
+        }
+        summary
     }
 }
 pub(crate) fn open(lib: &Library, s: &Source) -> Result<(File, String), &'static str> {
@@ -112,6 +131,7 @@ impl Library {
             }
             progress(i + 1, result.total);
         }
+        result.has_index = result.indexed > 0 || self.pool().read(db::has_index)?;
         Ok(result)
     }
 }
@@ -165,9 +185,16 @@ mod tests {
         assert_eq!(count(), 0);
         std::fs::copy(input, &s.path).unwrap();
         assert_eq!(lib.update_text_index(|_, _| {}).unwrap().indexed, 1);
+        lib.discard(s.edition).unwrap();
+        let hidden = lib.text_coverage().unwrap();
+        assert_eq!((hidden.total, hidden.indexed), (0, 0));
+        assert!(hidden.has_index && hidden.summary().contains("fora dos itens ativos"));
         lib.clear_text_index().unwrap();
+        assert!(!lib.text_coverage().unwrap().has_index);
         assert_eq!(count(), 0);
+        lib.restore_entry(&lib.trash().unwrap()[0]).unwrap();
         lib.update_text_index(|_, _| {}).unwrap();
+        assert_eq!(count(), 1);
         lib.pool()
             .write_immediate(|c| {
                 c.execute("UPDATE file SET edition_id=NULL WHERE id=?1", [s.id])
