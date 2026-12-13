@@ -121,7 +121,7 @@ fn page(app: &Rc<App>, snapshot: &Rc<Snapshot>, screen: Screen) -> (&'static str
             ("screen-library", library::build(app, snapshot))
         }
         Screen::Discover => ("screen-discover", discover::build(app, snapshot)),
-        Screen::Challenges => ("screen-challenges", insights::challenges()),
+        Screen::Challenges => ("screen-challenges", insights::challenges(app, snapshot)),
         Screen::Statistics => ("screen-statistics", insights::statistics(snapshot)),
         Screen::Data => ("screen-data", data::build(app, snapshot)),
         Screen::Book(id) => ("screen-book", book::build(app, snapshot, id)),

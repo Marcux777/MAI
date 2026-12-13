@@ -161,15 +161,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     column.append(&organize);
     column.append(&review_panel(app));
 
-    column.append(&label("Próximas etapas", &["h2"]));
-    column.append(&widgets::soon_grid(
-        &[
-            ("Trazer seu histórico", "CSV do Goodreads ou do Skoob."),
-            ("Quando estiver online", "Lançamentos, recomendações e capas do Open Library."),
-            ("Lembretes", "Aviso quando um livro em leitura ficar parado."),
-        ],
-        3,
-    ));
+    column.append(&widgets::unavailable(&["Importação de histórico em CSV", "Lembretes de leitura"]));
     super::scrolled(&column)
 }
 

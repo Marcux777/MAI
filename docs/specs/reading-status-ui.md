@@ -28,3 +28,7 @@ O teste de contrato GTK `ui_smoke` foi atualizado, com autorização da respons�
 ## Navegação pelo acervo na série 0.7.x
 
 O Início destaca o item mais recente. As prateleiras seguintes mostram primeiro as outras leituras em andamento e depois os demais itens recentes, sem repetir o destaque. A Biblioteca continua reunindo as estantes completas e os filtros por status. Quando uma prateleira limita a prévia a 24 capas, a contagem distingue o recorte do total.
+
+Em Desafios, a pessoa pode usar uma estante como lista de leitura. Cada lista conta os itens ativos com status Lido e o total de itens ativos da própria estante. Abrir a lista aplica seu filtro na Biblioteca e limpa uma busca anterior. Uma estante vazia não indica conclusão. As contagens são locais e não criam vínculos com metas anuais nem gravam conquistas.
+
+A conferência usa um acervo de teste com uma única edição, uma lista vazia, listas com itens em mais de um status e uma prateleira com mais de 24 itens. O total de cada lista deve coincidir com os itens exibidos ao abrir seu filtro, inclusive após uma mudança de status.

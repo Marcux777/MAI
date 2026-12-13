@@ -21,7 +21,6 @@ const DARK: &str = "
 @define-color star #e2b552;
 @define-color star_empty #8a7454;
 @define-color leather #4a1c17;
-@define-color walnut #3a2a1a;
 @define-color on_leather #f4e7c9;
 @define-color plank_top #7a5432;
 @define-color plank_front #4a3019;
@@ -47,7 +46,6 @@ const LIGHT: &str = "
 @define-color star #8a5a10;
 @define-color star_empty #8f7a5c;
 @define-color leather #5a1d17;
-@define-color walnut #4a3320;
 @define-color on_leather #f6ead0;
 @define-color plank_top #9a7048;
 @define-color plank_front #5e3f24;
@@ -108,7 +106,6 @@ popover modelbutton:hover, popover row:hover { background: @raised; }
 .h2 { font-family: 'EB Garamond', 'Libre Baskerville', 'Noto Serif', Georgia, serif; font-size: 21px; font-weight: 700; letter-spacing: 0; }
 .h3 { font-size: 16px; font-weight: 700; }
 .hero-title { font-family: 'EB Garamond', 'Libre Baskerville', 'Noto Serif', Georgia, serif; font-size: 40px; font-weight: 700; font-style: italic; letter-spacing: 0; }
-.big-number { font-family: 'EB Garamond', 'Libre Baskerville', 'Noto Serif', Georgia, serif; font-size: 30px; font-weight: 700; }
 .muted { color: @soft; }
 .small { font-size: 12px; }
 .strong { font-weight: 700; }
@@ -129,18 +126,6 @@ popover modelbutton:hover, popover row:hover { background: @raised; }
 .reading-summary progressbar trough, .reading-summary progressbar progress { min-height: 12px; border-radius: 6px; }
 .banner { background: @leather; color: @on_leather; border: 3px double alpha(@gilt, .7); border-radius: 8px; padding: 22px 28px; }
 .banner .h2 { color: @on_leather; }
-.goal { background: @walnut; color: @on_leather; border-radius: 8px 0 0 8px; padding: 30px 32px; }
-.pages-goal { background: @leather; color: @on_leather; border-radius: 0 8px 8px 0; padding: 30px 32px; }
-.goal .eyebrow { color: @on_leather; }
-.pages-goal .eyebrow { color: @gilt; }
-.goal .on-color, .pages-goal .on-color { color: @on_leather; }
-.ring { border: 10px solid alpha(@on_leather, .28); border-radius: 999px; min-width: 112px; min-height: 112px; }
-.ring label { color: @on_leather; font-family: 'EB Garamond', 'Libre Baskerville', 'Noto Serif', Georgia, serif; font-size: 30px; font-weight: 700; }
-.slot { border: 2px dashed @strong_line; border-radius: 3px 6px 6px 3px; min-width: 22px; min-height: 52px; }
-.medal { background: @raised; color: @soft; border: 1px solid @strong_line; border-radius: 999px; min-width: 46px; min-height: 46px; font-weight: 800; font-size: 16px; }
-.unavailable { background: transparent; border: 1px dashed @strong_line; border-radius: 8px; padding: 16px 20px; }
-.soon { background: transparent; border: 1px dashed @strong_line; border-radius: 8px; padding: 16px 18px; }
-.badge { background: @raised; color: @soft; border: 1px solid @line; border-radius: 4px; padding: 2px 10px; font-size: 11px; font-weight: 700; }
 .pill { background: @raised; color: @ink; border-radius: 4px; padding: 5px 12px; font-size: 12px; }
 .error { background: #7f1d1d; color: #ffffff; border-radius: 6px; padding: 12px 16px; }
 .notice { background: @raised; border-radius: 6px; padding: 10px 16px; }

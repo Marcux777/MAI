@@ -96,15 +96,11 @@ pub fn panel(title: &str) -> gtk::Box {
     column
 }
 
-/// O que o protótipo mostra e a MAI ainda não guarda: dito como tal, sem número inventado.
-pub fn unavailable(items: &[&str]) -> gtk::Box {
-    let column = classed(vbox(6), &["unavailable"]);
-    column.set_widget_name("unavailable");
-    let head = classed(label("Ainda não disponível", &[]), &["badge"]);
-    head.set_halign(gtk::Align::Start);
-    column.append(&head);
-    column.append(&label(&items.join(" · "), &["muted"]));
-    column
+/// Uma nota discreta no fim da tela, fora da área de ações.
+pub fn unavailable(items: &[&str]) -> gtk::Label {
+    let note = label(&format!("Ainda não disponível · {}", items.join(" · ")), &["muted", "small"]);
+    note.set_widget_name("unavailable");
+    note
 }
 
 /// Largura da capa na prateleira e tamanho da capa em destaque. Na prateleira a altura vem das
@@ -326,34 +322,6 @@ pub fn stat(name: &str, value: &str, class: &str) -> gtk::Box {
     column.append(&label(name, &["muted", "small"]));
     column.append(&label(value, &["stat-value"]));
     column
-}
-
-/// Recurso do protótipo que a MAI ainda não tem: cartão tracejado, com o selo.
-pub fn soon(title: &str, what: &str) -> gtk::Box {
-    let card = classed(vbox(6), &["soon"]);
-    card.set_hexpand(true);
-    // Selo em cima: em coluna estreita o título não fica espremido ao lado dele.
-    let badge = tag("Ainda não disponível", &["badge"]);
-    badge.set_halign(gtk::Align::Start);
-    card.append(&badge);
-    let name = label(title, &["h3"]);
-    name.set_wrap_mode(pango::WrapMode::Word);
-    card.append(&name);
-    if !what.is_empty() {
-        card.append(&label(what, &["muted", "small"]));
-    }
-    card
-}
-
-/// Grade de cartões "ainda não disponível" (o primeiro bloco leva o nome usado pelo teste).
-pub fn soon_grid(items: &[(&str, &str)], columns: u32) -> gtk::Grid {
-    let grid = gtk::Grid::builder().column_spacing(14).row_spacing(14).column_homogeneous(true).build();
-    grid.set_widget_name("unavailable");
-    for (i, (title, what)) in items.iter().enumerate() {
-        let i = i as u32;
-        grid.attach(&soon(title, what), (i % columns) as i32, (i / columns) as i32, 1, 1);
-    }
-    grid
 }
 
 /// Duas ou mais colunas de mesma largura.

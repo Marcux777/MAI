@@ -285,7 +285,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         column.set_widget_name("no-results");
         column.append(&label("Tente outro termo ou remova o filtro.", &["muted"]));
         let next = app.clone();
-        let reset = button("Limpar busca e filtro", &["chip"], move || next.clear_library_search());
+        let reset = button("Limpar busca e filtro", &["chip"], move || next.show_library(Filter::All));
         reset.set_halign(gtk::Align::Start);
         column.append(&reset);
         page.append(&super::scrolled(&column));

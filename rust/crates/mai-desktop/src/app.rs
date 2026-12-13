@@ -753,16 +753,16 @@ impl App {
         });
     }
 
-    pub(crate) fn clear_library_search(self: &Rc<Self>) {
+    pub(crate) fn show_library(self: &Rc<Self>, filter: Filter) {
         self.search_turn.borrow_mut().next();
         {
             let mut state = self.state.borrow_mut();
-            state.filter = Filter::All;
+            state.filter = filter;
             state.search.clear();
             state.found = None;
         }
         self.search.set_text("");
-        self.render();
+        self.go(Screen::Library);
     }
 
     fn run_search(self: &Rc<Self>, text: String) {
