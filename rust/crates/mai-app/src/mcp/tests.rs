@@ -441,6 +441,7 @@ fn editing_requires_both_grants_and_a_current_revision() {
         let mode = if mask & 2 != 0 { "read,edit" } else { "read" };
         let bridge = DesktopBridge::start(&s.dirs, &lib, Arc::default(), mode).unwrap();
         let card = s.call(get, &args);
+        assert_eq!(s.call("mai_similar", &args).is_ok(),mask==3);
         let revision = lib.bibliography(id).unwrap().revision;
         let patch = json!({"edition_id":id,"revision":revision,"changes":{"title":"Edição atualizada","abstract":"Privado"}});
         assert_eq!(
@@ -448,7 +449,7 @@ fn editing_requires_both_grants_and_a_current_revision() {
                 .iter()
                 .filter(|t| bibliography::is_tool(t["name"].as_str().unwrap()))
                 .count(),
-            if s.edit { 2 } else { 0 }
+            if s.edit { 3 } else { 0 }
         );
         if mask != 3 {
             assert!(card.is_err() && s.call(edit, &patch).is_err());
