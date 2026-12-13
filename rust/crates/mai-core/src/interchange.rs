@@ -222,11 +222,14 @@ mod tests {
     }
 }
 
+mod bib;
 mod ris;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Csl,
     Ris,
+    BibTex,
+    BibLaTex,
 }
 
 impl Format {
@@ -236,6 +239,9 @@ impl Format {
         }
         match self {
             Self::Csl => read_csl(bytes),
+            Self::BibTex | Self::BibLaTex => {
+                bib::parse(std::str::from_utf8(bytes).map_err(|_| "Use arquivo .bib em UTF-8.")?)
+            }
             Self::Ris => {
                 ris::parse(std::str::from_utf8(bytes).map_err(|_| "Use arquivo RIS em UTF-8.")?)
             }
@@ -255,6 +261,9 @@ impl Format {
                 output.push(if index == 0 { b'[' } else { b',' });
                 serde_json::to_writer(&mut *output, &value).map_err(|_| "Erro de serialização.")?;
             }
+            Self::BibTex | Self::BibLaTex => output.extend_from_slice(
+                bib::write(self == Self::BibLaTex, &value, fields, &mut warnings)?.as_bytes(),
+            ),
             Self::Ris => output.extend_from_slice(ris::write(fields, &mut warnings).as_bytes()),
         }
         if output.len() >= LIMIT {

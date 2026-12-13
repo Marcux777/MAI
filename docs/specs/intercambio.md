@@ -16,3 +16,7 @@ Aceitar e exportar somente a lista FIELDS de A3, com citation_key representada p
 Ler registros delimitados por TY e ER, inclusive CRLF, autores repetidos e linhas de continuação. Falha de delimitação recusa o lote. Reunir SP e EP, reconhecer data parcial e avisar sobre campos não mapeados. Nunca interpretar notas ou links como instruções. Emitir somente campos mapeados. Separar autores e evitar que linhas internas do resumo gerem etiquetas adicionais. Referência para compatibilidade de tipos e etiquetas, [tradutor RIS do Zotero](https://github.com/zotero/translators/blob/master/RIS.js).
 
 O perfil de entrada aceita JOUR, BOOK, CHAP, CONF, THES, RPRT, ELEC, DATA, NEWS, MGZN, PAT, COMP, GEN e as variantes EJOUR, EBOOK, CPAPER e ECHAP. Rejeitar só a referência de tipo desconhecido. Na saída, usar o primeiro código do mapa TYPES para cada tipo CSL. Na falta de equivalente, usar GEN com aviso de perda. Não há garantia de equivalência entre os demais tipos do Zotero e este perfil.
+
+## A4c · BibTeX e BibLaTeX
+
+Perfil UTF-8 nativo com chaves válidas de A3, valores entre chaves balanceadas ou aspas e números. Interpretar meses padrão, nomes separados por and fora de chaves e escapes produzidos pela MAI. Não executar comandos. Rejeitar sintaxe truncada, macros e concatenação não suportadas. Relatar campos desconhecidos e conversões de tipos. BibLaTeX usa date e journaltitle. BibTeX usa year e journal. Sem chave cadastrada, reservar uma chave no acervo pelo mesmo serviço da exportação .bib antes de escrever. Conferir saída por ferramenta independente.

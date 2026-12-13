@@ -99,6 +99,14 @@ impl Library {
         if ids.is_empty() || ids.len() > MAX_ITEMS {
             return Err(AppError::Export("selecione de 1 a 5 mil referências"));
         }
+        if matches!(format, Format::BibTex | Format::BibLaTex) {
+            self.pool().write_immediate(|conn| {
+                for &id in ids {
+                    mai_db::article::ensure_key_from_edition_tx(conn, id)?;
+                }
+                Ok(())
+            })?;
+        }
         let mut output = Vec::new();
         let mut warnings = Vec::new();
         for (index, &id) in ids.iter().enumerate() {
