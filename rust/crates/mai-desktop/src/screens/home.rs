@@ -23,14 +23,21 @@ pub(crate) fn welcome(app: &Rc<App>) -> gtk::Box {
     hero.set_widget_name("empty-library");
     hero.append(&label("Seu acervo está vazio", &["hero-title"]));
     hero.append(&label(
-        "Cadastre um livro sem arquivo ou adicione um ebook em EPUB, PDF ou MOBI.",
+        "Cadastre um livro ou artigo, escolha arquivos ou importe suas referências.",
         &["muted"],
     ));
-    let app = Rc::clone(app);
-    let add = button("+ Adicionar livro", &["yellow"], move || super::add_book::open(&app));
+    let actions = widgets::flow(6);
+    let next = app.clone();
+    let add = button("Adicionar livro", &["yellow"], move || super::add_book::open(&next));
     add.set_widget_name("add-book-welcome");
-    add.set_halign(gtk::Align::Start);
-    hero.append(&add);
+    actions.append(&add);
+    let next = app.clone();
+    actions.append(&button("Artigo por DOI ou arXiv…", &[], move || super::add_article::open(&next)));
+    let next = app.clone();
+    actions.append(&button("Escolher arquivos…", &[], move || next.pick_files()));
+    let next = app.clone();
+    actions.append(&button("Importar referências…", &[], move || super::interchange::choose(&next, None)));
+    hero.append(&actions);
     hero
 }
 

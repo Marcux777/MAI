@@ -75,8 +75,8 @@ button.nav.active { color: @ink; font-weight: 700; border-bottom-color: @gilt; }
 button.nav:focus-visible { outline-offset: -3px; border-radius: 6px; }
 button.primary { background: @accent; color: @accent_ink; border-color: shade(@accent, .8); font-weight: 700; padding: 10px 22px; }
 button.primary:hover { background: shade(@accent, 1.15); border-color: shade(@accent, .9); }
-button.yellow { background: @gilt; color: @gilt_ink; border-color: shade(@gilt, .8); font-weight: 700; padding: 10px 22px; }
-button.yellow:hover { background: shade(@gilt, 1.1); border-color: shade(@gilt, .85); }
+.library-add > button, button.yellow { background: @gilt; color: @gilt_ink; border-color: shade(@gilt, .8); font-weight: 700; padding: 10px 22px; }
+.library-add > button:hover, button.yellow:hover { background: shade(@gilt, 1.1); border-color: shade(@gilt, .85); }
 button.yellow:focus-visible { outline-color: @ink; }
 button.chip { padding: 6px 14px; font-size: 13px; border-radius: 4px; }
 button.chip.active { background: @accent; color: @accent_ink; border-color: @accent; font-weight: 700; }

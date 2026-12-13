@@ -8,27 +8,85 @@ use mai_core::reading::ReadingStatus;
 use mai_desktop_core::{self as core, Book, Filter, Shelf, Snapshot};
 
 use crate::app::App;
-use crate::widgets::{self, button, classed, hbox, label, page_title, vbox};
+use crate::widgets::{self, button, hbox, label, page_title, vbox};
 use core::BookOrder;
 
-const TAG_CHIPS: usize = 12;
-
-fn chip(app: &Rc<App>, text: String, filter: Filter, current: &Filter) -> gtk::Button {
-    let (app, wanted) = (Rc::clone(app), filter.clone());
-    let chip = button(&text, &["chip"], move || {
-        app.state.borrow_mut().filter = wanted.clone();
-        app.render();
-    });
-    if filter == *current {
-        chip.add_css_class("active");
+/// Menu de ações que não precisam ocupar a barra inteira.
+fn action_menu(app: &Rc<App>, title: &str, entries: &[(&str, &str, fn(&Rc<App>))]) -> gtk::MenuButton {
+    let popover = gtk::Popover::new();
+    let column = vbox(4);
+    for &(name, text, action) in entries {
+        let (app, pop) = (Rc::downgrade(app), popover.downgrade());
+        let entry = button(text, &["flat"], move || {
+            if let (Some(app), Some(pop)) = (app.upgrade(), pop.upgrade()) {
+                pop.popdown();
+                action(&app);
+            }
+        });
+        entry.set_widget_name(name);
+        column.append(&entry);
     }
-    chip
+    popover.set_child(Some(&column));
+    gtk::MenuButton::builder().label(title).popover(&popover).valign(gtk::Align::Center).build()
+}
+
+fn library_filter(app: &Rc<App>, snapshot: &Snapshot, current: &Filter) -> gtk::DropDown {
+    let state = app.state.borrow();
+    let mut choices = vec![(Filter::All, format!("Todos os itens ({})", snapshot.books.len()))];
+    for status in ReadingStatus::ALL {
+        let wanted = Filter::ReadingStatus(status);
+        let count = core::filtered_with_statuses(snapshot, &wanted, None, &state.reading_statuses).len();
+        choices.push((wanted, format!("{} ({count})", status.label(app.language()))));
+    }
+    for (kind, count) in core::kind_counts(snapshot, &state.item_kinds) {
+        choices.push((Filter::Kind(kind), format!("{} ({count})", kind.plural_label())));
+    }
+    for collection in &snapshot.collections {
+        choices.push((Filter::Collection(collection.id), format!("Estante · {} ({})", collection.name, collection.books.len())));
+    }
+    for (tag, total) in core::tags(snapshot) {
+        let text = format!("#{tag} ({total})");
+        choices.push((Filter::Tag(tag), text));
+    }
+    // Um filtro pode ter perdido seu último item enquanto a biblioteca estava aberta.
+    if !choices.iter().any(|(f, _)| f == current) {
+        choices.push((current.clone(), "Filtro sem itens (0)".into()));
+    }
+    let menu = gtk::DropDown::from_strings(&choices.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>());
+    menu.set_widget_name("library-filter");
+    menu.set_expression(Some(gtk::StringObject::this_expression("string")));
+    menu.set_enable_search(true);
+    menu.set_search_match_mode(gtk::StringFilterMatchMode::Substring);
+    menu.set_hexpand(true);
+    menu.update_property(&[gtk::accessible::Property::Label("Filtrar por status, tipo, estante ou etiqueta")]);
+    menu.set_tooltip_text(Some("Pesquise por status, tipo, estante ou etiqueta"));
+    menu.set_selected(choices.iter().position(|(f, _)| f == current).unwrap_or(0) as u32);
+    let weak = Rc::downgrade(app);
+    menu.connect_selected_notify(move |menu| {
+        if let (Some(app), Some((wanted, _))) = (weak.upgrade(), choices.get(menu.selected() as usize)) {
+            app.state.borrow_mut().filter = wanted.clone();
+            gtk::glib::idle_add_local_once(move || app.render());
+        }
+    });
+    menu
+}
+
+struct SelectionBar {
+    count: gtk::Label,
+    actions: gtk::Box,
+}
+
+impl SelectionBar {
+    fn update(&self, selection: &core::Selection) {
+        self.count.set_text(&selection.summary());
+        self.actions.set_sensitive(!selection.is_empty());
+    }
 }
 
 /// Estante completa: grade virtualizada (só desenha o que aparece). Com `count`, cada item ganha a caixa da
 /// seleção (DB-7); marcar não redesenha a página, só o contador.
-fn grid(app: &Rc<App>, books: Vec<&Book>, count: Option<gtk::Label>) -> gtk::Widget {
-    let count = count.map(|label| label.downgrade());
+fn grid(app: &Rc<App>, books: Vec<&Book>, count: Option<SelectionBar>) -> gtk::Widget {
+    let count = count.map(Rc::new);
     let ids: Vec<String> = books.iter().map(|b| b.id.to_string()).collect();
     let by_id: Rc<HashMap<String, Book>> =
         Rc::new(books.into_iter().map(|b| (b.id.to_string(), b.clone())).collect());
@@ -44,6 +102,7 @@ fn grid(app: &Rc<App>, books: Vec<&Book>, count: Option<gtk::Label>) -> gtk::Wid
         let Some(book) = by_id.get(key.string().as_str()) else { return };
         let cell = vbox(6);
         cell.set_halign(gtk::Align::Center);
+        cell.set_valign(gtk::Align::End);
         let mark = count.as_ref().map(|_| gtk::CheckButton::with_label("Marcar"));
         let card = match &mark {
             // No modo "Selecionar" o clique no cartão marca ou desmarca, sem abrir a ficha (DB-7).
@@ -63,7 +122,8 @@ fn grid(app: &Rc<App>, books: Vec<&Book>, count: Option<gtk::Label>) -> gtk::Wid
         cell.append(&card);
         let text = core::caption_with_fallback(book, app.status_label(book));
         let caption = label(&text, &["muted", "small", "strong"]);
-        caption.set_max_width_chars(1);
+        caption.set_halign(gtk::Align::Center);
+        caption.set_wrap(false);
         cell.append(&caption);
         if let (Some(count), Some(mark)) = (&count, mark) {
             mark.set_halign(gtk::Align::Center);
@@ -73,13 +133,10 @@ fn grid(app: &Rc<App>, books: Vec<&Book>, count: Option<gtk::Label>) -> gtk::Wid
             let (weak, count, id) = (Rc::downgrade(&app), count.clone(), book.id);
             mark.connect_toggled(move |mark| {
                 let Some(app) = weak.upgrade() else { return };
-                let summary = {
+                {
                     let mut state = app.state.borrow_mut();
                     state.selection.set(id, mark.is_active());
-                    state.selection.summary()
-                };
-                if let Some(count) = count.upgrade() {
-                    count.set_text(&summary);
+                    count.update(&state.selection);
                 }
             });
             cell.append(&mark);
@@ -112,41 +169,44 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
             Rc::clone(&state.item_kinds),
         )
     };
-    let header = vbox(14);
+    let header = vbox(12);
+    header.set_margin_top(16);
+    header.set_margin_start(36);
+    header.set_margin_end(36);
+    header.set_margin_bottom(12);
     let top = hbox(10);
     let with_file = snapshot.books.iter().filter(|b| b.has_file).count();
-    top.append(&page_title(
-        "Sua biblioteca",
-        &format!(
-            "{} · {with_file} com arquivo",
-            core::plural(snapshot.books.len(), "item", "itens")
-        ),
-    ));
-    for (text, wanted) in [("Prateleiras", false), ("Estante completa", true)] {
-        let app = Rc::clone(app);
-        let toggle = button(text, &["chip"], move || {
-            app.state.borrow_mut().full_shelf = wanted;
-            app.render();
-        });
-        if full == wanted {
-            toggle.add_css_class("active");
-        }
-        toggle.set_widget_name(if wanted { "view-grid" } else { "view-shelves" });
-        top.append(&toggle);
+    let total = snapshot.books.len();
+    let books = core::filtered_with(snapshot, &filter, found.as_ref(), &statuses, &kinds);
+    let subtitle = if total == 0 {
+        String::new()
+    } else if filter != Filter::All || found.is_some() {
+        format!("{} de {total} itens", books.len())
+    } else {
+        format!("{} · {with_file} com arquivo", core::plural(total, "item", "itens"))
+    };
+    top.append(&page_title("Biblioteca", &subtitle));
+    header.append(&top);
+    let page = vbox(0);
+    page.append(&header);
+    page.set_vexpand(true);
+    let organize = action_menu(app, "Organizar", &[
+        ("manage-shelves", "Gerenciar estantes…", super::collections::open),
+        ("trash-open", "Lixeira", super::trash::open),
+    ]);
+    organize.set_widget_name("library-organize");
+    if total == 0 {
+        top.append(&organize);
+        let column = vbox(0);
+        column.append(&super::home::welcome(app));
+        page.append(&super::scrolled(&column));
+        return page.upcast();
     }
-    let add = {
-        let app = Rc::clone(app);
-        button("+ Adicionar livro", &["yellow"], move || super::add_book::open(&app))
-    };
-    add.set_widget_name("add-book");
-    top.append(&add);
-    let add_article = {
-        let app = Rc::clone(app);
-        button("+ Artigo por DOI", &["chip"], move || super::add_article::open(&app))
-    };
-    add_article.set_widget_name("add-article");
-    add_article.set_tooltip_text(Some("Adicionar um artigo pelo DOI ou pelo identificador do arXiv"));
-    top.append(&add_article);
+    let next = Rc::clone(app);
+    let search_text = button("Buscar nos anexos…", &["chip"], move || super::fulltext::open(&next));
+    search_text.set_widget_name("search-text");
+    top.append(&search_text);
+    top.append(&organize);
     let selecting = app.state.borrow().selection.is_active();
     let select = {
         let app = Rc::clone(app);
@@ -163,18 +223,30 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         })
     };
     select.set_widget_name("select-mode");
-    select.set_tooltip_text(Some("Marcar itens para exportar referências"));
+    select.set_tooltip_text(Some(if selecting {
+        "Sair e desmarcar os itens"
+    } else {
+        "Marcar itens para citar, fichar ou exportar"
+    }));
     if selecting {
         select.add_css_class("active");
     }
     top.append(&select);
-    header.append(&top);
+    let add = action_menu(app, "Adicionar", &[
+        ("add-book", "Livro…", super::add_book::open),
+        ("add-article", "Artigo por DOI ou arXiv…", super::add_article::open),
+        ("add-files", "Arquivos…", App::pick_files),
+        ("import-references", "Importar referências…", |app| super::interchange::choose(app, None)),
+    ]);
+    add.set_widget_name("library-add");
+    add.add_css_class("library-add");
+    top.append(&add);
 
-    let order_controls = hbox(10);
+    let controls = hbox(10);
+    controls.append(&widgets::tag("Filtro", &["muted"]));
+    controls.append(&library_filter(app, snapshot, &filter));
+    controls.append(&widgets::tag("Ordenar por", &["muted"]));
     let order = app.state.borrow().book_order;
-    let order_label = label("Ordenar por", &["muted"]);
-    order_label.set_wrap(false);
-    order_controls.append(&order_label);
     let order_menu = gtk::DropDown::from_strings(&BookOrder::ALL.map(BookOrder::label));
     order_menu.set_widget_name("library-order");
     order_menu.update_property(&[gtk::accessible::Property::Label("Ordenar itens por")]);
@@ -186,77 +258,42 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
             gtk::glib::idle_add_local_once(move || app.render());
         }
     });
-    order_controls.append(&order_menu);
-    let next = Rc::clone(app);
-    let import = button("Importar referências…", &["chip"], move || super::interchange::choose(&next, None));
-    import.set_widget_name("import-references");
-    order_controls.append(&import);
-    let next = Rc::clone(app);
-    let search_text = button("Busca nos anexos…", &["chip"], move || super::fulltext::open(&next));
-    search_text.set_widget_name("search-text");
-    order_controls.append(&search_text);
-    let next = app.clone();
-    let trash = button("Lixeira", &["chip"], move || super::trash::open(&next));
-    trash.set_widget_name("trash-open");
-    order_controls.append(&trash);
-    header.append(&order_controls);
-
-    let chips = widgets::flow(8);
-    chips.append(&chip(app, format!("Tudo {}", snapshot.books.len()), Filter::All, &filter));
-    let lang = app.language();
-    for status in ReadingStatus::ALL {
-        let wanted = Filter::ReadingStatus(status);
-        let count = core::filtered_with_statuses(snapshot, &wanted, None, &statuses).len();
-        let text = format!("{} {count}", status.label(lang));
-        chips.append(&chip(app, text, wanted, &filter));
+    controls.append(&order_menu);
+    if !selecting {
+        for (text, wanted) in [("Prateleiras", false), ("Grade", true)] {
+            let app = Rc::clone(app);
+            let toggle = button(text, &["chip"], move || {
+                app.state.borrow_mut().full_shelf = wanted;
+                app.render();
+            });
+            if full == wanted {
+                toggle.add_css_class("active");
+            }
+            toggle.update_state(&[gtk::accessible::State::Pressed(if full == wanted {
+                gtk::AccessibleTristate::True
+            } else {
+                gtk::AccessibleTristate::False
+            })]);
+            toggle.set_widget_name(if wanted { "view-grid" } else { "view-shelves" });
+            controls.append(&toggle);
+        }
     }
-    for (kind, count) in core::kind_counts(snapshot, &kinds) {
-        let text = format!("{} {count}", kind.plural_label());
-        chips.append(&chip(app, text, Filter::Kind(kind), &filter));
-    }
-    for collection in &snapshot.collections {
-        let text = format!("{} {}", collection.name, collection.books.len());
-        chips.append(&chip(app, text, Filter::Collection(collection.id), &filter));
-    }
-    for (tag, total) in core::tags(snapshot).into_iter().take(TAG_CHIPS) {
-        chips.append(&chip(app, format!("#{tag} {total}"), Filter::Tag(tag), &filter));
-    }
-    header.append(&chips);
-    let manage = {
-        let app = Rc::clone(app);
-        button("Gerenciar estantes", &["chip"], move || super::collections::open(&app))
-    };
-    manage.set_widget_name("manage-shelves");
-    manage.set_halign(gtk::Align::Start);
-    header.append(&manage);
-    header.append(&label(
-        "Ainda não disponível: histórico de releituras e fila de leitura.",
-        &["muted", "small"],
-    ));
-    header.set_margin_top(24);
-    header.set_margin_start(36);
-    header.set_margin_end(36);
-    header.set_margin_bottom(16);
-
-    let books = core::filtered_with(snapshot, &filter, found.as_ref(), &statuses, &kinds);
-    let count = selecting.then(|| selection_bar(app, &header, books.iter().map(|b| b.id).collect()));
-    let page = vbox(0);
-    page.append(&header);
-    if snapshot.books.is_empty() {
-        let column = vbox(0);
-        column.append(&super::home::welcome(app));
+    header.append(&controls);
+    let bar = selecting.then(|| selection_bar(app, &header, books.iter().map(|b| b.id).collect()));
+    if books.is_empty() {
+        let column = widgets::panel("Nenhum resultado");
+        column.set_widget_name("no-results");
+        column.append(&label("Tente outro termo ou remova o filtro.", &["muted"]));
+        let next = app.clone();
+        let reset = button("Limpar busca e filtro", &["chip"], move || next.clear_library_search());
+        reset.set_halign(gtk::Align::Start);
+        column.append(&reset);
         page.append(&super::scrolled(&column));
-    } else if books.is_empty() {
-        let column = vbox(0);
-        let nothing = classed(label("Nenhum item com esse filtro ou busca.", &["muted"]), &["panel"]);
-        nothing.set_widget_name("no-results");
-        column.append(&nothing);
-        page.append(&super::scrolled(&column));
-    } else if full || count.is_some() {
-        page.append(&grid(app, books, count));
+    } else if full || selecting {
+        page.append(&grid(app, books, bar));
     } else if filter == Filter::All && found.is_none() {
         let column = vbox(26);
-        for shelf in core::library_shelves_with_statuses(snapshot, &statuses, lang) {
+        for shelf in core::library_shelves_with_statuses(snapshot, &statuses, app.language()) {
             column.append(&widgets::shelf(app, snapshot, &shelf));
         }
         page.append(&super::scrolled(&column));
@@ -279,27 +316,32 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         column.append(&widgets::shelf(app, snapshot, &result));
         page.append(&super::scrolled(&column));
     }
-    page.set_vexpand(true);
     page.upcast()
 }
 
-/// A barra do modo "Selecionar": contador, "Marcar todos os visíveis", "Limpar" e "Exportar .bib…".
-fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> gtk::Label {
+/// Mantém o contador e as ações disponíveis em sincronia com as caixas da grade.
+fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> SelectionBar {
     let bar = hbox(10);
     bar.set_widget_name("selection-bar");
     let count = label(&app.state.borrow().selection.summary(), &["strong"]);
     count.set_widget_name("selection-count");
     count.set_wrap(false);
+    count.set_width_chars(19);
     bar.append(&count);
+    let any_visible = !visible.is_empty();
     let all = {
         let app = Rc::clone(app);
-        button("Marcar todos os visíveis", &["chip"], move || {
+        button("Marcar todos", &["chip"], move || {
             app.state.borrow_mut().selection.mark_all(visible.iter().copied());
             app.render();
         })
     };
     all.set_widget_name("select-all");
+    all.set_tooltip_text(Some("Marcar todos os resultados do filtro e da busca atuais"));
+    all.set_sensitive(any_visible);
     bar.append(&all);
+    let actions = hbox(8);
+    bar.append(&actions);
     let clear = {
         let app = Rc::clone(app);
         button("Limpar", &["chip"], move || {
@@ -308,34 +350,32 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> gtk::La
         })
     };
     clear.set_widget_name("select-clear");
-    bar.append(&clear);
-    let export = {
-        let app = Rc::clone(app);
-        button("Exportar .bib…", &["yellow"], move || export_bib(&app))
-    };
-    export.set_widget_name("export-bib");
-    bar.append(&export);
-    let next = Rc::clone(app);
-    let formats = button("Outros formatos…", &["chip"], move || {
-        let ids = next.state.borrow().selection.ids();
-        super::interchange::choose(&next, Some(ids));
-    });
-    formats.set_widget_name("export-references");
-    bar.append(&formats);
+    actions.append(&clear);
+    let export = action_menu(app, "Exportar", &[
+        ("export-bib", "Exportar .bib…", export_bib),
+        ("export-references", "Outros formatos…", |app| {
+            let ids = app.state.borrow().selection.ids();
+            super::interchange::choose(app, Some(ids));
+        }),
+    ]);
+    export.set_widget_name("selection-export");
+    actions.append(&export);
     let next = app.clone();
-    bar.append(&button("Fichamento…", &["chip"], move || {
+    actions.append(&button("Fichamento…", &["chip"], move || {
         let ids = next.state.borrow().selection.ids();
         super::evidence::matrix(&next, ids, String::new(), 0);
     }));
-    let next=app.clone();
-    let cite=button("Citar…",&["chip"],move||{
-        let ids=next.state.borrow().selection.citation_order();
-        super::citation::open(&next,ids);
+    let next = app.clone();
+    let cite = button("Citar…", &["chip"], move || {
+        let ids = next.state.borrow().selection.citation_order();
+        super::citation::open(&next, ids);
     });
     cite.set_widget_name("cite-open");
-    bar.append(&cite);
+    actions.append(&cite);
     header.append(&bar);
-    count
+    let controls = SelectionBar { count, actions };
+    controls.update(&app.state.borrow().selection);
+    controls
 }
 
 /// DB-8: pergunta onde gravar e grava o `.bib` dos itens marcados, fora da thread da interface.

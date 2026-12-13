@@ -740,6 +740,18 @@ impl App {
         });
     }
 
+    pub(crate) fn clear_library_search(self: &Rc<Self>) {
+        self.search_turn.borrow_mut().next();
+        {
+            let mut state = self.state.borrow_mut();
+            state.filter = Filter::All;
+            state.search.clear();
+            state.found = None;
+        }
+        self.search.set_text("");
+        self.render();
+    }
+
     fn run_search(self: &Rc<Self>, text: String) {
         let text = text.trim().to_string();
         let ticket = self.search_turn.borrow_mut().next();

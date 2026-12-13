@@ -117,7 +117,9 @@ Em **Configurações**:
 A ficha permite editar o status atual da edição, e a biblioteca oferece filtros e estantes para os cinco estados.
 O status segue o registro de leitura mais recente. Os nomes dos estados seguem o idioma do sistema: inglês com `LANG=en_…`, português nos demais casos.
 
-Em **Adicionar livro**, preencha o título e os dados que souber para cadastrar um livro físico ou emprestado.
+Na **Biblioteca**, a lista **Filtro** encontra status, tipos, estantes e etiquetas pelo nome. **Grade** mostra os itens em uma só lista de capas e **Prateleiras** os agrupa. **Selecionar** abre a grade com caixas de marcação. Os itens marcados continuam na seleção ao trocar de filtro. **Marcar todos** acrescenta os resultados atuais, **Limpar** desmarca tudo e **Concluir seleção** sai desse modo.
+
+Em **Biblioteca → Adicionar → Livro**, preencha o título e os dados que souber para cadastrar um livro físico ou emprestado.
 A busca por título, autor ou ISBN em Open Library e Google Books é opcional. Escolha um resultado e confira
 os dados da edição antes de salvar. **Importar ebook** continua disponível no mesmo diálogo.
 
@@ -130,11 +132,11 @@ resenhas, leitor interno, importar CSV e aplicar a organização pela interface.
 
 ### Documentos de texto
 
-Na ficha, **Mover para a lixeira** retira a edição da biblioteca ativa. Na biblioteca, **Lixeira** permite restaurá-la ou confirmar a exclusão definitiva dos dados da edição no banco atual. Nenhuma das opções apaga arquivos no disco. Backups anteriores podem restaurar os dados até que você os apague.
+Na ficha, **Mover para a lixeira** retira a edição da biblioteca ativa. Na biblioteca, **Organizar → Lixeira** permite restaurá-la ou confirmar a exclusão definitiva dos dados da edição no banco atual. Nenhuma das opções apaga arquivos no disco. Backups anteriores podem restaurar os dados até que você os apague.
 
 Use **Ler na MAI** na ficha ou **Ler** na busca para abrir anexos em abas. O sumário usa a primeira linha de cada página, documento EPUB ou bloco. A posição e os marcadores ficam no banco até a remoção ou substituição do anexo. Backups anteriores permanecem. Para PDFs, instale Poppler e `prlimit` (util-linux). A opção **OCR** usa Tesseract com os dados de português ou inglês em uma página por vez. O texto reconhecido aparece para seleção e não é salvo automaticamente.
 
-Na biblioteca, abra **Busca nos anexos** e confirme **Atualizar índice**. O texto fica no banco local e nos backups. Confira as falhas e as unidades sem texto. Use **Limpar índice** para remover o conteúdo pesquisável do banco atual. Os arquivos e backups anteriores permanecem. Salve os filtros com um nome e use **Abrir** para repetir a busca após atualizar o índice.
+Na biblioteca, abra **Buscar nos anexos** e confirme **Atualizar índice**. O texto fica no banco local e nos backups. Confira as falhas e as unidades sem texto. Use **Limpar índice** para remover o conteúdo pesquisável do banco atual. Os arquivos e backups anteriores permanecem. Salve os filtros com um nome e use **Abrir** para repetir a busca após atualizar o índice.
 
 Escolha arquivos TXT e HTML em UTF-8 diretamente no seletor da biblioteca. Eles ficam fora do monitor de pastas e das consultas automáticas a catálogos. A extração local de HTML e EPUB ignora scripts, estilos e cabeçalhos. Como a MAI lê o texto do arquivo sem renderizar CSS, o índice e os trechos compartilhados podem incluir texto oculto no navegador. Confira a origem antes de indexar ou permitir acesso por agentes.
 
@@ -152,9 +154,9 @@ Para comparar fichamentos de até 50 edições, `mai_evidence_matrix` exige `--a
 
 ### Intercâmbio de referências
 
-Na **Biblioteca**, clique em **Importar referências…** e escolha CSL-JSON, RIS, BibTeX, BibLaTeX ou Zotero RDF (metadados). Confira na prévia os títulos, recusas e avisos. Ao confirmar, um conflito de DOI, ISBN, PMID ou chave impede a gravação daquela referência. Uma entrada sem identificador pode se repetir. O relatório final indica o resultado por linha.
+Na **Biblioteca**, clique em **Adicionar → Importar referências…** e escolha CSL-JSON, RIS, BibTeX, BibLaTeX ou Zotero RDF (metadados). Confira na prévia os títulos, recusas e avisos. Ao confirmar, um conflito de DOI, ISBN, PMID ou chave impede a gravação daquela referência. Uma entrada sem identificador pode se repetir. O relatório final indica o resultado por linha.
 
-Para exportar, use **Selecionar**, marque os itens e abra **Outros formatos…**. Escolha um arquivo novo. A exportação simples inclui metadados como resumo e URL. Notas pessoais e anexos ficam no acervo. O atalho **Exportar .bib…** mantém o exportador anterior.
+Para exportar, use **Selecionar**, marque os itens e abra **Exportar → Outros formatos…**. Escolha um arquivo novo. A exportação simples inclui metadados como resumo e URL. Notas pessoais e anexos ficam no acervo. O atalho **Exportar .bib…** mantém o exportador anterior.
 
 Para migrar estantes, notas privadas e PDFs, escolha **Pacote privado…** e confirme a inclusão desses dados. Ao exportar, informe um nome novo para a pasta. A MAI grava `referencias.rdf` por último. Se faltar esse arquivo, o pacote está incompleto. Ao importar, escolha o RDF e mantenha os PDFs sob `files/`. Confira os avisos sobre arquivos omitidos. Cada PDF pode ter até 50 MiB, com limite de 1 GiB no conjunto. As notas são guardadas como texto, inclusive a marcação original. A atualização do banco exige confirmação e backup.
 
@@ -226,7 +228,7 @@ rust/target/release/mai-api                      # API em http://127.0.0.1:8000
 
 ### Estantes personalizadas
 
-Use **Gerenciar estantes** na Biblioteca para criar, renomear ou excluir estantes, inclusive dentro de outra estante.
+Use **Organizar → Gerenciar estantes** na Biblioteca para criar, renomear ou excluir estantes, inclusive dentro de outra estante.
 Na ficha, **Estantes deste livro** permite escolher várias. Excluir uma estante remove as subestantes e os vínculos,
 enquanto as edições e os arquivos permanecem no acervo.
 
@@ -261,7 +263,7 @@ Carregue a pasta [integrations/chromium](integrations/chromium) como extensão s
 
 Se a página publicar referências com título e DOI, você pode selecioná-las na lista. Para salvar o resumo, selecione só a página atual, confira o texto e marque **Incluir resumo na ficha**. O limite é de 12 KiB.
 
-Para a página atual, você pode revisar uma cópia textual de até 60 KiB e escolher um PDF local autorizado de até 12 MiB. A extensão remove parâmetros e fragmentos das URLs, o que pode alterar o destino em alguns sites. Não envia o conteúdo à MAI pela rede. Salve o arquivo, abra **Biblioteca → Importar referências → Captura do navegador** e confira a prévia. A cópia vira uma nota privada. O arquivo `.maiweb` pode conter conteúdo privado e continua em Downloads até você excluí-lo.
+Para a página atual, você pode revisar uma cópia textual de até 60 KiB e escolher um PDF local autorizado de até 12 MiB. A extensão remove parâmetros e fragmentos das URLs, o que pode alterar o destino em alguns sites. Não envia o conteúdo à MAI pela rede. Salve o arquivo, abra **Biblioteca → Adicionar → Importar referências → Captura do navegador** e confira a prévia. A cópia vira uma nota privada. O arquivo `.maiweb` pode conter conteúdo privado e continua em Downloads até você excluí-lo.
 
 ### Editores e acesso móvel
 
