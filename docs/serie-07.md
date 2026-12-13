@@ -30,3 +30,19 @@ Escopo de 12/12/2026. Os dois agrupamentos abaixo orientam a entrega. Cada linha
 ## Fechamento
 
 Um commit por implementação verificada. Uma PR ao concluir o conjunto. As versões são metas de planejamento até a preparação da respectiva publicação.
+
+## O que foi verificado na implementação local
+
+Os testes usaram acervos de exemplo. Cada grupo abaixo indica até onde foi a verificação. Os recursos que exigem permissões, programas auxiliares ou instalação de conectores continuam opcionais.
+
+| Entrega | Evidência e limites |
+| --- | --- |
+| A1–A3 | Cliente MCP e desktop em execução simultânea, operações sobre PDFs e edição com controle de revisão. As fontes externas dependem da disponibilidade de uma versão aberta. Consulte as [permissões](specs/mcp.md). |
+| A4 | Importação e exportação dos cinco formatos. Pacotes de teste com coleções, notas e PDFs entre acervos MAI. O [subconjunto RDF](specs/intercambio.md) ainda precisa de validação cruzada com o Zotero. |
+| A5–A6 | Testes do índice, filtros, consultas salvas e [leitor](screenshots/serie-07/leitor.png). A extração e o OCR dependem dos programas locais e da qualidade do documento. |
+| A7–A8 e B1 | Testes de destaques, matriz de evidências, coleções, lixeira e relações. O SDK exercitou aceite e recusa de notas com diálogo simulado. O Zenity real foi testado por expiração. |
+| B2 | [Citações no desktop](screenshots/serie-07/citacoes.png) nos seis estilos e compilação de uma referência exportada com BibTeX e LaTeX. |
+| B3 | [Captura](specs/captura-07.md) em Chromium com páginas sintéticas dos oito portais. Falta conferir páginas reais e variações de acesso. |
+| B4 | [Conectores](../integrations/editors/README.md) com marcadores e atualização por arquivo ou texto. Writer executado com ODT reaberto, Google Docs com objetos simulados e Word por inspeção do VBA. Faltam os testes nos dois últimos aplicativos. |
+| B5 | Busca por tema e por obra com RI-256 e [grafo de evidências](specs/organizacao-07.md). As sugestões dependem do vocabulário local. O grafo só conhece as relações registradas. |
+| B6–B7 | [Grupos](grupos.md) em servidor local e quatro clientes Chromium, incluindo [tela móvel emulada](screenshots/serie-07/grupo.png), fila offline, conflitos e revogação. O desktop troca pacotes explicitamente. Falta testar em celular físico e entre dispositivos por HTTPS. |

@@ -47,17 +47,19 @@ O desktop só atende depois de reconciliar. Conferir configuração e identidade
 
 ### A7 e B1 · Fichamento
 
-A opção --allow-annotations e o último sufixo ,annotations na ponte autorizam mai_evidence_matrix. Para mai_annotate é necessário autorizar também a busca integral nas duas pontas. Ver [contrato de evidências](anotacoes.md). O agente só registra trechos literais de unidades indexadas, após conferir arquivo e índice. Não edita nem exclui destaques.
+Ao combinar opções do desktop, use a ordem `read[,pdf][,add][,attach][,edit][,text][,annotations][,organize][,bibliography][,notes]`. Os colchetes indicam partes opcionais. Anexar exige PDF e cadastro. Com o desktop fechado valem as permissões do processo mai-mcp.
+
+A opção --allow-annotations e o sufixo ,annotations na ponte autorizam mai_evidence_matrix. Para mai_annotate é necessário autorizar também a busca integral nas duas pontas. Ver [contrato de evidências](anotacoes.md). O agente só registra trechos literais de unidades indexadas, após conferir arquivo e índice. Não edita nem exclui destaques.
 
 ### A8 · Coleções
 
-Use --allow-organize e acrescente ,organize depois de todos os outros sufixos autorizados no desktop. A sessão permite consultar nomes e vínculos de estantes, criar estantes e alterar a participação de uma edição com mai_collections, mai_create_collection e mai_set_membership. O cliente pode enviar nomes e vínculos ao modelo e ao histórico. Não há confirmação individual para cada mudança. Sem permissão de excluir estantes ou edições. Remova as opções e reinicie para revogar.
+Use --allow-organize e acrescente ,organize na ordem acima. A sessão permite consultar nomes e vínculos de estantes, criar estantes e alterar a participação de uma edição com mai_collections, mai_create_collection e mai_set_membership. O cliente pode enviar nomes e vínculos ao modelo e ao histórico. Não há confirmação individual para cada mudança. Sem permissão de excluir estantes ou edições. Remova as opções e reinicie para revogar.
 
 Com --allow-organize e --allow-annotations, e os sufixos ,annotations,organize no desktop, mai_relations consulta vínculos direcionados de uma edição e mai_link_evidence registra uma ligação a partir de um destaque. A consulta pode enviar ao modelo trechos históricos privados, sem confirmar o arquivo atual. A permissão vale para a sessão.
 
 Com --allow-edit e ,edit, mai_similar devolve até dez edições por afinidade bibliográfica local. O cliente pode enviar títulos e afinidades ao modelo e ao histórico. Não retorna trechos.
 
-Com --allow-bibliography e o sufixo final ,bibliography, a sessão pode ler a ficha completa, consultar semelhantes e exportar sem editar. A permissão de edição também inclui essas leituras. A ferramenta mai_bibtex recebe edition_id e devolve uma entrada UTF-8, chave e avisos. A saída pode conter campos privados da ficha e ficar no histórico. Confira o texto antes de compilar. Uma chave provisória não é salva no acervo.
+Com --allow-bibliography e o sufixo ,bibliography, a sessão pode ler a ficha completa, consultar semelhantes e exportar sem editar. A permissão de edição também inclui essas leituras. A ferramenta mai_bibtex recebe edition_id e devolve uma entrada UTF-8, chave e avisos. A saída pode conter campos privados da ficha e ficar no histórico. Confira o texto antes de compilar. Uma chave provisória não é salva no acervo.
 
 Para consultar por tema, mai_semantic_search recebe query de até 400 bytes. Exige a mesma leitura de ficha de mai_similar. Usar somente termos presentes no vocabulário RI-256, sem incorporar a consulta ao treino e sem rede. Uma consulta sem vocabulário retorna lista vazia. Testar com combinação de permissões, termos conhecidos e ausentes.
 

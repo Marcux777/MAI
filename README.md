@@ -144,7 +144,7 @@ No leitor, selecione um trecho na aba **Texto** e escolha **Destacar seleção**
 
 Em **Fichamento**, use **Relacionar** para indicar se a fonte cita, contesta, usa, melhora ou reproduz outra obra. Em **Referências e relações**, a ficha mostra vínculos recebidos e enviados no acervo. Excluir a evidência exclui também os vínculos dela.
 
-Em **Referências e relações → Trabalhos semelhantes**, a MAI compara título, palavras-chave e resumo no próprio computador. O modelo RI-256 aprende associações do vocabulário local. Um acervo pequeno ou com fichas incompletas pode gerar poucos resultados ou coincidências. Limites de 10.000 edições ativas e 100.000 termos. O agente usa `mai_similar` com acesso à ficha completa.
+Em **Referências e relações → Trabalhos semelhantes**, a MAI compara título, palavras-chave e resumo no próprio computador. O modelo RI-256 aprende associações do vocabulário local. Um acervo pequeno ou com fichas incompletas pode gerar poucos resultados ou coincidências. Limites de 10.000 edições ativas e 100.000 termos. Com acesso à ficha completa, o agente usa `mai_similar` a partir de uma edição ou `mai_semantic_search` a partir de um tema. Uma consulta só com termos desconhecidos retorna uma lista vazia.
 
 Para citar, instale Pandoc com citeproc e prlimit. Execute `scripts/fetch-csl` uma vez com internet para obter os seis [estilos CSL](https://github.com/citation-style-language/styles/tree/3e7cf0b65bafe78080e78beba9050a7b7acf7d6e) em `$XDG_DATA_HOME/MAI/csl` (por padrão `~/.local/share/MAI/csl`). Em **Biblioteca → Selecionar**, marque até 50 obras na ordem desejada. Escolha **Citar**, selecione o estilo e clique em **Gerar**. Copie a citação ou a bibliografia em texto simples. URLs com parâmetros, fragmentos ou @ são omitidas nas citações. Confira a autoria na ficha. Para separar sobrenome e prenome, use “Costa, Maria”. Para exportar uma entrada pelo agente, use `mai_bibtex` com `--allow-bibliography` e `MAI_MCP=read,bibliography`. A ficha completa pode chegar ao modelo e ao histórico. Essa opção só autoriza leitura.
 
@@ -175,6 +175,8 @@ Compile com `cargo build --locked --offline --manifest-path rust/Cargo.toml -p m
 | “Procure artigos de LeCun na MAI.” | `mai_search` com `query` |
 | “Mostre a ficha da edição 42.” | `mai_get` com `edition_id` |
 | “Guarde o artigo arXiv:1706.03762 na MAI.” | `mai_add_article` com `identifier` |
+
+Para autorizar notas livres de IA, habilite `--allow-notes` no servidor e, com a janela aberta, use `MAI_MCP=read,notes mai-desktop`. A ferramenta `mai_create_note` mostra o acervo, a edição e o texto em uma janela do Zenity. Confira e confirme em até um minuto. Recusar, deixar o prazo vencer ou não ter o Zenity disponível impede a gravação. A permissão permite acrescentar notas de até 4.000 bytes e mantém as notas anteriores privadas. O texto pode permanecer em backups e no histórico do modelo. Remova as opções e reinicie para revogar.
 
 A pesquisa local devolve até 20 resultados. O cadastro guarda a referência sem PDF. Se já existir, devolve o ID sem consultar a rede. Para novas referências, a MAI envia o DOI a Crossref ou DataCite conforme a preferência de consultas online. O cliente pode compartilhar os metadados retornados com o modelo. Habilite o cadastro apenas em projetos confiáveis, pois ele vale para todas as chamadas da sessão. Veja o [contrato MCP](docs/specs/mcp.md).
 
@@ -256,6 +258,8 @@ Para detalhes de implementação veja `db/schema.sql` (DDL completo) e o workspa
 ### Capturar no navegador
 
 Carregue a pasta [integrations/chromium](integrations/chromium) como extensão sem compactação em um perfil Chromium. Abra uma página, clique na MAI e confira as URLs e os títulos. Para uma lista, desmarque a página e marque os resultados desejados. Os seletores cobrem modelos de páginas de Scholar, ScienceDirect, Springer, IEEE, ACM, arXiv, SciELO e PubMed. Listas podem fornecer apenas título e endereço. Alterações no site podem impedir a descoberta.
+
+Se a página publicar referências com título e DOI, você pode selecioná-las na lista. Para salvar o resumo, selecione só a página atual, confira o texto e marque **Incluir resumo na ficha**. O limite é de 12 KiB.
 
 Para a página atual, você pode revisar uma cópia textual de até 60 KiB e escolher um PDF local autorizado de até 12 MiB. A extensão remove parâmetros e fragmentos das URLs, o que pode alterar o destino em alguns sites. Não envia o conteúdo à MAI pela rede. Salve o arquivo, abra **Biblioteca → Importar referências → Captura do navegador** e confira a prévia. A cópia vira uma nota privada. O arquivo `.maiweb` pode conter conteúdo privado e continua em Downloads até você excluí-lo.
 
