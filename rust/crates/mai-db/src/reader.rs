@@ -6,7 +6,7 @@ fn storage(e: rusqlite::Error) -> PortError {
 }
 
 pub fn source(c: &Connection, edition: i64, id: i64) -> Result<Source, PortError> {
-    c.query_row("SELECT path,lower(ext),sha256 FROM file WHERE id=?1 AND edition_id=?2 AND coalesce(drm,0)=0 AND length(sha256)=64",params![id,edition],|r|Ok(Source{id,edition,path:r.get(0)?,ext:r.get(1)?,sha:r.get(2)?,drm:false,stamp:None,units:0,blank:0})).optional().map_err(storage)?.ok_or(PortError::NotFound("anexo".into()))
+    c.query_row("SELECT path,lower(ext),sha256 FROM file WHERE id=?1 AND edition_id=?2 AND edition_id NOT IN (SELECT edition_id FROM trash) AND coalesce(drm,0)=0 AND length(sha256)=64",params![id,edition],|r|Ok(Source{id,edition,path:r.get(0)?,ext:r.get(1)?,sha:r.get(2)?,drm:false,stamp:None,units:0,blank:0})).optional().map_err(storage)?.ok_or(PortError::NotFound("anexo".into()))
 }
 
 pub fn position(c: &Connection, id: i64) -> Result<u32, PortError> {

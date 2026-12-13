@@ -403,3 +403,11 @@ CREATE TABLE IF NOT EXISTS annotation (
   revision INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_annotation_edition ON annotation(edition_id,file_id,unit,start_byte);
+
+CREATE TABLE IF NOT EXISTS trash (
+  edition_id INTEGER PRIMARY KEY REFERENCES edition(id) ON DELETE CASCADE,
+  ticket TEXT NOT NULL UNIQUE,
+  removed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE VIEW IF NOT EXISTS active_edition AS
+SELECT * FROM edition WHERE id NOT IN (SELECT edition_id FROM trash);

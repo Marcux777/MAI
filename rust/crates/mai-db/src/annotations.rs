@@ -61,7 +61,7 @@ pub fn list(
 ) -> Result<Vec<Annotation>, PortError> {
     let editions = serde_json::to_string(ids).map_err(|e| PortError::Storage(e.to_string()))?;
     let mut q=c.prepare("SELECT a.id,a.edition_id,substr(coalesce(e.title,w.title),1,300),a.file_id,a.unit,a.start_byte,a.quote,a.color,a.field,a.comment,a.creator,a.analyst,a.revision,f.id IS NOT NULL,a.sha
- FROM annotation a JOIN edition e ON e.id=a.edition_id JOIN work w ON w.id=e.work_id
+ FROM annotation a JOIN active_edition e ON e.id=a.edition_id JOIN work w ON w.id=e.work_id
  LEFT JOIN file f ON f.id=a.file_id AND f.sha256=a.sha AND f.edition_id=e.id AND coalesce(f.drm,0)=0
  WHERE a.edition_id IN(SELECT value FROM json_each(?1))
  AND (?2='' OR instr(lower(a.quote),lower(?2)) OR instr(lower(a.comment),lower(?2)) OR instr(lower(a.field),lower(?2)))

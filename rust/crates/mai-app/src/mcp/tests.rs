@@ -545,3 +545,25 @@ fn annotation_grants_are_independent_and_restricted_to_indexed_text() {
     lib.clear_text_index().unwrap();drop(lib);
     assert!(s.call("mai_annotate",&add).unwrap_err().contains("índice"));
 }
+
+#[test]
+fn trash_hides_direct_calls_and_index_on_live_bridge() {
+    use std::sync::Arc;
+    let (_tmp, mut s) = isolated();
+    let lib = Arc::new(Library::create(&s.dirs, s.dirs.default_db()).unwrap());
+    DesktopConfig {dark:None,library:Some(lib.config().clone())}.save(&s.dirs.config_file()).unwrap();
+    let pdf=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fixtures/pdf_parity/acentos.pdf");
+    lib.import_file(&pdf,&crate::local_extractor(),&[]);
+    lib.update_text_index(|_,_|{}).unwrap();
+    let id=lib.snapshot().unwrap().books[0].id;
+    s.allow_pdf=true;s.text=true;s.edit=true;
+    let _bridge=DesktopBridge::start(&s.dirs,&lib,Arc::default(),"read,pdf,edit,text").unwrap();
+    let args=json!({"edition_id":id});
+    lib.discard(id).unwrap();
+    for tool in ["mai_get","mai_read_pdf","mai_get_bibliography"] {assert!(s.call(tool,&args).is_err());}
+    let search=json!({"query":"programação"});
+    assert_eq!(s.call("mai_search_text",&search).unwrap()["total"],0);
+    lib.restore_entry(&lib.trash().unwrap()[0]).unwrap();
+    assert_eq!(s.call("mai_search_text",&search).unwrap()["total"],1);
+    assert!(s.call("mai_read_pdf",&args).is_ok());
+}

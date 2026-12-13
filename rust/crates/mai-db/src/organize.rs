@@ -491,7 +491,7 @@ impl<'a> SqliteOrganizeStore<'a> {
                 "SELECT f.id, f.edition_id, f.path, f.ext, f.sha256,
                         e.title, w.id, w.title, e.pub_year, e.format
                  FROM file f
-                 JOIN edition e ON e.id = f.edition_id
+                 JOIN active_edition e ON e.id = f.edition_id
                  LEFT JOIN work w ON w.id = e.work_id
                  WHERE f.edition_id IS NOT NULL
                  AND NOT EXISTS (SELECT 1 FROM file_origin WHERE file_id = f.id AND kind = 'linked')",

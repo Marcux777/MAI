@@ -20,7 +20,7 @@ pub struct Source {
 }
 pub fn sources(c: &Connection) -> Result<Vec<Source>, PortError> {
     let mut query=c.prepare("SELECT f.id,f.edition_id,f.path,lower(coalesce(f.ext,'')),coalesce(f.sha256,''),coalesce(f.drm,0),i.stamp,coalesce(i.units,0),coalesce(i.blank,0)
-       FROM file f LEFT JOIN text_index i ON i.file_id=f.id WHERE f.edition_id IS NOT NULL ORDER BY f.id").map_err(storage)?;
+       FROM file f LEFT JOIN text_index i ON i.file_id=f.id WHERE f.edition_id IS NOT NULL AND f.edition_id NOT IN (SELECT edition_id FROM trash) ORDER BY f.id").map_err(storage)?;
     let rows = query
         .query_map([], |r| {
             Ok(Source {

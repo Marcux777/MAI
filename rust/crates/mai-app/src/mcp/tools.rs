@@ -82,6 +82,10 @@ impl Server {
         args: &Value,
         online: Option<&std::sync::Arc<std::sync::atomic::AtomicBool>>,
     ) -> Result<Value, String> {
+        let _visible = library.visibility.read().map_err(|_|"Acervo indisponível.")?;
+        if let Some(id)=args["edition_id"].as_i64() {
+            if !library.active(id).map_err(message)? { return Err("Edição indisponível.".into()); }
+        }
         match name {
             _ if self.annotations && evidence::available(name,self.text) => evidence::call(library,name,args),
             TEXT if self.text => search_text(library, args),
@@ -90,6 +94,7 @@ impl Server {
                 if let Ok(work) = crate::parse_work(query) {
                     let mut items = Vec::new();
                     if let Some(id) = library.find_work(&work).map_err(message)? {
+                        if !library.active(id).map_err(message)? {return Ok(json!({"total":0,"items":[]}))}
                         let d = library.detail(id).map_err(message)?;
                         items.push(json!({"edition_id":id,"title":d.title,"authors":d.authors.join(", "),"year":d.year}));
                     }
@@ -137,6 +142,7 @@ impl Server {
             ADD if self.allow_add => {
                 let id = crate::parse_work(text(&args["identifier"])?).map_err(message)?;
                 if let Some(existing) = library.find_work(&id).map_err(message)? {
+                    if !library.active(existing).map_err(message)? {return Err("Identificador reservado na lixeira.".into())}
                     return Ok(json!({"status":"exists","edition_id":existing}));
                 }
                 if !Privacy::load(&self.dirs.privacy_file()).is_ok_and(|p| p.online_lookups) {

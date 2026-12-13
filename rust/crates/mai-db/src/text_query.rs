@@ -46,7 +46,7 @@ pub fn search(c: &Connection, q: &Filters, offset: usize) -> Result<Matches, Por
         q.unit
     ];
     let from="FROM page_fts JOIN file f ON f.id=page_fts.file_id JOIN text_index i ON i.file_id=f.id
- JOIN edition e ON e.id=f.edition_id JOIN work w ON w.id=e.work_id
+ JOIN active_edition e ON e.id=f.edition_id JOIN work w ON w.id=e.work_id
  WHERE page_fts MATCH ?1 AND instr(lower(coalesce(e.title,w.title)),lower(?2))>0
  AND (?3='' OR EXISTS(SELECT 1 FROM work_author wa JOIN author a ON a.id=wa.author_id
  WHERE wa.work_id=w.id AND wa.role='author' AND instr(lower(a.name),lower(?3))>0))
