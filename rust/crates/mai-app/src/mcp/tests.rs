@@ -452,6 +452,7 @@ fn editing_requires_both_grants_and_a_current_revision() {
         let bridge = DesktopBridge::start(&s.dirs, &lib, Arc::default(), mode).unwrap();
         let card = s.call(get, &args);
         assert_eq!(s.call("mai_similar", &args).is_ok(),mask==3);
+        assert_eq!(s.call("mai_semantic_search",&json!({"query":"programação"})).is_ok(),mask==3);
         let exported=s.call("mai_bibtex",&args);
         assert_eq!(exported.is_ok(),mask==3);
         if let Ok(data)=exported {assert!(data["bibtex"].as_str().unwrap().contains(data["key"].as_str().unwrap()));}
@@ -462,7 +463,7 @@ fn editing_requires_both_grants_and_a_current_revision() {
                 .iter()
                 .filter(|t| bibliography::is_tool(t["name"].as_str().unwrap()))
                 .count(),
-            if s.edit { 4 } else { 0 }
+            if s.edit { 5 } else { 0 }
         );
         if mask != 3 {
             assert!(card.is_err() && s.call(edit, &patch).is_err());

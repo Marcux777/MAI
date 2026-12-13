@@ -110,13 +110,28 @@ struct Term {
     context: Vector,
 }
 pub fn similar(records: &[Record], id: i64) -> Result<Results, &'static str> {
+    rank(records, Some(id), None)
+}
+pub fn search(records: &[Record], query: &str) -> Result<Results, &'static str> {
+    if query.trim().is_empty() || query.len() > 400 || query.chars().any(char::is_control) {
+        return Err("Informe um tema de até 400 bytes.");
+    }
+    let record = Record {
+        id: 0,
+        title: query.into(),
+        keywords: String::new(),
+        summary: String::new(),
+    };
+    rank(records, None, Some(record.tokens()))
+}
+fn rank(
+    records: &[Record],
+    id: Option<i64>,
+    tokens: Option<Vec<String>>,
+) -> Result<Results, &'static str> {
     if records.len() > MAX_DOCS {
         return Err("O limite para similaridade é de 10.000 edições ativas.");
     }
-    let idx = records
-        .iter()
-        .position(|r| r.id == id)
-        .ok_or("Edição indisponível.")?;
     let mut index = HashMap::new();
     let mut terms = Vec::new();
     let mut docs = Vec::new();
@@ -162,10 +177,22 @@ pub fn similar(records: &[Record], id: i64) -> Result<Results, &'static str> {
         }
         unit(v)
     };
-    let query = embed(&docs[idx]);
+    let (query, fields) = if let Some(tokens) = tokens {
+        let ids = tokens
+            .iter()
+            .filter_map(|t| index.get(t).copied())
+            .collect::<Vec<_>>();
+        (embed(&ids), vec!["query"])
+    } else {
+        let idx = records
+            .iter()
+            .position(|r| Some(r.id) == id)
+            .ok_or("Edição indisponível.")?;
+        (embed(&docs[idx]), records[idx].fields())
+    };
     let mut neighbors = Vec::new();
     for (doc, r) in docs.iter().zip(records) {
-        if r.id == id || doc.is_empty() {
+        if Some(r.id) == id || doc.is_empty() {
             continue;
         }
         let score = query
@@ -191,7 +218,7 @@ pub fn similar(records: &[Record], id: i64) -> Result<Results, &'static str> {
     neighbors.truncate(10);
     Ok(Results {
         model: "RI-256 v1",
-        fields: records[idx].fields(),
+        fields,
         neighbors,
     })
 }
@@ -219,6 +246,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             [2, 1]
         );
+        assert!(search(&docs, "avião")
+            .unwrap()
+            .neighbors
+            .iter()
+            .any(|n| n.edition_id == 1));
+        assert!(search(&docs, "inexistente").unwrap().neighbors.is_empty());
         assert!(similar(&docs, 4).unwrap().neighbors.is_empty());
         assert!(similar(&docs[..2], 0).unwrap().neighbors.is_empty());
     }
