@@ -1,6 +1,6 @@
 //! Escolha explícita do acervo (R1): nada vem marcado e as pastas são conferidas antes de abrir.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gtk4 as gtk;
@@ -41,6 +41,10 @@ fn ask_folders(app: &Rc<App>, db_path: PathBuf) {
     {
         let mut state = app.state.borrow_mut();
         state.chooser.focus_destination = false;
+        if state.chooser.refused_folder.as_ref().is_some_and(|(db, _)| *db != db_path) {
+            state.chooser.refused_folder = None;
+            state.error = None;
+        }
         state.chooser.form = Some(config);
         // Outro acervo escolhido: a oferta de atualização do anterior não vale mais.
         if state.chooser.upgrade_needed.as_ref().is_some_and(|old| old.db_path != db_path) {
@@ -190,8 +194,10 @@ fn field(grid: &gtk::Box, title: &str, help: &str, value: &str) -> gtk::Entry {
     entry
 }
 
+const SEPARATOR: &str = "; ";
+
 fn join(paths: &[PathBuf]) -> String {
-    paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("; ")
+    paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(SEPARATOR)
 }
 
 fn split(text: &str) -> Vec<PathBuf> {
@@ -200,6 +206,21 @@ fn split(text: &str) -> Vec<PathBuf> {
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
         .collect()
+}
+
+/// Seleciona só o caminho recusado. GTK conta caracteres, inclusive nos nomes com acentos.
+fn focus_refused(entry: &gtk::Entry, paths: &[PathBuf], refused: &Path) -> bool {
+    let Some(index) = paths.iter().position(|path| path == refused) else { return false };
+    let start: usize = paths[..index]
+        .iter()
+        .map(|p| p.to_string_lossy().chars().count() + SEPARATOR.chars().count())
+        .sum();
+    let end = start + paths[index].to_string_lossy().chars().count();
+    entry.connect_map(move |entry| {
+        entry.grab_focus_without_selecting();
+        entry.select_region(start as i32, end as i32);
+    });
+    true
 }
 
 fn folders(app: &Rc<App>, config: LibraryConfig) -> gtk::Box {
@@ -232,8 +253,16 @@ fn folders(app: &Rc<App>, config: LibraryConfig) -> gtk::Box {
         "Separe os caminhos com ponto e vírgula.",
         &join(&config.library_dirs),
     );
-    if app.state.borrow().chooser.focus_destination {
-        libraries.connect_map(|entry| { entry.grab_focus(); });
+    {
+        let chooser = &app.state.borrow().chooser;
+        let correction = chooser.refused_folder.as_ref().is_some_and(|(_, path)| {
+            focus_refused(&uploads, std::slice::from_ref(&config.uploads_dir), path)
+                || focus_refused(&sources, &config.source_dirs, path)
+                || focus_refused(&libraries, &config.library_dirs, path)
+        });
+        if !correction && chooser.focus_destination {
+            libraries.connect_map(|entry| { entry.grab_focus(); });
+        }
     }
     let actions = hbox(10);
     let open = {
@@ -258,6 +287,7 @@ fn folders(app: &Rc<App>, config: LibraryConfig) -> gtk::Box {
                 let mut state = app.state.borrow_mut();
                 state.chooser.form = None;
                 state.chooser.focus_destination = false;
+                state.chooser.refused_folder = None;
                 state.error = None;
             }
             app.render();

@@ -46,6 +46,8 @@ pub(crate) struct Chooser {
     pub form: Option<LibraryConfig>,
     /// O atalho do organizador leva direto ao campo de destino.
     pub focus_destination: bool,
+    /// Banco escolhido e caminho recusado na última tentativa de abertura.
+    pub refused_folder: Option<(PathBuf, PathBuf)>,
     /// A última abertura parou porque o acervo precisa da atualização de estrutura.
     pub upgrade_needed: Option<LibraryConfig>,
 }
@@ -608,7 +610,16 @@ impl App {
                 Ok(Ok(library)) => app.use_library(library),
                 Ok(Err(e)) => {
                     // A tela de escolha passa a oferecer a atualização deste acervo.
-                    app.state.borrow_mut().chooser.upgrade_needed = asked.filter(|_| e.needs_upgrade());
+                    {
+                        let mut state = app.state.borrow_mut();
+                        state.chooser.refused_folder = match (asked.as_ref(), &e) {
+                            (Some(config), mai_app::AppError::Folder(path, _)) => {
+                                Some((config.db_path.clone(), path.clone()))
+                            }
+                            _ => None,
+                        };
+                        state.chooser.upgrade_needed = asked.filter(|_| e.needs_upgrade());
+                    }
                     app.fail(e.message());
                 }
                 Err(_) => app.fail("Falha interna ao abrir o acervo.".into()),
