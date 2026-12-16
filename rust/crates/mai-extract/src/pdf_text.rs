@@ -8,7 +8,7 @@ use mai_core::text::clean_remote;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const IO_ERROR: &str = "Não foi possível conferir o PDF local.";
 const LIMIT: &str = "PDF acima do limite de 64 MiB.";
 

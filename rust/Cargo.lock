@@ -1595,6 +1595,7 @@ dependencies = [
  "toml",
  "uuid",
  "wiremock",
+ "zip",
 ]
 
 [[package]]

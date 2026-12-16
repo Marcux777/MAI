@@ -95,7 +95,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>, id: i64) -> gtk::Wid
         let file_id = file.id;
         button("Abrir no sistema", &["primary"], move || next.open_file(file_id))
     } else {
-        button("Anexar PDF…", &[], move || choose_pdf(&next, id, false, None))
+        button("Anexar PDF…", &[], move || choose_attachment(&next, id, false, None))
     };
     actions.append(&shortcut);
     actions.append(&super::cover::menu(app, detail, book.cover_path.is_some()));
@@ -525,33 +525,37 @@ fn kind_buttons(app: &Rc<App>, id: i64, kind: core::Kind) -> gtk::Box {
     line
 }
 
-fn choose_pdf(app: &Rc<App>, edition: i64, link: bool, old: Option<mai_core::domain::FileRow>) {
+fn choose_attachment(app: &Rc<App>, edition: i64, link: bool, old: Option<mai_core::domain::FileRow>) {
     use gtk::gio;
     let Some(library) = app.library() else { return };
     let filter = gtk::FileFilter::new();
-    filter.set_name(Some("Documentos PDF"));
+    filter.set_name(Some(if link { "Livros PDF e EPUB" } else { "Documentos PDF" }));
+    if link {
+        filter.add_mime_type("application/epub+zip");
+        filter.add_suffix("epub");
+    }
     filter.add_mime_type("application/pdf");
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&filter);
-    let title = if link { "Vincular PDF na pasta de origem" } else if old.is_some() { "Substituir PDF na ficha" } else { "Anexar cópia de PDF" };
+    let title = if link { "Vincular PDF ou EPUB na pasta de origem" } else if old.is_some() { "Substituir PDF na ficha" } else { "Anexar cópia de PDF" };
     let dialog = gtk::FileDialog::builder().title(title).filters(&filters).modal(true).build();
     let app = Rc::clone(app);
     let window = app.window().clone();
     dialog.open(Some(&window), gio::Cancellable::NONE, move |chosen| {
         let Ok(chosen) = chosen else { return };
-        let Some(path) = chosen.path() else { return app.fail("Selecione um PDF local.".into()) };
+        let Some(path) = chosen.path() else { return app.fail("Selecione um arquivo local.".into()) };
         if !app.library().is_some_and(|current| std::sync::Arc::ptr_eq(&current, &library)) {
             return;
         }
         app.write(move |library| match if link {
-            library.link_pdf(edition, &path)
+            library.link_ebook(edition, &path)
         } else {
             library.attach_local_pdf(edition, &path, old.as_ref())
         }? {
             mai_app::AttachOutcome::Attached => Ok(()),
-            mai_app::AttachOutcome::SameFile(Some(_)) => Err(mai_app::AppError::BookInput("Este PDF já está no acervo.")),
+            mai_app::AttachOutcome::SameFile(Some(_)) => Err(mai_app::AppError::BookInput("Este arquivo já está no acervo.")),
             mai_app::AttachOutcome::SameFile(None) => Err(mai_app::AppError::BookInput(
-                "Este PDF foi desvinculado. Selecione o mesmo arquivo de antes. Use “Anexar PDF” para a cópia do acervo ou “Vincular PDF” para o original.",
+                "Este arquivo foi desvinculado. Selecione o mesmo arquivo de antes. Use “Anexar PDF” para a cópia do acervo ou “Vincular PDF ou EPUB” para o original.",
             )),
         });
     });
@@ -559,7 +563,7 @@ fn choose_pdf(app: &Rc<App>, edition: i64, link: bool, old: Option<mai_core::dom
 
 fn confirm_unlink(app: &Rc<App>, edition: i64, file: mai_core::domain::FileRow) {
     let Some(library) = app.library() else { return };
-    let action = if file.origin.as_deref() == Some("linked") { "Vincular PDF" } else { "Anexar PDF" };
+    let action = if file.origin.as_deref() == Some("linked") { "Vincular PDF ou EPUB" } else { "Anexar PDF" };
     let dialog = gtk::AlertDialog::builder()
         .message("Desvincular este arquivo da ficha?")
         .detail(format!("O arquivo ficará no disco. Para usá-lo de novo, clique em “{action}” e selecione este arquivo.\n\n{}", file.path))
@@ -594,7 +598,7 @@ fn file_controls(app: &Rc<App>, edition: i64, file: &FileRow, pdf: bool) -> gtk:
             app.open_file(file_id);
         }
     };
-    if !pdf {
+    if !pdf && file.origin.as_deref() != Some("linked") {
         controls.append(&button("Abrir no sistema", &[], open));
         return controls;
     }
@@ -605,12 +609,14 @@ fn file_controls(app: &Rc<App>, edition: i64, file: &FileRow, pdf: bool) -> gtk:
     } else {
         controls.append(&button("Abrir no sistema", &[], open));
     }
-    let (session, old) = (app.session(), file.clone());
-    actions.append(&widgets::menu_entry(&popover, "file-replace", "Substituir PDF…", move || {
-        if let Some(app) = session.upgrade() {
-            choose_pdf(&app, edition, false, Some(old.clone()));
-        }
-    }));
+    if pdf {
+        let (session, old) = (app.session(), file.clone());
+        actions.append(&widgets::menu_entry(&popover, "file-replace", "Substituir PDF…", move || {
+            if let Some(app) = session.upgrade() {
+                choose_attachment(&app, edition, false, Some(old.clone()));
+            }
+        }));
+    }
     let (session, old) = (app.session(), file.clone());
     actions.append(&widgets::menu_entry(&popover, "file-unlink", "Desvincular…", move || {
         if let Some(app) = session.upgrade() {
@@ -631,13 +637,15 @@ fn files(app: &Rc<App>, detail: &EditionDetail) -> gtk::Box {
     let edition = detail.edition_id;
     let pdf_ids = mai_app::pdf_ids(&detail.files);
     let next = Rc::clone(app);
-    let add = button("Anexar PDF…", &["primary"], move || choose_pdf(&next, edition, false, None));
+    let add = button("Anexar PDF…", &["primary"], move || choose_attachment(&next, edition, false, None));
     add.set_halign(gtk::Align::Start);
     add.set_widget_name("attach-pdf");
     let actions = hbox(8);
     actions.append(&add);
     let next = Rc::clone(app);
-    actions.append(&button("Vincular PDF…", &[], move || choose_pdf(&next, edition, true, None)));
+    let link = button("Vincular PDF ou EPUB…", &[], move || choose_attachment(&next, edition, true, None));
+    link.set_widget_name("link-ebook");
+    actions.append(&link);
     list.append(&actions);
     list.append(&label("Anexar cria uma cópia. Vincular usa o original de uma pasta de origem autorizada. Substituir ou desvincular mantém o arquivo anterior em disco.", &["muted"]));
     if detail.files.is_empty() {

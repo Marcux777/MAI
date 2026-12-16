@@ -1,6 +1,7 @@
 //! Texto para o índice e o leitor. O conteúdo não é executado ou renderizado como HTML.
 use quick_xml::{escape::resolve_predefined_entity, events::Event, Reader};
 use std::{fs::File, io::Read};
+pub const MAX_DOCUMENT_BYTES: u64 = crate::pdf_text::MAX_BYTES;
 pub(super) const TEXT_LIMIT: usize = 16 * 1024 * 1024;
 pub(super) const UNITS: usize = 5000;
 type Error = &'static str;
