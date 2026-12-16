@@ -244,6 +244,7 @@ impl App {
         search.set_valign(gtk::Align::Center);
         search.set_widget_name("search");
         topbar.append(&search);
+        topbar.append(&crate::network::indicator(language));
         let theme_button = gtk::Button::new();
         theme_button.set_halign(gtk::Align::End);
         theme_button.set_valign(gtk::Align::Center);

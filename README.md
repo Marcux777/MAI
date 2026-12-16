@@ -109,6 +109,7 @@ Em **Configurações**:
 - **Exportar** grava um JSON com tudo o que o acervo guarda (formato `mai-export/1`) ou um CSV nas colunas do
   Goodreads. No CSV, os cinco status viram as três estantes do Goodreads (Pausado e Abandonado ficam também como
   estante comum).
+- **Conexão** na barra superior mostra o estado informado pelo sistema. A rede pode estar offline, limitada ou exigir login. Se o sistema não puder determinar a conexão, aparece “Rede incerta”. O indicador não testa serviços externos nem muda as permissões de consulta.
 - **Internet** liga ou desliga as consultas online. Ligadas (padrão), a importação envia o ISBN ou o título e o
   primeiro autor ao Open Library, ao Google Books e ao BookBrainz, e a busca de **Adicionar livro** envia o termo
   digitado ao Open Library e ao Google Books. Desligadas, nada sai do computador. A escolha fica em
