@@ -109,7 +109,7 @@ Em **Configurações**:
 - **Exportar** grava um JSON com os dados do acervo, incluindo as sessões e notas por leitura (formato `mai-export/1`) ou um CSV nas colunas do
   Goodreads. No CSV, os cinco status viram as três estantes do Goodreads (Pausado e Abandonado ficam também como
   estante comum).
-- **Idioma** permite escolher português ou inglês para a navegação e os controles localizados. O padrão é inglês nos ambientes com locale e português quando não há locale. Algumas telas ainda têm textos apenas em português.
+- **Idioma** permite escolher português ou inglês para a navegação e os controles localizados. Sem uma escolha salva, o MAI segue o idioma do sistema e usa português quando não reconhece o idioma. Algumas telas ainda têm textos apenas em português.
 - **Aparência** usa o tema inicial do GTK até a escolha explícita entre claro e escuro.
 - **Internet** liga ou desliga as consultas online. Ligadas (padrão), a importação envia o ISBN ou o título e o
   primeiro autor ao Open Library, ao Google Books e ao BookBrainz, e a busca de **Adicionar livro** envia o termo
@@ -124,7 +124,7 @@ Em **Biblioteca → Adicionar → Livro**, preencha o título e os dados que sou
 A busca por título, autor ou ISBN em Open Library e Google Books é opcional. Escolha um resultado e confira
 os dados da edição antes de salvar. **Importar ebook** continua disponível no mesmo diálogo.
 
-O progresso por página ou porcentagem e o registro manual de sessões ficam na aba **Leitura** enquanto o status é **Lendo**. Salvar uma sessão também atualiza a página do progresso. As sessões concluídas permanecem visíveis no histórico quando o livro passa a **Lido**.
+O progresso por página ou porcentagem e o registro manual de sessões ficam na aba **Leitura** enquanto o status é **Lendo**. A data da sessão pode ser hoje ou um dia anterior. A página do progresso só avança se não houver uma sessão de data posterior nessa leitura. As sessões concluídas permanecem visíveis no histórico quando o livro passa a **Lido**.
 
 Para medir o tempo, escolha **Iniciar cronômetro** em **Leitura**. Use **Pausar** e **Retomar** quando precisar. Confira a data e a página inicial, informe a página atual e escolha **Salvar sessão**. O tempo das pausas fica de fora. **Descartar sessão** fecha o cronômetro sem gravar.
 
