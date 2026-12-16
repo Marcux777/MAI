@@ -70,6 +70,13 @@ pub(super) fn build(app: &Rc<App>, edition_id: i64, editable: bool) -> gtk::Box 
                 let stars = panel(text(lang,"Sua avaliação","Your rating"));
                 stars.set_widget_name("book-reading-rating");
                 stars.append(&super::book::stars(&next,edition_id,rating));
+                let hint = label(text(
+                    lang,
+                    "As estrelas avaliam esta leitura. Ao limpar, a estante mostra a última avaliação disponível da obra.",
+                    "Stars rate this reading. Clearing them leaves the latest available rating for this work on the shelf.",
+                ), &["muted"]);
+                hint.set_wrap(true);
+                stars.append(&hint);
                 card.append(&stars);
             }
             if active && matches!(reading.status,ReadingStatus::Paused | ReadingStatus::Abandoned) {
@@ -358,8 +365,8 @@ fn open_timer(app: &Rc<App>, reading: &Reading) {
     body.append(&label(
         text(
             lang,
-            "Salvar atualiza o progresso para a página atual.",
-            "Saving updates progress to the current page.",
+            "Salvar uma sessão retroativa mantém o progresso. A página só avança.",
+            "Backdated sessions preserve progress. The page only moves forward.",
         ),
         &["muted"],
     ));

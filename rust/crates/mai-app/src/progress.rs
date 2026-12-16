@@ -3,6 +3,13 @@ use crate::{AppError, Library};
 use mai_core::reading::Reading;
 use mai_core::session::ReadingSession;
 
+fn validate_session_date(date: &str, today: chrono::NaiveDate) -> Result<(), AppError> {
+    match chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d") {
+        Ok(day) if day <= today => Ok(()),
+        _ => Err(AppError::Session(mai_core::session::SessionError::InvalidDate)),
+    }
+}
+
 impl Library {
     fn set_reading_date(&self, edition_id: i64, number: i32, field: mai_db::reading::ReadingDateField, date: Option<&str>) -> Result<(), AppError> {
         self.pool().write_immediate(|conn| mai_db::reading::set_date_conn(conn, edition_id, number, field, date))
@@ -71,6 +78,7 @@ impl Library {
     }
 
     pub fn create_reading_session(&self, edition_id: i64, reading_number: i32, date: &str, start_page: i32, end_page: i32, duration_seconds: i64) -> Result<i64, AppError> {
+        validate_session_date(date, chrono::Local::now().date_naive())?;
         Ok(self.pool().write_immediate(|conn| mai_db::session::create_session_conn(
             conn, edition_id, reading_number, date, start_page, end_page, duration_seconds,
         ))?)
@@ -90,6 +98,37 @@ mod tests {
     use super::*;
     use mai_core::{ports::PortError, progress::ProgressError, reading::ReadingStatus};
     use std::os::unix::fs::DirBuilderExt;
+
+    #[test]
+    fn session_date_accepts_today_and_rejects_tomorrow() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        assert!(validate_session_date("2026-12-31", today).is_ok());
+        assert!(matches!(
+            validate_session_date("2027-01-01", today),
+            Err(AppError::Session(mai_core::session::SessionError::InvalidDate))
+        ));
+    }
+
+    #[test]
+    fn future_session_leaves_history_and_progress_unchanged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap().join("home");
+        std::fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+        let dirs = crate::AppDirs { config: home.join("config"), data: home.join("data"), home };
+        let library = Library::create(&dirs, dirs.default_db()).unwrap();
+        let id = library.register_book(crate::BookDraft {
+            title: "Sessões".into(), pages: Some(100), ..Default::default()
+        }).unwrap();
+        library.set_reading_status(id, ReadingStatus::Reading).unwrap();
+        library.set_reading_progress(id, 1, Some(20), None).unwrap();
+        let tomorrow = chrono::Local::now().date_naive().succ_opt().unwrap().to_string();
+        assert!(matches!(
+            library.create_reading_session(id, 1, &tomorrow, 20, 35, 900),
+            Err(AppError::Session(mai_core::session::SessionError::InvalidDate))
+        ));
+        assert!(library.reading_sessions(id, 1).unwrap().is_empty());
+        assert_eq!(library.reading(id, 1).unwrap().current_page, Some(20));
+    }
 
     #[test]
     fn preliminary_real_column_requires_authorization_and_backup() {

@@ -215,14 +215,7 @@ impl App {
             }
         };
         let language = preferences.language.as_deref().and_then(UiLanguage::parse)
-            .unwrap_or_else(|| {
-                // Ambientes sem locale conservam o idioma legado do desktop.
-                if ["LC_ALL", "LC_MESSAGES", "LANG"].iter().any(|key| (environment.lookup)(key).is_some_and(|v| !v.is_empty())) {
-                    UiLanguage::En
-                } else {
-                    UiLanguage::Pt
-                }
-            });
+            .unwrap_or_else(|| core::language_from_locale(&environment.lookup));
         let enrich = Arc::new(EnrichSession::new(environment.online && online_lookups));
         let css = theme::install();
         theme::apply(&css, config.dark.unwrap_or_else(theme::system_dark));

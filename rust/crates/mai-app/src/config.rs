@@ -177,7 +177,7 @@ impl Privacy {
 pub enum LookupKind { Books, Articles, Covers, Import, Automatic, Manual }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Preferences {
     pub language: Option<String>,
     pub disabled: Vec<LookupKind>,
@@ -297,6 +297,13 @@ mod privacy_tests {
         let dir = tmp.path().canonicalize().unwrap().join("config");
         fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
         (tmp, dir)
+    }
+
+    #[test]
+    fn preferences_ignore_future_fields() {
+        let prefs: Preferences = toml::from_str("language = 'pt'\nfuture_option = true").unwrap();
+        assert_eq!(prefs.language.as_deref(), Some("pt"));
+        assert!(prefs.disabled.is_empty());
     }
 
     #[test]
