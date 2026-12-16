@@ -144,7 +144,8 @@ fn page(app: &Rc<App>, snapshot: &Rc<Snapshot>, screen: Screen) -> (&'static str
                 snapshot
             } else {
                 let mut view = snapshot.as_ref().clone();
-                order.apply(&mut view.books);
+                let state = app.state.borrow();
+                order.apply(&mut view.books, &state.reading_dates, &state.reading_statuses, &view.collections);
                 sorted = Rc::new(view);
                 &sorted
             };
