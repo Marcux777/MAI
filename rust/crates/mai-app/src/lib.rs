@@ -9,6 +9,7 @@ mod backup;
 pub mod bibliography;
 pub mod interchange;
 mod catalog_entry;
+pub mod goodreads;
 mod config;
 mod covers;
 mod enrich;

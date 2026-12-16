@@ -228,6 +228,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         ("add-book", "Livro…", super::add_book::open),
         ("add-article", "Artigo por DOI ou arXiv…", super::add_article::open),
         ("add-files", "Arquivos…", App::pick_files),
+        ("import-goodreads", "Importar CSV do Goodreads…", super::goodreads::choose),
         ("import-references", "Importar referências…", |app| super::interchange::choose(app, None)),
     ]);
     add.set_widget_name("library-add");

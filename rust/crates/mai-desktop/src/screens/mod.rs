@@ -11,6 +11,7 @@ mod data;
 mod discover;
 pub(crate) mod draft;
 mod fulltext;
+mod goodreads;
 mod home;
 mod insights;
 mod library;

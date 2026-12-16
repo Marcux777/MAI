@@ -90,6 +90,11 @@ Requer GTK 4.14 ou mais novo (Fedora: `gtk4-devel`; Ubuntu: `libgtk-4-dev`).
 cargo run --release --locked --manifest-path rust/Cargo.toml -p mai-desktop --bin mai-desktop
 ```
 
+Em **Biblioteca → Adicionar → Importar CSV do Goodreads**, selecione o arquivo UTF-8 exportado pelo Goodreads (até 16 MiB).
+Confira a prévia e escolha **Importar**. O MAI lê o arquivo localmente e converte `read` em Lido, `currently-reading` em Lendo e `to-read` em Quero ler.
+Linhas sem título ou com estante desconhecida ficam de fora. Possíveis duplicatas por ID do Goodreads, ISBN ou título e autor são ignoradas, inclusive no próprio CSV.
+A importação preserva o histórico local. Não importa resenhas, datas ou estantes personalizadas.
+
 Na Biblioteca, **Ordenar por** muda a ordem dos livros nas prateleiras, na grade e nos resultados de busca.
 Escolha os mais recentes, título, autor ou maior nota.
 
