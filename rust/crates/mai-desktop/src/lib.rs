@@ -5,6 +5,7 @@ compile_error!("mai-desktop is Linux-only in this stage (MP-1)");
 mod app;
 mod enrich;
 mod launch;
+mod network;
 mod screens;
 mod theme;
 mod updates;
