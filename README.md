@@ -91,7 +91,11 @@ cargo run --release --locked --manifest-path rust/Cargo.toml -p mai-desktop --bi
 ```
 
 Na Biblioteca, **Ordenar por** muda a ordem dos livros nas prateleiras, na grade e nos resultados de busca.
-Escolha os mais recentes, título, autor ou maior nota.
+Escolha data de cadastro, título, autor, maior nota, status, estante ou início e conclusão da leitura.
+As datas são da última leitura de cada edição, das mais recentes às mais antigas. Itens sem a data escolhida ficam no fim.
+Para ordenar por estante, vale a primeira em ordem alfabética. Itens sem estante ficam no fim.
+Em **Filtro**, escolha também o ano de início ou conclusão, a nota mínima ou os itens sem avaliação.
+A busca por título ou autor pode ser combinada com o filtro e a ordenação.
 
 Na primeira vez, a tela "Seu acervo" pede para criar um acervo novo (`~/.local/share/MAI/data/mai.db`) ou escolher
 um banco existente e conferir as pastas. Nada é aberto sozinho. A interface **não** migra a estrutura de um banco

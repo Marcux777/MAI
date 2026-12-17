@@ -99,6 +99,7 @@ pub(crate) struct State {
     pub library: Option<Arc<Library>>,
     pub snapshot: Option<Rc<Snapshot>>,
     pub reading_statuses: Rc<ReadingStatuses>,
+    pub reading_dates: Rc<mai_app::EditionDates>,
     pub reading_progresses: Rc<ReadingProgresses>,
     /// Grupo (livro, artigo, outro) de cada edição, para o filtro da biblioteca (LA-2).
     pub item_kinds: Rc<ItemKinds>,
@@ -290,6 +291,7 @@ impl App {
                 error,
                 filter: Filter::All,
                 reading_statuses: Rc::default(),
+                reading_dates: Rc::default(),
                 reading_progresses: Rc::default(),
                 item_kinds: Rc::default(),
                 language,
@@ -568,6 +570,7 @@ impl App {
         state.filter = Filter::All;
         state.discover = Discover::default();
         state.reading_statuses = Rc::default();
+        state.reading_dates = Rc::default();
         state.reading_progresses = Rc::default();
         state.item_kinds = Rc::default();
         state.organizations.clear();
@@ -749,23 +752,24 @@ impl App {
         self.background(async move {
             let read = gio::spawn_blocking(move || {
                 let found = (!search.is_empty()).then(|| library.search(&search)).transpose()?;
-                let (snapshot, statuses, progresses) = library.snapshot_with_reading_progress()?;
+                let (snapshot, statuses, progresses, dates) = library.snapshot_for_library()?;
                 let kinds = library.item_kinds()?;
                 let history = library.organization_history().unwrap_or_default();
                 let pending = library.review_pending().ok();
-                Ok::<_, mai_app::AppError>((snapshot, statuses, progresses, kinds, search, found, history, pending))
+                Ok::<_, mai_app::AppError>((snapshot, statuses, progresses, dates, kinds, search, found, history, pending))
             })
             .await;
             if !app.load.borrow().is_current(ticket) {
                 return;
             }
             match read {
-                Ok(Ok((snapshot, statuses, progresses, kinds, search, found, history, pending))) => {
+                Ok(Ok((snapshot, statuses, progresses, dates, kinds, search, found, history, pending))) => {
                     {
                         let mut state = app.state.borrow_mut();
                         state.selection.prune(snapshot.books.iter().map(|b| b.id));
                         state.snapshot = Some(Rc::new(snapshot));
                         state.reading_statuses = Rc::new(statuses);
+                        state.reading_dates = Rc::new(dates);
                         state.reading_progresses = Rc::new(progresses);
                         state.item_kinds = Rc::new(kinds);
                         state.organizations = history;
