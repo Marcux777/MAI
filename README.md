@@ -181,6 +181,10 @@ Compile com `cargo build --locked --offline --manifest-path rust/Cargo.toml -p m
 | “Procure artigos de LeCun na MAI.” | `mai_search` com `query` |
 | “Mostre a ficha da edição 42.” | `mai_get` com `edition_id` |
 | “Guarde o artigo arXiv:1706.03762 na MAI.” | `mai_add_article` com `identifier` |
+| “Onde entram artigos sobre redes em grafos?” | `mai_collections` com `query` |
+| “Organize o que ainda está sem estante.” | `mai_collection_items` com `unfiled`, depois `mai_set_membership` |
+
+Para o agente organizar o acervo por tema, inicie `mai-mcp --allow-organize` e, com a janela aberta, `MAI_MCP=read,organize mai-desktop`. Com cadastro, use `--allow-add --allow-organize` e `read,add,organize`. O agente cria estantes com título, descrição e assuntos, como “Aprendizado em grafos” com `GNN` e `química`, e procura por esses assuntos antes de guardar algo novo. Em `mai_add_article`, `collection_id` já coloca o artigo na estante. As mudanças valem sem confirmação a cada chamada e aparecem nas estantes do desktop, que ainda não mostra descrição nem assuntos. O agente não exclui estantes nem referências. Os textos das estantes podem ficar no histórico do modelo. Um acervo de versão anterior precisa antes de **Atualizar este acervo** no desktop. Veja [estantes temáticas](docs/specs/estantes-mcp.md).
 
 Para autorizar notas livres de IA, habilite `--allow-notes` no servidor e, com a janela aberta, use `MAI_MCP=read,notes mai-desktop`. A ferramenta `mai_create_note` mostra o acervo, a edição e o texto em uma janela do Zenity. Confira e confirme em até um minuto. Recusar, deixar o prazo vencer ou não ter o Zenity disponível impede a gravação. A permissão permite acrescentar notas de até 4.000 bytes e mantém as notas anteriores privadas. O texto pode permanecer em backups e no histórico do modelo. Remova as opções e reinicie para revogar.
 

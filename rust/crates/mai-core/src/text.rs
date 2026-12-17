@@ -29,6 +29,11 @@ pub fn normalize(text: &str) -> String {
         .join(" ")
 }
 
+/// Chave de comparação que preserva os sinais (`C`, `C++` e `C#` são distintos): NFKD sem marcas, em minúsculas.
+pub fn fold(text: &str) -> String {
+    text.nfkd().filter(|&c| !is_mark(c)).flat_map(char::to_lowercase).collect()
+}
+
 /// Texto vindo de fora (provedor ou arquivo): sem caracteres de controle ou de formato (menos a
 /// quebra de linha, quando `multiline`) e cortado em `max_chars`.
 pub fn clean_remote(text: &str, max_chars: usize, multiline: bool) -> String {

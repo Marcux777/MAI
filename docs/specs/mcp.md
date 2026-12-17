@@ -53,7 +53,7 @@ A opção --allow-annotations e o sufixo ,annotations na ponte autorizam mai_evi
 
 ### A8 · Coleções
 
-Use --allow-organize e acrescente ,organize na ordem acima. A sessão permite consultar nomes e vínculos de estantes, criar estantes e alterar a participação de uma edição com mai_collections, mai_create_collection e mai_set_membership. O cliente pode enviar nomes e vínculos ao modelo e ao histórico. Não há confirmação individual para cada mudança. Sem permissão de excluir estantes ou edições. Remova as opções e reinicie para revogar.
+Use --allow-organize e acrescente ,organize na ordem acima. A sessão permite consultar nomes e vínculos de estantes, criar estantes e alterar a participação de uma edição com mai_collections, mai_create_collection e mai_set_membership. Título, descrição, assuntos, itens da estante e cadastro direto seguem [estantes temáticas](estantes-mcp.md). O cliente pode enviar nomes e vínculos ao modelo e ao histórico. Não há confirmação individual para cada mudança. Sem permissão de excluir estantes ou edições. Remova as opções e reinicie para revogar.
 
 Com --allow-organize e --allow-annotations, e os sufixos ,annotations,organize no desktop, mai_relations consulta vínculos direcionados de uma edição e mai_link_evidence registra uma ligação a partir de um destaque. A consulta pode enviar ao modelo trechos históricos privados, sem confirmar o arquivo atual. A permissão vale para a sessão.
 

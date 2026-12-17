@@ -295,6 +295,11 @@ impl Library {
 
     /// DB-3: grava a edição, os identificadores e o registro CSL numa transação. Duplicata (DOI ou arXiv) não grava.
     pub fn register_work(&self, work: &WorkMatch) -> Result<RegisterOutcome, AppError> {
+        self.register_work_in(work, None)
+    }
+
+    /// Com `shelf`, o vínculo entra na mesma transação, também para a duplicata. Estante ausente não grava nada.
+    pub fn register_work_in(&self, work: &WorkMatch, shelf: Option<i64>) -> Result<RegisterOutcome, AppError> {
         let doi = work.id.doi();
         let arxiv = match &work.id {
             WorkId::Arxiv { id, .. } => Some(id.clone()),
@@ -311,18 +316,24 @@ impl Library {
         };
         self.pool()
             .write_immediate(|conn| {
+                let file_in = |id| shelf.map_or(Ok(()), |s| mai_db::collections::set_items_tx(conn, s, &[id], true));
                 let mut known = mai_db::shelf::edition_ids_by_doi_conn(conn, &doi)?;
                 if let Some(id) = &arxiv {
                     known.extend(rows::edition_ids_by_arxiv_conn(conn, id)?);
                 }
                 if let Some(existing) = known.into_iter().min() {
+                    file_in(existing)?;
                     return Ok(RegisterOutcome::Exists(existing));
                 }
                 let id = mai_db::books::register_edition_tx(conn, &work.title, &patch)?;
                 mai_db::csl::set_csl_tx(conn, id, &work.csl)?;
+                file_in(id)?;
                 Ok(RegisterOutcome::Added(id))
             })
-            .map_err(AppError::from)
+            .map_err(|error| match error {
+                PortError::NotFound(_) if shelf.is_some() => AppError::ShelfMissing,
+                other => other.into(),
+            })
     }
 
     /// DB-6: baixa `url` para o staging da pasta de importação e liga o PDF à edição, sem extração.
@@ -559,6 +570,10 @@ mod tests {
         assert!(ids.contains(&("DOI", "10.48550/arxiv.1706.03762")), "{ids:?}");
         assert!(ids.contains(&("ARXIV", "1706.03762")), "{ids:?}");
         assert_eq!(library.register_work(&work).unwrap(), RegisterOutcome::Exists(id));
+        // A estante pode sumir durante a consulta aos catálogos: nada é gravado.
+        let other = WorkMatch { id: WorkId::Doi("10.1000/sem-estante".into()), ..work.clone() };
+        assert_eq!(library.register_work_in(&other, Some(99)), Err(AppError::ShelfMissing));
+        assert_eq!(library.find_work(&other.id).unwrap(), None);
         // O mesmo trabalho pelo DOI do arXiv também é duplicata.
         let mut by_doi = work.clone();
         by_doi.id = WorkId::Doi("10.48550/arxiv.1706.03762".into());

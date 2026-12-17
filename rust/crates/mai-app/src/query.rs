@@ -92,6 +92,12 @@ pub(crate) fn literal_query(text: &str) -> Option<String> {
     (!terms.is_empty()).then(|| terms.join(" "))
 }
 
+/// Prefixos em título, autor e editora, sem as etiquetas privadas.
+pub(crate) fn bibliographic_query(text: &str) -> Result<String, AppError> {
+    let terms = literal_query(text).ok_or(AppError::BookInput("Informe termos de busca."))?;
+    Ok(format!("{{title authors publisher}} : ({terms})"))
+}
+
 fn isbn_digits(text: &str) -> Option<String> {
     if !text.chars().all(|c| c.is_ascii_digit() || matches!(c, '-' | ' ' | 'x' | 'X')) {
         return None;
@@ -393,9 +399,8 @@ mod tests {
 impl Library {
     /// Busca bibliográfica local, sem incluir etiquetas privadas no índice consultado.
     pub fn bibliographic_search(&self, text: &str) -> Result<(i64, Vec<mai_core::domain::BookRow>), AppError> {
-        let terms = literal_query(text).ok_or(AppError::BookInput("Informe termos de busca."))?;
         let filter = BookFilter {
-            query: Some(format!("{{title authors publisher}} : ({terms})")),
+            query: Some(bibliographic_query(text)?),
             limit: 20,
             ..Default::default()
         };
