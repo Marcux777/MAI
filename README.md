@@ -210,7 +210,7 @@ Use `mai_get_bibliography` com `edition_id`. Passe o mesmo ID, a `revision` rece
 
 #### Vínculo e origem de um PDF
 
-Em **Arquivo e metadados**, use **Anexar PDF** para copiar ou **Vincular PDF** para manter o original em uma das **Outras pastas com livros** do acervo. O organizador ignora originais vinculados. A ficha identifica a procedência dos novos PDFs. A atualização do catálogo exige confirmação e cria um backup. O MCP só informa as origens com permissão de leitura de PDFs.
+Em **Arquivo e metadados**, use **Anexar PDF** para copiar ou **Vincular PDF** ou **Vincular EPUB** para manter o original em uma das **Outras pastas com livros** do acervo. O vínculo preserva a edição, o progresso e as sessões. Para EPUB, o leitor verifica o arquivo antes de vinculá-lo e aceita até 64 MiB, sem DRM e com capítulos HTML ou XHTML. O organizador ignora originais vinculados. A ficha identifica a procedência dos novos PDFs. A atualização do catálogo exige confirmação e cria um backup. O MCP só informa as origens com permissão de leitura de PDFs.
 
 #### Anexar pelo MCP
 
