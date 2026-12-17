@@ -180,16 +180,18 @@ fn fallback_cover(book: &Book, width: i32, height: i32) -> gtk::Box {
         text.add_css_class("compact");
     }
     text.set_valign(gtk::Align::End);
-    text.set_vexpand(true);
     for (value, class, lines) in [(&book.title, "cover-title", 5), (&book.authors, "cover-author", 2)] {
         let line = label(value, &[class]);
         line.set_ellipsize(pango::EllipsizeMode::End);
         line.set_lines(lines);
         line.set_max_width_chars(1);
-        line.set_hexpand(true);
         text.append(&line);
     }
-    cover.append(&text);
+    // Sobreposto, o texto não entra na medida: um título longo alargava a capa e abria vãos na prateleira.
+    let face = gtk::Overlay::new();
+    face.set_vexpand(true);
+    face.add_overlay(&text);
+    cover.append(&face);
     cover
 }
 
