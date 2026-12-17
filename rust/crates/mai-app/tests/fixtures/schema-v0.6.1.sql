@@ -1,0 +1,314 @@
+PRAGMA foreign_keys = ON;
+
+-- Obras e edições
+CREATE TABLE IF NOT EXISTS work (
+  id           INTEGER PRIMARY KEY,
+  title        TEXT NOT NULL,
+  sort_title   TEXT,
+  language     TEXT,
+  description  TEXT,
+  created_at   TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at   TEXT
+);
+
+-- As colunas de `item_type` em diante são o registro bibliográfico em CSL (decisao-csl). Acervos antigos ganham
+-- estas colunas e os índices em `ensure_additive_columns`, com o mesmo texto.
+CREATE TABLE IF NOT EXISTS edition (
+  id           INTEGER PRIMARY KEY,
+  work_id      INTEGER NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+  title        TEXT,
+  subtitle     TEXT,
+  publisher    TEXT,
+  pub_year     INTEGER,
+  pages        INTEGER,
+  format       TEXT,
+  language     TEXT,
+  cover_path   TEXT,
+  cover_url    TEXT,
+  rating       REAL CHECK (rating IS NULL OR (rating >= 0 AND rating <= 5)),
+  read_status  TEXT NOT NULL DEFAULT 'unread' CHECK (read_status IN ('unread', 'read')),
+  created_at   TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at   TEXT,
+  item_type    TEXT NOT NULL DEFAULT 'book' CHECK (item_type IN (
+    'article', 'article-journal', 'article-magazine', 'article-newspaper', 'bill', 'book', 'broadcast',
+    'chapter', 'classic', 'collection', 'dataset', 'document', 'entry', 'entry-dictionary',
+    'entry-encyclopedia', 'event', 'figure', 'graphic', 'hearing', 'interview', 'legal_case', 'legislation',
+    'manuscript', 'map', 'motion_picture', 'musical_score', 'pamphlet', 'paper-conference', 'patent',
+    'performance', 'periodical', 'personal_communication', 'post', 'post-weblog', 'regulation', 'report',
+    'review', 'review-book', 'software', 'song', 'speech', 'standard', 'thesis', 'treaty', 'webpage'
+  )),
+  csl_json     TEXT CHECK (csl_json IS NULL OR (length(csl_json) <= 65536 AND json_valid(csl_json) AND json_type(csl_json) = 'object')),
+  container_title TEXT,
+  issued       TEXT CHECK (issued IS NULL OR issued GLOB '[0-9][0-9][0-9][0-9]' OR issued GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'
+                 OR issued GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  volume       TEXT,
+  issue        TEXT,
+  page         TEXT,
+  citation_key TEXT CHECK (citation_key IS NULL OR citation_key <> '')
+);
+
+-- Autores e relacionamento N:N
+CREATE TABLE IF NOT EXISTS author (
+  id         INTEGER PRIMARY KEY,
+  name       TEXT NOT NULL,
+  sort_name  TEXT
+);
+
+-- Identificadores externos de autores (MusicBrainz/etc)
+CREATE TABLE IF NOT EXISTS author_identifier (
+  id         INTEGER PRIMARY KEY,
+  author_id  INTEGER NOT NULL REFERENCES author(id) ON DELETE CASCADE,
+  scheme     TEXT NOT NULL,
+  value      TEXT NOT NULL,
+  UNIQUE (scheme, value)
+);
+
+CREATE TABLE IF NOT EXISTS work_author (
+  work_id    INTEGER NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+  author_id  INTEGER NOT NULL REFERENCES author(id) ON DELETE CASCADE,
+  role       TEXT DEFAULT 'author',
+  PRIMARY KEY (work_id, author_id, role)
+);
+
+-- Identificadores externos (ISBN/OCLC/etc)
+CREATE TABLE IF NOT EXISTS identifier (
+  id          INTEGER PRIMARY KEY,
+  edition_id  INTEGER NOT NULL REFERENCES edition(id) ON DELETE CASCADE,
+  scheme      TEXT NOT NULL,
+  value       TEXT NOT NULL,
+  UNIQUE (scheme, value)
+);
+
+-- Arquivos físicos monitorados
+CREATE TABLE IF NOT EXISTS file (
+  id          INTEGER PRIMARY KEY,
+  edition_id  INTEGER REFERENCES edition(id) ON DELETE SET NULL,
+  path        TEXT NOT NULL UNIQUE,
+  ext         TEXT,
+  size_bytes  INTEGER,
+  sha256      TEXT UNIQUE,
+  mime        TEXT,
+  drm         INTEGER DEFAULT 0,
+  added_at    TEXT DEFAULT CURRENT_TIMESTAMP,
+  last_seen   TEXT
+);
+
+-- Cache bruto dos provedores
+CREATE TABLE IF NOT EXISTS provider_hit (
+  id          INTEGER PRIMARY KEY,
+  provider    TEXT NOT NULL,
+  remote_id   TEXT,
+  edition_id  INTEGER REFERENCES edition(id) ON DELETE SET NULL,
+  payload_json TEXT NOT NULL,
+  score       REAL,
+  fetched_at  TEXT DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(provider, remote_id)
+);
+
+-- Ratings externos (ex.: Open Library, Google Books)
+CREATE TABLE IF NOT EXISTS external_rating (
+  id         INTEGER PRIMARY KEY,
+  edition_id INTEGER NOT NULL REFERENCES edition(id) ON DELETE CASCADE,
+  source     TEXT NOT NULL,
+  average    REAL,
+  count      INTEGER,
+  scale      REAL,
+  url        TEXT,
+  fetched_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (edition_id, source)
+);
+
+CREATE INDEX IF NOT EXISTS idx_external_rating_edition ON external_rating(edition_id);
+
+-- Leituras de cada edição (RF-EST-03/04). Uma linha por leitura; releituras ganham um número
+-- maior (RN-04). O status do livro é o da leitura mais recente (RN-02). Sem leitura, o livro é
+-- "want_to_read". Aditivo: a coluna antiga edition.read_status continua, só deixa de ser a fonte.
+CREATE TABLE IF NOT EXISTS reading (
+  id              INTEGER PRIMARY KEY,
+  edition_id      INTEGER NOT NULL REFERENCES edition(id) ON DELETE CASCADE,
+  number          INTEGER NOT NULL DEFAULT 1 CHECK (number >= 1),
+  status          TEXT NOT NULL CHECK (status IN ('want_to_read', 'reading', 'read', 'paused', 'abandoned')),
+  started_on      TEXT,
+  finished_on     TEXT,
+  stopped_at_page INTEGER CHECK (stopped_at_page IS NULL OR stopped_at_page >= 1),
+  created_at      TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at      TEXT,
+  UNIQUE (edition_id, number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_reading_edition ON reading(edition_id);
+
+-- Séries e participação das obras
+CREATE TABLE IF NOT EXISTS series (
+  id    INTEGER PRIMARY KEY,
+  name  TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS series_entry (
+  series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+  work_id   INTEGER NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+  position  REAL,
+  PRIMARY KEY (series_id, work_id)
+);
+
+-- Tags
+CREATE TABLE IF NOT EXISTS tag (
+  id   INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS book_tag (
+  edition_id INTEGER NOT NULL REFERENCES edition(id) ON DELETE CASCADE,
+  tag_id     INTEGER NOT NULL REFERENCES tag(id) ON DELETE CASCADE,
+  PRIMARY KEY (edition_id, tag_id)
+);
+
+-- Coleções/pastas (hierárquicas, estilo Zotero)
+CREATE TABLE IF NOT EXISTS collection (
+  id         INTEGER PRIMARY KEY,
+  name       TEXT NOT NULL,
+  parent_id  INTEGER REFERENCES collection(id) ON DELETE CASCADE,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_collection_parent ON collection(parent_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_collection_sibling_name ON collection(parent_id, name);
+
+CREATE TABLE IF NOT EXISTS collection_item (
+  collection_id INTEGER NOT NULL REFERENCES collection(id) ON DELETE CASCADE,
+  edition_id    INTEGER NOT NULL REFERENCES edition(id) ON DELETE CASCADE,
+  added_at      TEXT DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (collection_id, edition_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_collection_item_edition ON collection_item(edition_id);
+
+-- Tasks (assíncronas, filas, etc.)
+CREATE TABLE IF NOT EXISTS task (
+  id          INTEGER PRIMARY KEY,
+  kind        TEXT NOT NULL,
+  payload_json TEXT,
+  status      TEXT NOT NULL DEFAULT 'pending',
+  result_json TEXT,
+  created_at  TEXT DEFAULT CURRENT_TIMESTAMP,
+  started_at  TEXT,
+  finished_at TEXT
+);
+
+-- Full-text search (FTS5) para catálogo
+CREATE VIRTUAL TABLE IF NOT EXISTS search
+USING fts5(
+  title,
+  authors,
+  series,
+  publisher,
+  tags,
+  content='',
+  contentless_delete=1,
+  tokenize = 'unicode61 remove_diacritics 2'
+);
+
+CREATE TABLE IF NOT EXISTS search_config (
+  key   TEXT PRIMARY KEY,
+  value TEXT
+);
+
+-- View para popular FTS
+CREATE VIEW IF NOT EXISTS vw_edition_search AS
+SELECT
+  e.id AS edition_id,
+  COALESCE(e.title, w.title) AS title,
+  (SELECT GROUP_CONCAT(a.name, ', ')
+     FROM work_author wa
+     JOIN author a ON a.id = wa.author_id
+    WHERE wa.work_id = w.id) AS authors,
+  (SELECT GROUP_CONCAT(s.name, ', ')
+     FROM series_entry se
+     JOIN series s ON s.id = se.series_id
+    WHERE se.work_id = w.id) AS series,
+  e.publisher,
+  (SELECT GROUP_CONCAT(t.name, ', ')
+     FROM book_tag bt
+     JOIN tag t ON t.id = bt.tag_id
+    WHERE bt.edition_id = e.id) AS tags
+FROM edition e
+JOIN work w ON w.id = e.work_id;
+
+-- Trigger para manter FTS sincronizado
+CREATE TRIGGER IF NOT EXISTS trg_search_insert
+AFTER INSERT ON edition BEGIN
+  INSERT INTO search(rowid, title, authors, series, publisher, tags)
+  SELECT NEW.id, title, authors, series, publisher, tags
+    FROM vw_edition_search
+   WHERE edition_id = NEW.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_search_update
+AFTER UPDATE ON edition BEGIN
+  DELETE FROM search WHERE rowid = OLD.id;
+  INSERT INTO search(rowid, title, authors, series, publisher, tags)
+  SELECT NEW.id, title, authors, series, publisher, tags
+    FROM vw_edition_search
+   WHERE edition_id = NEW.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_search_delete
+AFTER DELETE ON edition BEGIN
+  DELETE FROM search WHERE rowid = OLD.id;
+END;
+
+-- Resultados de identificação / métricas
+CREATE TABLE IF NOT EXISTS identify_result (
+  edition_id INTEGER PRIMARY KEY REFERENCES edition(id) ON DELETE CASCADE,
+  auto_accepted INTEGER NOT NULL,
+  chosen_provider TEXT,
+  top_score REAL NOT NULL,
+  candidates_json TEXT NOT NULL,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS match_event (
+  id INTEGER PRIMARY KEY,
+  edition_id INTEGER NOT NULL REFERENCES edition(id) ON DELETE CASCADE,
+  stage TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  candidate_rank INTEGER NOT NULL,
+  score REAL NOT NULL,
+  accepted INTEGER NOT NULL,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Manifesto de organização de arquivos
+CREATE TABLE IF NOT EXISTS organize_manifest (
+  id INTEGER PRIMARY KEY,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  template TEXT NOT NULL,
+  root TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'preview',
+  watcher_state TEXT,
+  notes TEXT
+);
+
+CREATE TABLE IF NOT EXISTS organize_op (
+  id INTEGER PRIMARY KEY,
+  manifest_id INTEGER NOT NULL REFERENCES organize_manifest(id) ON DELETE CASCADE,
+  edition_id INTEGER NOT NULL REFERENCES edition(id) ON DELETE CASCADE,
+  src_path TEXT NOT NULL,
+  dst_path TEXT NOT NULL,
+  reason TEXT,
+  status TEXT NOT NULL DEFAULT 'planned',
+  error TEXT,
+  src_sha256 TEXT,
+  dst_sha256 TEXT,
+  displaced_file_id INTEGER,
+  displaced_keep_path TEXT,
+  staging_tmp_path TEXT,
+  staging_tmp_dev INTEGER,
+  staging_tmp_ino INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_match_event_edition ON match_event(edition_id);
+CREATE INDEX IF NOT EXISTS idx_org_manifest_status ON organize_manifest(status);
+CREATE INDEX IF NOT EXISTS idx_org_op_manifest ON organize_op(manifest_id);
+CREATE INDEX IF NOT EXISTS idx_org_op_status ON organize_op(status);

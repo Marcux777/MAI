@@ -102,6 +102,12 @@ Para ordenar por estante, vale a primeira em ordem alfabética. Itens sem estant
 Em **Filtro**, escolha também o ano de início ou conclusão, a nota mínima ou os itens sem avaliação.
 A busca por título ou autor pode ser combinada com o filtro e a ordenação.
 
+Para trazer um banco de outra versão, feche o MAI de origem e escolha **Seu acervo → Importar acervo SQLite…**.
+Se já houver um acervo aberto, use **Trocar de acervo ou ajustar pastas** para voltar à seleção.
+Selecione o banco local e confirme. A MAI atualiza uma cópia privada separada e mostra a quantidade de obras, edições, arquivos registrados e estantes.
+O banco original fica intacto. Os ebooks permanecem nos caminhos registrados. Confira as pastas antes de abrir o novo acervo.
+Se houver um diário SQLite pendente, use o aplicativo de origem para fechar o banco corretamente ou gerar uma cópia de segurança.
+
 Na primeira vez, a tela "Seu acervo" pede para criar um acervo novo (`~/.local/share/MAI/data/mai.db`) ou escolher
 um banco existente e conferir as pastas. Nada é aberto sozinho. A interface **não** migra a estrutura de um banco
 por conta própria: se ele precisar de atualização, ela avisa, não altera nada e oferece **Atualizar este acervo**.

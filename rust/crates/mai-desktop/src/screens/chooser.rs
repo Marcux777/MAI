@@ -29,6 +29,57 @@ pub(crate) fn build(app: &Rc<App>) -> gtk::Widget {
     super::scrolled(&column)
 }
 
+fn pick_catalog(app: &Rc<App>) {
+    let picker = gtk::FileDialog::builder().title("Escolher banco SQLite do MAI").modal(true).build();
+    let weak = Rc::downgrade(app);
+    picker.open(Some(app.window()), gio::Cancellable::NONE, move |answer| {
+        let (Some(app), Ok(file)) = (weak.upgrade(), answer) else { return };
+        let Some(source) = file.path() else { return app.fail("Escolha um arquivo local.".into()) };
+        let dialog = gtk::AlertDialog::builder()
+            .message("Importar como novo acervo?")
+            .detail(format!(
+                "{}\n\nApenas a cópia será atualizada. Depois, confira as pastas para acessar os arquivos vinculados.",
+                source.display()
+            ))
+            .buttons(["Cancelar", "Importar"]).default_button(0).cancel_button(0).modal(true).build();
+        dialog.choose(Some(app.window()), gio::Cancellable::NONE, move |choice| {
+            if let (Some(app), Ok(1)) = (weak.upgrade(), choice) {
+                import_catalog(&app, source);
+            }
+        });
+    });
+}
+
+fn import_catalog(app: &Rc<App>, source: PathBuf) {
+    if app.library().is_some() || app.state.borrow().busy {
+        return;
+    }
+    app.state.borrow_mut().busy = true;
+    app.render();
+    let handle = Rc::clone(app);
+    let dirs = app.environment.dirs.clone();
+    app.background(async move {
+        let original = source.clone();
+        let result = gio::spawn_blocking(move || mai_app::import_catalog(&dirs, &source)).await;
+        handle.state.borrow_mut().busy = false;
+        match result {
+            Ok(Ok(report)) => {
+                let mut config = suggest_folders(&handle.environment.dirs, &original, &handle.environment.lookup);
+                config.db_path = report.path.clone();
+                handle.choose_again(Some(config));
+                let summary = format!(
+                    "Obras: {} · Edições: {} · Arquivos registrados: {} · Estantes: {}\n\nNovo banco: {}\n\nConfira as pastas antes de abrir.",
+                    report.works, report.editions, report.files, report.collections, report.path.display()
+                );
+                gtk::AlertDialog::builder().message("Acervo importado").detail(summary)
+                    .modal(true).buttons(["Fechar"]).build().show(Some(handle.window()));
+            }
+            Ok(Err(error)) => handle.fail(error.message()),
+            Err(_) => handle.fail("Falha interna ao importar o acervo.".into()),
+        }
+    });
+}
+
 fn ask_folders(app: &Rc<App>, db_path: PathBuf) {
     let config = {
         let state = app.state.borrow();
@@ -115,6 +166,18 @@ fn choices(app: &Rc<App>) -> gtk::Box {
     other.set_halign(gtk::Align::Start);
     existing.append(&other);
     column.append(&existing);
+
+    let previous = panel("Importar acervo de outra versão do MAI");
+    previous.append(&label(
+        "Feche o MAI de origem. A importação cria uma cópia do banco SQLite e preserva o original. Os ebooks ficam nas pastas de origem.",
+        &["muted"],
+    ));
+    let handle = Rc::clone(app);
+    let import = button("Importar acervo SQLite…", &[], move || pick_catalog(&handle));
+    import.set_widget_name("import-sqlite");
+    import.set_halign(gtk::Align::Start);
+    previous.append(&import);
+    column.append(&previous);
 
     let lost = panel("Recuperar de uma cópia de segurança");
     lost.append(&label(

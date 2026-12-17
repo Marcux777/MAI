@@ -36,7 +36,7 @@ mod work_import;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 
-pub use backup::{restore_as_new, ExportFormat};
+pub use backup::{import_catalog, restore_as_new, CatalogImport, ExportFormat};
 pub use catalog_entry::{lookup_books, BookDraft, BookMatch, CatalogField, LookupResults};
 pub use config::{validate_folder, AppDirs, DesktopConfig, LibraryConfig, Privacy, UpdatesConfig};
 pub use covers::{
