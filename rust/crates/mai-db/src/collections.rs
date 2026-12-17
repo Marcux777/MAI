@@ -257,3 +257,89 @@ pub fn remove_collection_items_tx(
     }
     Ok(removed)
 }
+
+fn storage(e: rusqlite::Error) -> PortError {
+    PortError::Storage(e.to_string())
+}
+
+/// O que identifica uma estante por assunto, além do lugar dela na árvore.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Subjects {
+    pub description: String,
+    pub tags: Vec<String>,
+}
+
+/// Descrição e assuntos das estantes que têm algum, em duas consultas.
+pub fn subjects_conn(conn: &Connection) -> Result<HashMap<i64, Subjects>, PortError> {
+    let mut all: HashMap<i64, Subjects> = HashMap::new();
+    let mut stmt = conn.prepare("SELECT id, description FROM collection WHERE description IS NOT NULL").map_err(storage)?;
+    for row in stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(storage)? {
+        let (id, description) = row.map_err(storage)?;
+        all.entry(id).or_default().description = description;
+    }
+    let mut stmt = conn.prepare("SELECT collection_id, name FROM collection_tag ORDER BY rowid").map_err(storage)?;
+    for row in stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(storage)? {
+        let (id, name) = row.map_err(storage)?;
+        all.entry(id).or_default().tags.push(name);
+    }
+    Ok(all)
+}
+
+pub fn require_collection_conn(conn: &Connection, id: i64) -> Result<(), PortError> {
+    conn.query_row("SELECT 1 FROM collection WHERE id = ?1", [id], |_| Ok(()))
+        .optional()
+        .map_err(storage)?
+        .ok_or_else(|| PortError::NotFound(format!("Coleção {id} não encontrada")))
+}
+
+/// Grava os campos enviados, já validados por `mai_core::shelf`, e devolve título, descrição e assuntos. Descrição
+/// vazia vira ausência. A lista de assuntos é substituída inteira.
+pub fn set_subjects_tx(
+    conn: &Connection,
+    id: i64,
+    description: Option<&str>,
+    tags: Option<&[String]>,
+) -> Result<(String, Subjects), PortError> {
+    require_collection_conn(conn, id)?;
+    if let Some(description) = description {
+        conn.execute("UPDATE collection SET description = NULLIF(?1, '') WHERE id = ?2", params![description, id])
+            .map_err(storage)?;
+    }
+    if let Some(tags) = tags {
+        conn.execute("DELETE FROM collection_tag WHERE collection_id = ?1", [id]).map_err(storage)?;
+        let mut insert = conn.prepare("INSERT INTO collection_tag(collection_id, name) VALUES (?1, ?2)").map_err(storage)?;
+        for tag in tags {
+            insert.execute(params![id, tag]).map_err(storage)?;
+        }
+    }
+    conn.execute("UPDATE collection SET updated_at = ?1 WHERE id = ?2", params![now_utc_sqlite(), id]).map_err(storage)?;
+    record_conn(conn, id)
+}
+
+/// Inclui ou retira edições ativas. Uma ausente ou na lixeira recusa todas (`InvalidInput`).
+pub fn set_items_tx(conn: &Connection, id: i64, editions: &[i64], present: bool) -> Result<(), PortError> {
+    require_collection_conn(conn, id)?;
+    for &edition in editions {
+        if !crate::trash::active(conn, edition)? {
+            return Err(PortError::InvalidInput(format!("Edição {edition} indisponível")));
+        }
+    }
+    if present {
+        add_collection_items_tx(conn, id, editions)?;
+    } else {
+        remove_collection_items_tx(conn, id, editions)?;
+    }
+    Ok(())
+}
+
+/// Título, descrição e assuntos de uma estante.
+fn record_conn(conn: &Connection, id: i64) -> Result<(String, Subjects), PortError> {
+    let (name, description) = conn
+        .query_row("SELECT name, COALESCE(description, '') FROM collection WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()
+        .map_err(storage)?
+        .ok_or_else(|| PortError::NotFound(format!("Coleção {id} não encontrada")))?;
+    let mut stmt = conn.prepare("SELECT name FROM collection_tag WHERE collection_id = ?1 ORDER BY rowid").map_err(storage)?;
+    let tags = stmt.query_map([id], |r| r.get(0)).map_err(storage)?.collect::<Result<_, _>>().map_err(storage)?;
+    Ok((name, Subjects { description, tags }))
+}

@@ -60,7 +60,7 @@ pub use review::{
     merge_backup_dir, MergeRefusal, MergeReport, MergeTarget, ReviewAction, ReviewCandidate,
     ReviewEntry, ReviewOutcome, ReviewQueue, QUEUE_PAGE,
 };
-pub use shelves::ShelfChoice;
+pub use shelves::{ShelfChoice, ShelfEdit, ShelfRecord};
 pub use work_import::{
     find_europe_pmc_pdf, find_open_pdf, lookup_work, open_download, parse_work, AttachOutcome, PdfFetcher, PdfSource,
     RegisterOutcome, WorkMatch,

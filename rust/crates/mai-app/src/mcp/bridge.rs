@@ -167,8 +167,7 @@ impl Worker {
         let organize = organize && self.organize;
         let pdf = pdf && self.pdf;
         if !tools::available(&name, add, pdf, attach.is_some(), edit, text, annotations, organize, bibliography, notes)
-            || !args.is_object()
-            || (tools::single_argument(&name) && args.as_object().is_none_or(|o| o.len() != 1))
+            || !tools::arguments_fit(&name, &args, organize)
         {
             return Err("Operação não autorizada pelo desktop ou argumentos inválidos.".into());
         }
@@ -202,6 +201,8 @@ impl Worker {
         if result["status"] == "updated"
             || result["status"] == "added"
             || result["status"] == "attached"
+            // Artigo que já existia e entrou numa estante.
+            || (result["status"] == "exists" && result["collection_id"].is_i64())
         {
             self.changed.store(true, SeqCst);
         }

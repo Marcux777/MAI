@@ -265,6 +265,13 @@ fn ensure_additive_columns(conn: &Connection) -> Result<(), PortError> {
             PortError::Storage(format!("failed to add organize_op.staging_tmp_ino: {e}"))
         })?;
     }
+    if !table_columns(conn, "collection")?.iter().any(|c| c == "description") {
+        conn.execute(
+            "ALTER TABLE collection ADD COLUMN description TEXT CHECK (description IS NULL OR length(description) <= 500)",
+            [],
+        )
+        .map_err(|e| PortError::Storage(format!("failed to add collection.description: {e}")))?;
+    }
     let reading_cols = table_columns(conn, "reading")?;
     if !reading_cols.iter().any(|c| c == "current_page") {
         conn.execute(
