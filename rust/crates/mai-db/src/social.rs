@@ -20,6 +20,9 @@ enum MatchKind {
     Title,
 }
 
+mod desktop;
+pub use desktop::{goodreads_candidates, insert_goodreads_tx};
+
 pub fn sync_goodreads_conn(
     conn: &Connection,
     rows: &[GoodreadsRow],
