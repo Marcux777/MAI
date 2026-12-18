@@ -1548,7 +1548,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "mai-api"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1578,7 +1578,7 @@ dependencies = [
 
 [[package]]
 name = "mai-app"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "libc",
@@ -1601,7 +1601,7 @@ dependencies = [
 
 [[package]]
 name = "mai-cli"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "axum",
  "clap",
@@ -1619,7 +1619,7 @@ dependencies = [
 
 [[package]]
 name = "mai-core"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "csv",
  "proptest",
@@ -1632,7 +1632,7 @@ dependencies = [
 
 [[package]]
 name = "mai-db"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "mai-core",
@@ -1645,7 +1645,7 @@ dependencies = [
 
 [[package]]
 name = "mai-desktop"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "gtk4",
  "mai-app",
@@ -1657,7 +1657,7 @@ dependencies = [
 
 [[package]]
 name = "mai-desktop-core"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "mai-app",
  "mai-core",
@@ -1665,7 +1665,7 @@ dependencies = [
 
 [[package]]
 name = "mai-extract"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "libc",
  "lopdf",
@@ -1682,7 +1682,7 @@ dependencies = [
 
 [[package]]
 name = "mai-providers"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "mai-core",
  "rand 0.8.8",
@@ -1697,7 +1697,7 @@ dependencies = [
 
 [[package]]
 name = "mai-runtime"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "libc",
@@ -1718,7 +1718,7 @@ dependencies = [
 
 [[package]]
 name = "mai-testkit"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "serde_json",
 ]

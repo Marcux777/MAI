@@ -7,16 +7,27 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-18
+
 ### Added
-- Com `--allow-organize`, o agente dá título, descrição e assuntos às estantes, procura por assunto, vê os itens sem
-  estante, move até 100 de uma vez e cadastra um artigo já na estante certa.
+- No menu **Aparência**, escolha separadamente o estilo do tema, da navegação e das prateleiras. O visual clássico continua sendo o padrão; o estilo moderno é opcional, e claro e escuro funcionam com qualquer combinação.
+- Inicie uma releitura preservando as sessões, o progresso e a nota de cada leitura no histórico.
+- Vincule um EPUB a uma edição já cadastrada. Filtre a biblioteca por ano de leitura e nota e ordene por status, estante ou data de leitura.
+- Importe um CSV do Goodreads com prévia. A importação não sobrescreve edições existentes. Acervos SQLite antigos compatíveis são importados em uma cópia verificada, sem alterar o original.
+- O indicador na barra superior mostra o estado de rede informado pelo sistema, sem prometer acesso a um serviço específico.
+- Com `--allow-organize`, o agente pode editar descrições e assuntos de estantes, localizar itens sem estante, mover até 100 de uma vez e cadastrar artigos diretamente na estante escolhida.
 
 ### Changed
-- O acervo ganha descrição e assuntos de estante. Ao abrir um acervo existente, a MAI pede "Atualizar este acervo" e
-  grava uma cópia de segurança antes. Até lá, o `mai-mcp` novo recusa as consultas sem alterar nada.
+- Preferências de idioma e de consultas online por finalidade. Sem escolha de idioma, o desktop segue o idioma do sistema quando reconhecido.
+- O esquema do acervo ganha campos de descrição e assuntos das estantes e notas por leitura. Para atualizar um acervo existente, confirme a atualização no desktop; a MAI cria uma cópia de segurança antes de modificar o banco.
 
 ### Fixed
-- Estantes com poucos itens não abrem mais vãos entre as capas, e cada legenda fica embaixo do seu livro.
+- A nota anterior à primeira leitura é preservada, inclusive ao importar do Goodreads. Sessões com data futura são recusadas; uma sessão anterior à mais recente entra apenas no histórico.
+- Desligar **Adicionar artigo** bloqueia imediatamente as consultas externas e downloads por identificador via MCP na sessão aberta, sem desligar a busca local.
+- Ao trocar de acervo, o seletor pendente de destino BibTeX é cancelado. Capas de estantes com poucos livros se mantêm juntas, com as legendas alinhadas.
+
+### Uso e instalação
+- O download assinado inclui o desktop para Linux x86-64. Consulte as [instruções de instalação](https://github.com/Marcux777/MAI/blob/v0.7.2/README.md).
 
 ## [0.7.1] - 2026-12-13
 
