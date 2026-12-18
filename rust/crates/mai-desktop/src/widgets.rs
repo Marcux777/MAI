@@ -180,7 +180,10 @@ fn fallback_cover(book: &Book, width: i32, height: i32) -> gtk::Box {
         text.add_css_class("compact");
     }
     text.set_valign(gtk::Align::End);
-    for (value, class, lines) in [(&book.title, "cover-title", 5), (&book.authors, "cover-author", 2)] {
+    let title_lines = if width == SHELF_WIDTH { 3 } else { 5 };
+    for (value, class, lines) in
+        [(&book.title, "cover-title", title_lines), (&book.authors, "cover-author", 2)]
+    {
         let line = label(value, &[class]);
         line.set_ellipsize(pango::EllipsizeMode::End);
         line.set_lines(lines);
@@ -190,6 +193,27 @@ fn fallback_cover(book: &Book, width: i32, height: i32) -> gtk::Box {
     // Sobreposto, o texto não entra na medida: um título longo alargava a capa e abria vãos na prateleira.
     let face = gtk::Overlay::new();
     face.set_vexpand(true);
+    // A ilustração acompanha a paleta do título e não interfere na medida da capa.
+    let art = gtk::DrawingArea::new();
+    let palette = core::cover_color(&book.title);
+    art.set_draw_func(move |_, cr, width, height| {
+        let w = f64::from(width);
+        let h = f64::from(height);
+        let x = w * [0.32, 0.5, 0.68][palette % 3];
+        cr.set_source_rgba(1.0, 0.87, 0.61, 0.94);
+        cr.arc(x, h * 0.21, w * 0.13, 0.0, std::f64::consts::TAU);
+        let _ = cr.fill();
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.42);
+        cr.set_line_width(1.2);
+        for i in 0..6 {
+            let y = h * 0.32 + f64::from(i) * 4.0;
+            let rise = if palette % 2 == 0 { 0.12 } else { -0.12 };
+            cr.move_to(0.0, y);
+            cr.curve_to(w * 0.4, y - h * rise, w * 0.6, y + h * rise, w, y);
+            let _ = cr.stroke();
+        }
+    });
+    face.set_child(Some(&art));
     face.add_overlay(&text);
     cover.append(&face);
     cover
@@ -298,7 +322,7 @@ fn quick_details_on(app: &Rc<App>, widget: &gtk::Button, id: i64) {
 
 /// Prateleira: título, setas, livros apoiados na tábua e a legenda de cada um.
 pub fn shelf(app: &Rc<App>, snapshot: &Snapshot, shelf: &Shelf) -> gtk::Box {
-    let outer = vbox(8);
+    let outer = classed(vbox(12), &["shelf-section"]);
     let head = hbox(8);
     let titles = vbox(2);
     titles.set_hexpand(true);
@@ -307,6 +331,7 @@ pub fn shelf(app: &Rc<App>, snapshot: &Snapshot, shelf: &Shelf) -> gtk::Box {
     head.append(&titles);
 
     let books = hbox(18);
+    books.set_margin_top(7);
     books.set_margin_start(14);
     books.set_margin_end(14);
     let captions = hbox(18);
@@ -316,7 +341,7 @@ pub fn shelf(app: &Rc<App>, snapshot: &Snapshot, shelf: &Shelf) -> gtk::Box {
         let card = card(app, book);
         books.append(&card);
         let text = app.book_caption(book);
-        let caption = label(&text, &["muted", "small", "strong"]);
+        let caption = tag(&text, &["shelf-caption"]);
         caption.set_size_request(SHELF_WIDTH, -1);
         // A capa tem a borda da lombada além da largura; a legenda segue a largura real do cartão.
         let pair = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
