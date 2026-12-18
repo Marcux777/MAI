@@ -176,11 +176,28 @@ impl Privacy {
 #[serde(rename_all = "snake_case")]
 pub enum LookupKind { Books, Articles, Covers, Import, Automatic, Manual }
 
+/// Opções visuais independentes. Ausência preserva a aparência clássica.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Appearance {
+    pub modern_theme: bool,
+    pub modern_navigation: bool,
+    pub modern_shelves: bool,
+}
+
+impl Appearance {
+    fn is_classic(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
     pub language: Option<String>,
     pub disabled: Vec<LookupKind>,
+    #[serde(skip_serializing_if = "Appearance::is_classic")]
+    pub appearance: Appearance,
 }
 
 impl Preferences {
@@ -304,6 +321,7 @@ mod privacy_tests {
         let prefs: Preferences = toml::from_str("language = 'pt'\nfuture_option = true").unwrap();
         assert_eq!(prefs.language.as_deref(), Some("pt"));
         assert!(prefs.disabled.is_empty());
+        assert!(prefs.appearance.is_classic());
     }
 
     #[test]
@@ -314,6 +332,11 @@ mod privacy_tests {
         let choices = Preferences {
             language: Some("pt".into()),
             disabled: vec![LookupKind::Books, LookupKind::Automatic],
+            appearance: Appearance {
+                modern_theme: true,
+                modern_navigation: false,
+                modern_shelves: true,
+            },
         };
         choices.save(&dirs).unwrap();
         assert_eq!(Preferences::load(&dirs).unwrap(), choices);

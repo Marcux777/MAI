@@ -162,7 +162,7 @@ pub struct App {
     pub(crate) status: gtk::Box,
     tabs: Vec<(Screen, gtk::Button)>,
     network: crate::network::Indicator,
-    theme_button: gtk::Button,
+    theme_button: gtk::MenuButton,
     search: gtk::SearchEntry,
     load: RefCell<Generation>,
     search_turn: RefCell<Generation>,
@@ -215,7 +215,7 @@ impl App {
             Ok(prefs) => (prefs, error),
             Err(e) => {
                 use mai_app::LookupKind::*;
-                (mai_app::Preferences { language:None, disabled:vec![Books,Articles,Covers,Import,Automatic,Manual] }, Some(e.message()))
+                (mai_app::Preferences { language:None, disabled:vec![Books,Articles,Covers,Import,Automatic,Manual], ..Default::default() }, Some(e.message()))
             }
         };
         let language = preferences.language.as_deref().and_then(UiLanguage::parse)
@@ -226,7 +226,9 @@ impl App {
                 && !preferences.disabled.contains(&mai_app::LookupKind::Articles),
         ));
         let css = theme::install();
-        theme::apply(&css, config.dark.unwrap_or_else(theme::system_dark));
+        let appearance = preferences.appearance;
+        theme::apply_appearance(&css, config.dark.unwrap_or_else(theme::system_dark), appearance.modern_theme,
+            appearance.modern_navigation, appearance.modern_shelves);
 
         let topbar = classed(hbox(4), &["topbar"]);
         let brand = hbox(8);
@@ -265,7 +267,9 @@ impl App {
         topbar.append(&search);
         let network = crate::network::indicator(language);
         topbar.append(&network.label);
-        let theme_button = gtk::Button::new();
+        let theme_button = gtk::MenuButton::new();
+        theme_button.set_widget_name("appearance-menu");
+        theme_button.set_popover(Some(&gtk::Popover::new()));
         theme_button.set_halign(gtk::Align::End);
         theme_button.set_valign(gtk::Align::Center);
         topbar.append(&theme_button);
@@ -405,12 +409,12 @@ impl App {
             });
         }
         let weak = Rc::downgrade(self);
-        self.theme_button.connect_clicked(move |_| {
-            if let Some(app) = weak.upgrade() {
-                let dark = !app.dark();
-                app.set_dark(dark);
-            }
-        });
+        if let Some(popover) = self.theme_button.popover() {
+            popover.connect_show(move |popover| {
+                let Some(app) = weak.upgrade() else { return };
+                popover.set_child(Some(&app.appearance_options()));
+            });
+        }
         let weak = Rc::downgrade(self);
         // `search-changed` já espera a pausa na digitação.
         self.search.connect_search_changed(move |entry| {
@@ -467,21 +471,111 @@ impl App {
 
     pub fn set_dark(self: &Rc<Self>, dark: bool) {
         self.state.borrow_mut().config.dark = Some(dark);
-        theme::apply(&self.css, dark);
-        // A folha de estilos já atualiza os controles. Reconstruí-los perde a rolagem.
-        self.update_theme_button();
+        self.apply_appearance();
         self.save_config();
+        let settings_open = self.state.borrow().screen == Screen::Data;
+        if settings_open {
+            self.render();
+        }
+    }
+
+    pub(crate) fn modern_theme(&self) -> bool {
+        self.state.borrow().preferences.appearance.modern_theme
+    }
+
+    pub(crate) fn modern_shelves(&self) -> bool {
+        self.state.borrow().preferences.appearance.modern_shelves
+    }
+
+    fn apply_appearance(&self) {
+        let appearance = self.state.borrow().preferences.appearance;
+        // A folha de estilos atualiza a navegação e as cores sem perder a rolagem.
+        theme::apply_appearance(&self.css, self.dark(), appearance.modern_theme,
+            appearance.modern_navigation, appearance.modern_shelves);
     }
 
     fn update_theme_button(&self) {
-        let (icon, action) = if self.dark() {
-            ("☀", "Usar tema claro")
-        } else {
-            ("☾", "Usar tema escuro")
+        let title = self.tr("Aparência", "Appearance");
+        self.theme_button.set_label(title);
+        self.theme_button.set_tooltip_text(Some(title));
+        self.theme_button.update_property(&[gtk::accessible::Property::Label(title)]);
+    }
+
+    fn appearance_options(self: &Rc<Self>) -> gtk::Box {
+        let column = vbox(8);
+        column.set_margin_top(8);
+        column.set_margin_bottom(8);
+        column.set_margin_start(8);
+        column.set_margin_end(8);
+
+        let row = |title: &str, name: &str, labels: (&str, &str), second: bool,
+                   on_change: Box<dyn Fn(bool)>| {
+            let outer = vbox(4);
+            let heading = widgets::label(title, &["strong"]);
+            outer.append(&heading);
+            let choices = hbox(8);
+            let first = gtk::CheckButton::with_label(labels.0);
+            let last = gtk::CheckButton::with_label(labels.1);
+            first.set_widget_name(&format!("{name}-first"));
+            last.set_widget_name(&format!("{name}-second"));
+            last.set_group(Some(&first));
+            if second { last.set_active(true); } else { first.set_active(true); }
+            let save = Rc::new(on_change);
+            let choose_first = save.clone();
+            first.connect_toggled(move |button| {
+                if button.is_active() {
+                    choose_first(false);
+                }
+            });
+            last.connect_toggled(move |button| {
+                if button.is_active() {
+                    save(true);
+                }
+            });
+            choices.append(&first);
+            choices.append(&last);
+            outer.append(&choices);
+            column.append(&outer);
         };
-        self.theme_button.set_label(icon);
-        self.theme_button.set_tooltip_text(Some(action));
-        self.theme_button.update_property(&[gtk::accessible::Property::Label(action)]);
+
+        let weak = Rc::downgrade(self);
+        row(self.tr("Modo", "Mode"), "appearance-mode", (self.tr("Claro", "Light"), self.tr("Escuro", "Dark")),
+            self.dark(), Box::new(move |dark| { if let Some(app) = weak.upgrade() { app.set_dark(dark); } }));
+        let appearance = self.state.borrow().preferences.appearance;
+        let variants = (self.tr("Clássico", "Classic"), self.tr("Moderno", "Modern"));
+        let axes: [(_, _, _, fn(&mut mai_app::Appearance, bool)); 3] = [
+            (self.tr("Tema e cores", "Theme and colors"), "appearance-theme", appearance.modern_theme,
+                |prefs, modern| prefs.modern_theme = modern),
+            (self.tr("Navegação", "Navigation"), "appearance-nav", appearance.modern_navigation,
+                |prefs, modern| prefs.modern_navigation = modern),
+            (self.tr("Prateleiras", "Shelves"), "appearance-shelves", appearance.modern_shelves,
+                |prefs, modern| prefs.modern_shelves = modern),
+        ];
+        for (label, name, current, set) in axes {
+            let weak = Rc::downgrade(self);
+            row(label, name, variants, current, Box::new(move |modern| {
+                if let Some(app) = weak.upgrade() {
+                    app.change_appearance(|appearance| set(appearance, modern));
+                }
+            }));
+        }
+        column
+    }
+
+    fn change_appearance(self: &Rc<Self>, change: impl FnOnce(&mut mai_app::Appearance)) {
+        let previous = self.state.borrow().preferences.appearance;
+        change(&mut self.state.borrow_mut().preferences.appearance);
+        let current = self.state.borrow().preferences.appearance;
+        if current == previous { return; }
+        self.apply_appearance();
+        let home_open = self.state.borrow().screen == Screen::Home;
+        if previous.modern_shelves != current.modern_shelves
+            || (home_open && previous.modern_theme != current.modern_theme)
+        {
+            // Apenas os widgets com diferenças estruturais precisam ser reconstruídos.
+            self.render();
+        }
+        self.save_preferences(false);
     }
 
     /// Consultas a catálogos online: só com o ambiente ligado e com a escolha feita em Configurações.
@@ -499,32 +593,49 @@ impl App {
 
     pub(crate) fn change_preferences(self: &Rc<Self>, change: impl FnOnce(&mut mai_app::Preferences)) {
         let automatic_before = self.allows(mai_app::LookupKind::Automatic);
-        let prefs = {
+        {
             let mut state = self.state.borrow_mut();
-            if state.saving_preferences { return; }
-            state.saving_preferences = true;
             change(&mut state.preferences);
             if let Some(lang) = state.preferences.language.as_deref().and_then(UiLanguage::parse) {
                 state.language = lang;
             }
-            state.preferences.clone()
-        };
+        }
         self.update_article_online();
         if !self.allows(mai_app::LookupKind::Automatic) {
             self.drop_metadata();
         } else if !automatic_before && self.state.borrow().organizer != OrganizerGate::Checking {
             self.start_metadata();
         }
-        let dirs = self.environment.dirs.clone();
-        let app = self.clone();
+        self.save_preferences(true);
         self.render();
+    }
+
+    fn save_preferences(self: &Rc<Self>, refresh_controls: bool) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.saving_preferences { return; }
+            state.saving_preferences = true;
+        }
+        let app = self.clone();
         self.background(async move {
-            let saved = gio::spawn_blocking(move || prefs.save(&dirs)).await;
-            app.state.borrow_mut().saving_preferences = false;
-            if matches!(saved,Ok(Ok(()))) {
-                app.render();
-            } else {
-                app.fail("Não foi possível salvar as preferências. A mudança vale apenas nesta sessão.".into());
+            // Serializa as gravações. Uma opção visual escolhida durante um save
+            // anterior não é perdida nem sobrescrita por um snapshot antigo.
+            loop {
+                let prefs = app.state.borrow().preferences.clone();
+                let snapshot = prefs.clone();
+                let dirs = app.environment.dirs.clone();
+                let saved = gio::spawn_blocking(move || snapshot.save(&dirs)).await;
+                if prefs != app.state.borrow().preferences { continue; }
+                app.state.borrow_mut().saving_preferences = false;
+                if !matches!(saved, Ok(Ok(()))) {
+                    app.fail(app.tr(
+                        "Não foi possível salvar as preferências. A mudança vale apenas nesta sessão.",
+                        "Could not save preferences. The change applies only to this session.",
+                    ).into());
+                } else if refresh_controls || app.state.borrow().screen == Screen::Data {
+                    app.render();
+                }
+                break;
             }
         });
     }

@@ -125,7 +125,7 @@ Em **Configurações**:
   Goodreads. No CSV, os cinco status viram as três estantes do Goodreads (Pausado e Abandonado ficam também como
   estante comum).
 - **Idioma** permite escolher português ou inglês para a navegação e os controles localizados. Sem uma escolha salva, o MAI segue o idioma do sistema e usa português quando não reconhece o idioma. Algumas telas ainda têm textos apenas em português.
-- **Aparência** usa o tema inicial do GTK até a escolha explícita entre claro e escuro.
+- **Aparência**, no cabeçalho, permite escolher separadamente o tema e as cores, a navegação e as prateleiras. Cada opção tem os estilos clássico (padrão) e moderno. O modo claro ou escuro é independente; até a primeira escolha, ele acompanha o tema do GTK. As escolhas são aplicadas na hora e mantidas ao reabrir.
 - **Conexão** na barra superior mostra o estado informado pelo sistema. A rede pode estar offline, limitada ou exigir login. Se o sistema não puder determinar a conexão, aparece “Rede incerta”. O indicador não testa serviços externos nem muda as permissões de consulta.
 - **Internet** liga ou desliga as consultas online. Ligadas (padrão), a importação envia o ISBN ou o título e o
   primeiro autor ao Open Library, ao Google Books e ao BookBrainz, e a busca de **Adicionar livro** envia o termo

@@ -65,9 +65,13 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     if !about.is_empty() {
         words.append(&label(&about, &["muted"]));
     }
-    let status = widgets::tag(app.status_label(latest), &["hero-status"]);
-    status.set_halign(gtk::Align::Start);
-    words.append(&status);
+    if app.modern_theme() {
+        let status = widgets::tag(app.status_label(latest), &["hero-status"]);
+        status.set_halign(gtk::Align::Start);
+        words.append(&status);
+    } else {
+        words.append(&label(app.status_label(latest), &["strong"]));
+    }
     let actions = hbox(10);
     actions.set_margin_top(8);
     let id = latest.id;
