@@ -444,6 +444,101 @@ fn session_shots(app: &std::rc::Rc<App>, dirs: &AppDirs, root: &Path, out: &Path
     Ok(())
 }
 
+fn appearance_option(app: &std::rc::Rc<App>, id: &str) -> Result<(), String> {
+    let menu = find(app.window().upcast_ref(), "appearance-menu")
+        .and_then(|w| w.downcast::<gtk::MenuButton>().ok())
+        .ok_or("menu de aparência ausente")?;
+    menu.popup();
+    let popover = menu.popover().ok_or("opções de aparência ausentes")?;
+    let option = find(popover.upcast_ref(), id)
+        .and_then(|w| w.downcast::<gtk::CheckButton>().ok())
+        .ok_or_else(|| format!("opção de aparência ausente: {id}"))?;
+    option.set_active(true);
+    menu.popdown();
+    if !app.pump_until_settled(Duration::from_millis(150)) {
+        return Err(format!("a aparência não assentou: {id}"));
+    }
+    if let Some(error) = app.error_message() {
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn has_widget(root: &gtk::Widget, test: &impl Fn(&gtk::Widget) -> bool) -> bool {
+    test(root) || {
+        let mut child = root.first_child();
+        let mut found = false;
+        while let Some(widget) = child {
+            if has_widget(&widget, test) {
+                found = true;
+                break;
+            }
+            child = widget.next_sibling();
+        }
+        found
+    }
+}
+
+fn appearance_smoke(
+    app: &std::rc::Rc<App>,
+    dirs: &AppDirs,
+    featured: i64,
+    covered: i64,
+) -> Result<(), String> {
+    let root: &gtk::Widget = app.window().upcast_ref();
+    let settle = || {
+        if app.pump_until_settled(Duration::from_millis(150)) {
+            Ok(())
+        } else {
+            Err("a tela não assentou".to_string())
+        }
+    };
+    for (theme, nav, shelves, dark) in [
+        (false, false, false, false),
+        (true, false, false, false),
+        (true, true, false, true),
+        (false, true, true, true),
+        (false, false, false, false),
+    ] {
+        for (kind, second) in [("theme", theme), ("nav", nav), ("shelves", shelves), ("mode", dark)] {
+            appearance_option(app, &format!("appearance-{kind}-{}", if second { "second" } else { "first" }))?;
+        }
+        let saved = mai_app::Preferences::load(dirs).map_err(|e| e.message())?.appearance;
+        if (saved.modern_theme, saved.modern_navigation, saved.modern_shelves) != (theme, nav, shelves) {
+            return Err("as escolhas de aparência não foram gravadas separadamente".into());
+        }
+        if !gtk::Settings::default().is_some_and(|s| s.property::<bool>("gtk-application-prefer-dark-theme") == dark) {
+            return Err("o modo claro/escuro divergiu da escolha".into());
+        }
+        app.go(Screen::Home);
+        settle()?;
+        if has_widget(root, &|w| w.has_css_class("hero-status")) != theme {
+            return Err("o estilo do destaque não acompanha o tema".into());
+        }
+        app.go(Screen::Library);
+        settle()?;
+        let card = find(root, &format!("book-{featured}")).ok_or("cartão sintético ausente")?;
+        if has_widget(root, &|w| w.has_css_class("shelf-section")) != shelves
+            || find(&card, "generated-cover-art").is_some() != shelves
+        {
+            return Err("a aparência da prateleira e da capa de reserva não acompanha a escolha".into());
+        }
+        app.go(Screen::Book(covered));
+        settle()?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !has_widget(root, &|w| w.is::<gtk::Picture>() && w.has_css_class("cover")) {
+            if std::time::Instant::now() >= deadline {
+                return Err("a capa cadastrada não substituiu a capa de reserva".into());
+            }
+            let context = gtk::glib::MainContext::default();
+            context.iteration(false);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    println!("PASS aparência independente, sem mudar a capa cadastrada");
+    Ok(())
+}
+
 fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
     let dirs = AppDirs {
@@ -455,6 +550,17 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
         .mode(0o700)
         .create(&dirs.home)
         .map_err(|e| e.to_string())?;
+    if std::env::args().nth(2).is_none() {
+        // A série de design da #37 retrata a combinação moderna, sem mudar o padrão do aplicativo.
+        mai_app::Preferences {
+            appearance: mai_app::Appearance {
+                modern_theme: true,
+                modern_navigation: true,
+                modern_shelves: true,
+            },
+            ..Default::default()
+        }.save(&dirs).map_err(|e| e.message())?;
+    }
     gtk::init().map_err(|e| e.to_string())?;
     // Atalhos dos detalhes rápidos (cartão de livro e Esc) precisam ser lidos pelo GTK.
     for keys in ["Menu|<Shift>F10", "Escape"] {
@@ -514,6 +620,16 @@ fn run(root: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     }
     let library = mai_app::fixtures::synthetic_library(&dirs).map_err(|e| e.message())?;
     let featured = library.snapshot().map_err(|e| e.message())?.books[0].id;
+    if std::env::args().nth(2).as_deref() == Some("--appearance") {
+        let covered = library.snapshot().map_err(|e| e.message())?.books.iter()
+            .find(|book| book.id != featured).ok_or("faltam dois livros sintéticos")?.id;
+        let logo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../packaging/logo/mai-logo-256.png");
+        let image = mai_app::read_cover_file(&logo).map_err(|e| format!("capa inválida: {e:?}"))?;
+        library.set_cover(covered, &image).map_err(|e| e.message())?;
+        app.use_library(library);
+        resize(900, 700);
+        return appearance_smoke(&app, &dirs, featured, covered);
+    }
     app.use_library(library);
     if std::env::args().nth(2).as_deref()==Some("--cite"){
         let folder=dirs.data.join("csl");
