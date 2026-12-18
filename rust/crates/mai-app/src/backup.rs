@@ -202,6 +202,39 @@ impl Library {
 /// Cria um acervo NOVO a partir de uma cópia de segurança e devolve o caminho dele. O acervo em
 /// uso e a própria cópia não são alterados; quem chama decide se passa a usar o novo.
 pub fn restore_as_new(dirs: &AppDirs, backup: &Path) -> Result<PathBuf, AppError> {
+    copy_catalog(dirs, backup, false).map(|copy| copy.path)
+}
+
+pub struct CatalogImport {
+    pub path: PathBuf,
+    pub works: i64,
+    pub editions: i64,
+    pub files: i64,
+    pub collections: i64,
+}
+
+/// RF-IMP-05. Migra apenas uma cópia privada do SQLite fechado.
+pub fn import_catalog(dirs: &AppDirs, source: &Path) -> Result<CatalogImport, AppError> {
+    copy_catalog(dirs, source, true)
+}
+
+fn check_sidecars(path: &Path) -> Result<(), AppError> {
+    for suffix in ["-wal", "-journal"] {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        match fs::symlink_metadata(name) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(m) if m.is_file() && m.len() == 0 => {}
+            _ => return Err(AppError::Restore(
+                "feche o MAI de origem ou use uma cópia de segurança íntegra, há um diário SQLite pendente",
+            )),
+        }
+    }
+    Ok(())
+}
+
+fn copy_catalog(dirs: &AppDirs, backup: &Path, importing: bool) -> Result<CatalogImport, AppError> {
+    use std::os::unix::fs::MetadataExt;
     if !backup.is_absolute() {
         return Err(AppError::Restore("o caminho da cópia precisa ser absoluto"));
     }
@@ -209,12 +242,7 @@ pub fn restore_as_new(dirs: &AppDirs, backup: &Path) -> Result<PathBuf, AppError
         return Err(AppError::Restore("a cópia não é um arquivo comum (links não são aceitos)"));
     }
     // Um banco em uso tem dados no `-wal` ao lado: copiar só o arquivo principal perderia esses dados.
-    let wal = PathBuf::from(format!("{}-wal", backup.display()));
-    if fs::symlink_metadata(&wal).is_ok_and(|m| m.len() > 0) {
-        return Err(AppError::Restore(
-            "esse arquivo é um acervo em uso, não uma cópia de segurança (há um -wal ao lado)",
-        ));
-    }
+    check_sidecars(backup)?;
     let mut source = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -223,37 +251,53 @@ pub fn restore_as_new(dirs: &AppDirs, backup: &Path) -> Result<PathBuf, AppError
     if !source.metadata().is_ok_and(|m| m.is_file()) {
         return Err(AppError::Restore("a cópia não é um arquivo comum (links não são aceitos)"));
     }
+    if importing {
+        source.try_lock_shared().map_err(|_| AppError::Restore("feche o acervo de origem antes de importar"))?;
+    }
+    let stamp_source = |m: fs::Metadata| (m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec());
+    let before = stamp_source(source.metadata().map_err(|_| AppError::Io)?);
     let folder = dirs.default_db().parent().map(Path::to_path_buf).ok_or(AppError::Io)?;
     create_private_dir(&folder)?;
-    let name = format!("mai-restaurado-{}-{}.db", stamp(), short_id());
+    let kind = if importing { "importado" } else { "restaurado" };
+    let name = format!("mai-{kind}-{}-{}.db", stamp(), short_id());
     let (mut target, path) = create_private_file(&folder, &name)
         .map_err(|_| AppError::Restore("não foi possível criar o acervo novo"))?;
     // Daqui em diante, qualquer falha apaga só o que esta chamada criou.
-    let copied = std::io::copy(&mut source, &mut target).and_then(|_| target.sync_all());
+    let copied = std::io::copy(&mut source, &mut target).and_then(|n| target.sync_all().map(|_| n));
     drop(target);
-    let ready = match copied {
-        Err(_) => Err(AppError::Restore("falha ao copiar")),
-        Ok(()) => make_openable(dirs, &path),
-    };
-    if let Err(error) = ready {
+    let ready = (|| {
+        let bytes = copied.map_err(|_| AppError::Restore("falha ao copiar"))?;
+        check_sidecars(backup)?;
+        if bytes != before.2 || fs::symlink_metadata(backup).map(stamp_source).ok() != Some(before) {
+            return Err(AppError::Restore("a origem mudou durante a cópia"));
+        }
+        make_openable(dirs, &path, importing)
+    })();
+    ready.inspect_err(|_| {
         for suffix in ["", "-wal", "-shm", "-journal"] {
             let _ = fs::remove_file(format!("{}{suffix}", path.display()));
         }
-        return Err(error);
-    }
-    Ok(path)
+    })
 }
 
 /// Confere o acervo recém-copiado e o deixa pronto para abrir. Uma cópia de segurança é um arquivo
 /// único (sem WAL), então o acervo novo passa pela atualização de estrutura normal do catálogo,
 /// com a autorização calculada aqui mesmo: o arquivo acabou de ser criado por esta chamada, e a
 /// cópia de origem continua intacta.
-fn make_openable(dirs: &AppDirs, path: &Path) -> Result<(), AppError> {
+fn make_openable(dirs: &AppDirs, path: &Path, importing: bool) -> Result<CatalogImport, AppError> {
     let broken = AppError::Restore("o arquivo não é uma cópia íntegra de um acervo da MAI");
     // Inspeção por cópia, a mesma do `mai-init-db --check`: recusa o que não é um acervo íntegro.
     let inspection = catalog::check(path, None).map_err(|_| broken.clone())?;
+    let count = |table: &str| inspection.counts.iter().find(|(name, _)| name == table).map(|(_, n)| *n);
+    let report = CatalogImport {
+        path: path.to_owned(),
+        works: count("work").ok_or_else(|| broken.clone())?,
+        editions: count("edition").ok_or_else(|| broken.clone())?,
+        files: count("file").unwrap_or_default(),
+        collections: count("collection").unwrap_or_default(),
+    };
     if inspection.needs.is_empty() {
-        return Ok(());
+        return Ok(report);
     }
     let backups = dirs.default_backups();
     create_private_dir(&backups)?;
@@ -265,7 +309,7 @@ fn make_openable(dirs: &AppDirs, path: &Path) -> Result<(), AppError> {
         backup_dir: Some(backups),
         readers: 1,
     })
-    .map_err(|_| broken)?;
+    .map_err(|_| broken.clone())?;
     // O catálogo exige uma cópia antes de migrar; aqui ela duplica a cópia de origem. Sai só
     // o arquivo que esta chamada acabou de criar.
     let duplicate = opened.backup.clone();
@@ -273,7 +317,13 @@ fn make_openable(dirs: &AppDirs, path: &Path) -> Result<(), AppError> {
     if let Some(duplicate) = duplicate {
         let _ = fs::remove_file(duplicate);
     }
-    Ok(())
+    if importing {
+        let after = catalog::check(path, None).map_err(|_| broken.clone())?;
+        if !after.needs.is_empty() || !inspection.counts.iter().all(|entry| after.counts.contains(entry)) {
+            return Err(AppError::Restore("a conferência do acervo após a atualização falhou"));
+        }
+    }
+    Ok(report)
 }
 
 #[derive(Serialize)]

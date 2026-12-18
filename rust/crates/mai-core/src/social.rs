@@ -169,6 +169,19 @@ pub fn parse_goodreads_csv(bytes: &[u8]) -> Result<Vec<GoodreadsRow>, SocialErro
     Ok(rows)
 }
 
+impl GoodreadsRow {
+    /// RF-IMP-01. O catálogo desktop distingue as duas estantes legadas de não lidos.
+    pub fn desktop_status(&self) -> Option<crate::reading::ReadingStatus> {
+        use crate::reading::ReadingStatus::*;
+        match self.exclusive_shelf.as_deref()? {
+            "read" => Some(Read),
+            "currently-reading" => Some(Reading),
+            "to-read" => Some(WantToRead),
+            _ => None,
+        }
+    }
+}
+
 pub fn desired_read_status(exclusive_shelf: Option<&str>) -> Option<&'static str> {
     let shelf = exclusive_shelf?.trim().to_lowercase();
     match shelf.as_str() {

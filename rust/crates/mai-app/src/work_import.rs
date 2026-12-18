@@ -295,6 +295,11 @@ impl Library {
 
     /// DB-3: grava a edição, os identificadores e o registro CSL numa transação. Duplicata (DOI ou arXiv) não grava.
     pub fn register_work(&self, work: &WorkMatch) -> Result<RegisterOutcome, AppError> {
+        self.register_work_in(work, None)
+    }
+
+    /// Com `shelf`, o vínculo entra na mesma transação, também para a duplicata. Estante ausente não grava nada.
+    pub fn register_work_in(&self, work: &WorkMatch, shelf: Option<i64>) -> Result<RegisterOutcome, AppError> {
         let doi = work.id.doi();
         let arxiv = match &work.id {
             WorkId::Arxiv { id, .. } => Some(id.clone()),
@@ -311,18 +316,24 @@ impl Library {
         };
         self.pool()
             .write_immediate(|conn| {
+                let file_in = |id| shelf.map_or(Ok(()), |s| mai_db::collections::set_items_tx(conn, s, &[id], true));
                 let mut known = mai_db::shelf::edition_ids_by_doi_conn(conn, &doi)?;
                 if let Some(id) = &arxiv {
                     known.extend(rows::edition_ids_by_arxiv_conn(conn, id)?);
                 }
                 if let Some(existing) = known.into_iter().min() {
+                    file_in(existing)?;
                     return Ok(RegisterOutcome::Exists(existing));
                 }
                 let id = mai_db::books::register_edition_tx(conn, &work.title, &patch)?;
                 mai_db::csl::set_csl_tx(conn, id, &work.csl)?;
+                file_in(id)?;
                 Ok(RegisterOutcome::Added(id))
             })
-            .map_err(AppError::from)
+            .map_err(|error| match error {
+                PortError::NotFound(_) if shelf.is_some() => AppError::ShelfMissing,
+                other => other.into(),
+            })
     }
 
     /// DB-6: baixa `url` para o staging da pasta de importação e liga o PDF à edição, sem extração.
@@ -345,9 +356,18 @@ impl Library {
 
     /// Vincula sem copiar. O original permanece fora do controle do organizador.
     pub fn link_pdf(&self, edition: i64, source: &Path) -> Result<AttachOutcome, AppError> {
+        if !source.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+            return Err(AppError::BookInput("Escolha um PDF."));
+        }
+        self.link_ebook(edition, source)
+    }
+
+    /// RF-CAT-05: vincula o original à edição existente sem recadastrar o livro.
+    pub fn link_ebook(&self, edition: i64, source: &Path) -> Result<AttachOutcome, AppError> {
         use mai_runtime::fs_anchored::{lexical_normalize, open_regular_in_roots};
-        let denied = AppError::BookInput("Escolha um PDF de uma pasta de origem autorizada, fora das pastas de importação e organização.");
-        if !source.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+        let epub = source.extension().is_some_and(|e| e.eq_ignore_ascii_case("epub"));
+        let denied = AppError::BookInput("Escolha um PDF ou EPUB de uma pasta de origem autorizada, fora das pastas de importação e organização.");
+        if !(epub || source.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")))
             || lexical_normalize(source).as_os_str() != source.as_os_str()
             || source.starts_with(&self.config.uploads_dir)
             || self.roots.organizer_roots.iter().any(|dir| source.starts_with(dir)) {
@@ -361,11 +381,27 @@ impl Library {
         let change = |f: &fs::File| f.metadata().map(|m| (m.ctime(), m.ctime_nsec())).map_err(|_| AppError::Io);
         let stamp = change(&file)?;
         let mut sink = HashingSink { staged: None, digest: ring::digest::Context::new(&ring::digest::SHA256) };
-        let size = copy_pdf(file, &mut sink, None)?;
+        let size = if epub {
+            if file.metadata().map_err(|_| AppError::Io)?.nlink() != 1 {
+                return Err(denied);
+            }
+            let mut limited = file.take(mai_extract::content::MAX_DOCUMENT_BYTES + 1);
+            let bytes = std::io::copy(&mut limited, &mut sink).map_err(|_| AppError::Io)?;
+            if bytes > mai_extract::content::MAX_DOCUMENT_BYTES {
+                return Err(AppError::BookInput("O EPUB excede o limite de 64 MiB do leitor."));
+            }
+            bytes
+        } else {
+            copy_pdf(file, &mut sink, None)?
+        };
         let sha = hex(sink.digest.finish().as_ref());
+        if epub {
+            let (input, _) = open()?;
+            mai_extract::content::extract(input, &sha, "epub").map_err(AppError::BookInput)?;
+        }
         let (current, after) = open()?;
         if (before.dev, before.ino, before.size, stamp) != (after.dev, after.ino, after.size, change(&current)?) {
-            return Err(AppError::BookInput("O PDF mudou durante a leitura."));
+            return Err(AppError::BookInput("O arquivo mudou durante a leitura."));
         }
         match self.pool().write_immediate(|conn| rows::link_original_tx(conn, edition, path, size, &sha)).map_err(attachment_error)? {
             AttachRow::Inserted => Ok(AttachOutcome::Attached),
@@ -559,6 +595,10 @@ mod tests {
         assert!(ids.contains(&("DOI", "10.48550/arxiv.1706.03762")), "{ids:?}");
         assert!(ids.contains(&("ARXIV", "1706.03762")), "{ids:?}");
         assert_eq!(library.register_work(&work).unwrap(), RegisterOutcome::Exists(id));
+        // A estante pode sumir durante a consulta aos catálogos: nada é gravado.
+        let other = WorkMatch { id: WorkId::Doi("10.1000/sem-estante".into()), ..work.clone() };
+        assert_eq!(library.register_work_in(&other, Some(99)), Err(AppError::ShelfMissing));
+        assert_eq!(library.find_work(&other.id).unwrap(), None);
         // O mesmo trabalho pelo DOI do arXiv também é duplicata.
         let mut by_doi = work.clone();
         by_doi.id = WorkId::Doi("10.48550/arxiv.1706.03762".into());
@@ -646,6 +686,59 @@ mod tests {
     fn db4_arxiv_pdf_comes_from_arxiv_without_openalex() {
         let id = parse_work("https://arxiv.org/abs/1706.03762v5").unwrap();
         assert_eq!(find_open_pdf(&id, &Arc::new(AtomicBool::new(true))), Ok(PdfSource::Url("https://arxiv.org/pdf/1706.03762v5".into())));
+    }
+
+    #[test]
+    fn linking_epub_keeps_the_existing_reading_and_sessions() {
+        let (tmp, lib) = library();
+        let home = tmp.path().canonicalize().unwrap().join("home");
+        let dirs = crate::AppDirs { config: home.join("config"), data: home.join("data"), home };
+        let root = dirs.home.join("originais");
+        fs::create_dir(&root).unwrap();
+        let path = root.join("livro.EPUB");
+        let id = lib.register_book(crate::BookDraft {
+            title: "Livro físico".into(), pages: Some(200), ..Default::default()
+        }).unwrap();
+        lib.set_reading_status(id, mai_core::reading::ReadingStatus::Reading).unwrap();
+        lib.create_reading_session(id, 1, "2020-01-01", 0, 35, 900).unwrap();
+        let history = lib.reading_sessions(id, 1).unwrap();
+        let mut config = lib.config().clone();
+        config.source_dirs.push(root);
+        drop(lib);
+        let lib = Library::open(&dirs, config.clone()).unwrap();
+        fs::write(&path, b"invalid").unwrap();
+        assert!(lib.link_ebook(id, &path).is_err());
+        assert!(lib.detail(id).unwrap().files.is_empty());
+
+        let mut archive = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+        for (name, content) in [
+            ("mimetype", "application/epub+zip"),
+            ("META-INF/container.xml", r#"<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>"#),
+            ("book.opf", r#"<package><metadata/><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>"#),
+            ("a.xhtml", "<html><body>Capítulo inicial</body></html>"),
+        ] {
+            archive.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            archive.write_all(content.as_bytes()).unwrap();
+        }
+        archive.finish().unwrap();
+        let alias = path.with_file_name("alias.epub");
+        fs::hard_link(&path, &alias).unwrap();
+        assert!(lib.link_ebook(id, &alias).is_err());
+        fs::remove_file(alias).unwrap();
+        assert_eq!(lib.link_ebook(id, &path), Ok(AttachOutcome::Attached));
+        assert_eq!(lib.link_ebook(id, &path), Ok(AttachOutcome::SameFile(Some(id))));
+        let row = lib.detail(id).unwrap().files.remove(0);
+        assert_eq!(row.ext.as_deref(), Some("epub"));
+        assert_eq!(row.origin.as_deref(), Some("linked"));
+        lib.unlink_file(id, &row).unwrap();
+        assert!(path.exists());
+        assert_eq!(lib.link_ebook(id, &path), Ok(AttachOutcome::Attached));
+        drop(lib);
+        let lib = Library::open(&dirs, config).unwrap();
+        assert_eq!(lib.detail(id).unwrap().files.len(), 1);
+        assert!(lib.document(id, row.id).unwrap().text(1).unwrap().contains("Capítulo inicial"));
+        assert_eq!(lib.reading(id, 1).unwrap().current_page, Some(35));
+        assert_eq!(lib.reading_sessions(id, 1).unwrap(), history);
     }
 
     #[test]

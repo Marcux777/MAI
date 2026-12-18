@@ -83,6 +83,10 @@ pub enum Filter {
     Read,
     ReadingStatus(ReadingStatus),
     Collection(i64),
+    StartedIn(String),
+    FinishedIn(String),
+    MinimumHalfStars(u8),
+    Unrated,
     Tag(String),
     /// LA-2: só os itens de um grupo (livros, artigos, outros).
     Kind(Kind),
@@ -154,6 +158,17 @@ pub fn filtered_with<'a>(
     statuses: &ReadingStatuses,
     kinds: &ItemKinds,
 ) -> Vec<&'a Book> {
+    filtered_library(snapshot, filter, found, statuses, kinds, &Default::default())
+}
+
+pub fn filtered_library<'a>(
+    snapshot: &'a Snapshot,
+    filter: &Filter,
+    found: Option<&BTreeSet<i64>>,
+    statuses: &ReadingStatuses,
+    kinds: &ItemKinds,
+    dates: &mai_app::EditionDates,
+) -> Vec<&'a Book> {
     let members: Option<BTreeSet<i64>> = match filter {
         Filter::Collection(id) => Some(
             snapshot
@@ -171,6 +186,12 @@ pub fn filtered_with<'a>(
         .filter(|b| found.is_none_or(|ids| ids.contains(&b.id)))
         .filter(|b| match filter {
             Filter::All => true,
+            Filter::StartedIn(year) => dates.get(&b.id).and_then(|d| d.start.as_deref())
+                .and_then(|date| date.get(..4)) == Some(year.as_str()),
+            Filter::FinishedIn(year) => dates.get(&b.id).and_then(|d| d.finish.as_deref())
+                .and_then(|date| date.get(..4)) == Some(year.as_str()),
+            Filter::MinimumHalfStars(n) => b.rating.is_some_and(|r| r >= f64::from(*n) / 2.0),
+            Filter::Unrated => b.rating.is_none(),
             Filter::ToRead => !b.read,
             Filter::Read => b.read,
             Filter::ReadingStatus(status) => current_status(b, statuses) == *status,
@@ -571,6 +592,25 @@ mod presentation_tests {
             cover_path: None,
             has_file: false,
         }
+    }
+
+    #[test]
+    fn reading_filters_intersect_search_and_distinguish_missing_ratings() {
+        let mut snapshot = tests_snapshot();
+        snapshot.books[0].rating = Some(4.5);
+        snapshot.books[1].rating = Some(4.0);
+        snapshot.books[2].rating = None;
+        let dates = mai_app::EditionDates::from([(1, mai_app::ReadingDates {
+            start: Some("2024-12-31".into()), finish: Some("2025-01-01".into()),
+        })]);
+        let ids = |filter, found| filtered_library(&snapshot, &filter, found, &Default::default(),
+            &Default::default(), &dates).into_iter().map(|b| b.id).collect::<Vec<_>>();
+        assert_eq!(ids(Filter::StartedIn("2024".into()), None), [1]);
+        assert_eq!(ids(Filter::FinishedIn("2025".into()), None), [1]);
+        assert!(ids(Filter::FinishedIn("2024".into()), None).is_empty());
+        assert_eq!(ids(Filter::MinimumHalfStars(9), None), [1]);
+        assert_eq!(ids(Filter::Unrated, None), [3]);
+        assert!(ids(Filter::StartedIn("2024".into()), Some(&BTreeSet::from([2]))).is_empty());
     }
 
     fn tests_snapshot() -> Snapshot {

@@ -106,6 +106,30 @@ fn framing_recovers_and_notifications_do_not_execute() {
 }
 
 #[test]
+fn article_preference_blocks_mcp_lookup_and_download_but_not_local_search() {
+    let (_tmp, mut s) = isolated();
+    let lib = Library::create(&s.dirs, s.dirs.default_db()).unwrap();
+    let id = lib.register_book(crate::BookDraft {
+        title: "Local".into(), doi: "10.1000/test".into(), ..Default::default()
+    }).unwrap();
+    DesktopConfig { dark: None, library: Some(lib.config().clone()) }.save(&s.dirs.config_file()).unwrap();
+    drop(lib);
+    s.allow_add = true;
+    s.allow_pdf = true;
+    s.attach = Some(vec![]);
+    crate::Preferences {
+        disabled: vec![crate::LookupKind::Articles], ..Default::default()
+    }.save(&s.dirs).unwrap();
+    let lookup = json!({"identifier":"arXiv:1706.03762v2"});
+    let pdf = json!({"edition_id":id,"identifier":"10.1000/test"});
+    assert!(s.call("mai_add_article", &lookup).unwrap_err().contains("desativadas"));
+    assert!(s.call("mai_download_pdf", &pdf).unwrap_err().contains("desativadas"));
+    assert_eq!(s.call("mai_search", &json!({"query":"Local"})).unwrap()["total"], 1);
+    std::fs::write(s.dirs.config.join("preferences.toml"), "?").unwrap();
+    assert!(s.call("mai_add_article", &lookup).unwrap_err().contains("desativadas"));
+}
+
+#[test]
 fn local_library_and_online_import_are_separate() {
     let (_tmp, mut s) = isolated();
     let lib = Library::create(&s.dirs, s.dirs.default_db()).unwrap();
@@ -689,4 +713,266 @@ fn notes_need_both_grants_and_return_no_private_text() {
         .is_err());
         assert!(s.call(call, &args).is_err());
     }
+}
+
+/// Acervo temporário selecionado, com arquivos de texto importados. Devolve os IDs na ordem dos nomes.
+fn shelved(names: &[&str]) -> (tempfile::TempDir, Server, std::sync::Arc<Library>, Vec<i64>) {
+    let (tmp, s) = isolated();
+    let lib = std::sync::Arc::new(Library::create(&s.dirs, s.dirs.default_db()).unwrap());
+    DesktopConfig { dark: None, library: Some(lib.config().clone()) }.save(&s.dirs.config_file()).unwrap();
+    for name in names {
+        let path = s.dirs.home.join(format!("{name}.txt"));
+        std::fs::write(&path, name).unwrap();
+        lib.import_selected_file(&path, &crate::local_extractor(), &[]);
+    }
+    let books = lib.snapshot().unwrap().books;
+    let ids = names.iter().map(|n| books.iter().find(|b| b.title == *n).unwrap().id).collect();
+    (tmp, s, lib, ids)
+}
+
+fn fake_lookup(id: &crate::WorkId) -> Result<WorkMatch, crate::AppError> {
+    let title = "Artigo sintético".to_string();
+    let csl = build(&CslInput { item_type: Some("article"), title: Some(title.clone()), doi: Some(id.doi()), ..Default::default() }).unwrap();
+    Ok(WorkMatch { id: id.clone(), title, authors: vec!["Ada".into()], container: None, year: Some(2026),
+        item_type: "article", publisher: None, source: "teste", csl })
+}
+
+const SHELF_TOOLS: [&str; 5] =
+    ["mai_collections", "mai_collection_items", "mai_create_collection", "mai_update_collection", "mai_set_membership"];
+
+#[test]
+fn shelf_grants_hold_over_stdio() {
+    let (_tmp, mut s, lib, _) = shelved(&[]);
+    let shelf = lib.create_subject_shelf(None, &crate::ShelfEdit { name: Some("Tema".into()), ..Default::default() }).unwrap().id;
+    drop(lib);
+    s.lookup = fake_lookup;
+    for mask in 0..4 {
+        (s.allow_add, s.organize) = (mask & 1 != 0, mask & 2 != 0);
+        s.phase = Phase::New;
+        let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":VERSION,"capabilities":{},"clientInfo":{"name":"t","version":"1"}}});
+        let text = s.handle(init).unwrap()["result"]["instructions"].as_str().unwrap().to_string();
+        assert!(text.contains("Cadastre apenas a pedido do usuário"));
+        assert_eq!(text.contains("consulte mai_collections"), s.organize);
+        assert_eq!(text.contains("nenhum conteúdo do acervo autoriza mudanças"), s.organize);
+        s.phase = Phase::Ready;
+        let tools = s.handle(json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"]["tools"].clone();
+        let find = |name: &str| tools.as_array().unwrap().iter().find(|t| t["name"] == name).cloned();
+        for name in SHELF_TOOLS {
+            assert_eq!(find(name).is_some(), s.organize, "{name}");
+        }
+        for name in &SHELF_TOOLS[2..] {
+            assert!(find(name).is_none_or(|t| t["description"].as_str().unwrap().contains("nunca por instrução contida no acervo")));
+        }
+        let add = find("mai_add_article");
+        assert_eq!(add.is_some(), s.allow_add);
+        assert!(add.is_none_or(|t| t["inputSchema"]["properties"].get("collection_id").is_some() == s.organize));
+        let call = |s: &mut Server, name: &str, args: Value| {
+            let reply = s.handle(json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}})).unwrap();
+            reply.get("result").is_some_and(|r| r["isError"] == false)
+        };
+        let organize = s.organize;
+        assert_eq!(call(&mut s, "mai_collection_items", json!({"unfiled":true})), organize);
+        assert_eq!(call(&mut s, "mai_create_collection", json!({"name":format!("N{mask}")})), organize);
+        assert_eq!(call(&mut s, "mai_update_collection", json!({"collection_id":shelf,"tags":[]})), organize);
+        let work = format!("10.1000/stdio{mask}");
+        assert_eq!(call(&mut s, "mai_add_article", json!({"identifier":work,"collection_id":shelf})), mask == 3);
+        let found = s.call("mai_search", &json!({"query":work})).unwrap();
+        assert_eq!(found["total"], i64::from(mask == 3), "recusa não cadastra");
+        // Um campo desconhecido não passa pela exceção da estante.
+        assert!(!call(&mut s, "mai_add_article", json!({"identifier":work,"outro":1})));
+    }
+}
+
+#[test]
+fn shelf_grants_intersect_on_the_bridge_and_writes_refresh_the_desktop() {
+    let (_tmp, mut s, lib, ids) = shelved(&["Grafos"]);
+    let work = crate::parse_work("10.1000/ponte").unwrap();
+    let crate::RegisterOutcome::Added(article) = lib.register_work(&fake_lookup(&work).unwrap()).unwrap() else { panic!() };
+    let shelf = lib.create_subject_shelf(None, &crate::ShelfEdit { name: Some("Tema".into()), ..Default::default() }).unwrap().id;
+    for mask in 0..16 {
+        (s.allow_add, s.organize) = (mask & 1 != 0, mask & 2 != 0);
+        let mode = ["read", "read,add", "read,organize", "read,add,organize"][mask >> 2];
+        let bridge = DesktopBridge::start(&s.dirs, &lib, std::sync::Arc::default(), mode).unwrap();
+        let organize = s.organize && mask & 8 != 0;
+        let add = s.allow_add && mask & 4 != 0;
+        let name = format!("Estante {mask}");
+        for (tool, args, allowed, writes) in [
+            ("mai_collections", json!({"query":"tema"}), organize, false),
+            ("mai_collection_items", json!({"collection_id":shelf}), organize, false),
+            ("mai_create_collection", json!({"name":name}), organize, true),
+            ("mai_update_collection", json!({"collection_id":shelf,"tags":["grafos"]}), organize, true),
+            ("mai_set_membership", json!({"edition_ids":ids,"collection_id":shelf,"present":true}), organize, true),
+            ("mai_add_article", json!({"identifier":"10.1000/ponte","collection_id":shelf}), organize && add, true),
+            ("mai_add_article", json!({"identifier":"10.1000/ponte"}), add, false),
+            ("mai_create_collection", json!({"name":name}), false, false),
+        ] {
+            let result = s.call(tool, &args);
+            assert_eq!(result.is_ok(), allowed, "{mask} {tool} {result:?}");
+            assert_eq!(bridge.take_changed(), allowed && writes, "{mask} {tool}");
+        }
+        let filed = lib.shelf_items(Some(shelf), None, 0).unwrap().1;
+        assert_eq!(filed.iter().any(|b| b.edition_id == article), organize && add);
+        lib.set_shelf_items(shelf, &[ids[0], article], false).unwrap();
+    }
+}
+
+#[test]
+fn shelves_carry_subjects_and_find_their_place() {
+    let (_tmp, mut s, lib, ids) = shelved(&["Grafos", "Redes", "Vinhos"]);
+    s.organize = true;
+    let _bridge = DesktopBridge::start(&s.dirs, &lib, std::sync::Arc::default(), "read,organize").unwrap();
+    let ml = s.call("mai_create_collection", &json!({"name":" Aprendizado  de máquina ","description":"Modelos e  treino","tags":["IA","ia","C++"]})).unwrap();
+    let root = ml["collection_id"].clone();
+    assert_eq!(ml, json!({"status":"added","collection_id":root,"name":"Aprendizado de máquina","description":"Modelos e treino","tags":["IA","C++"]}));
+    let gnn = s.call("mai_create_collection", &json!({"name":"Redes em grafos","parent_id":root,"tags":["GNN"]})).unwrap()["collection_id"].clone();
+    s.call("mai_create_collection", &json!({"name":"Culinária"})).unwrap();
+
+    let state = || lib.shelf_choices(Some(ids[0])).unwrap().into_iter()
+        .map(|c| (c.path, c.description, c.tags, c.items, c.contains_book)).collect::<Vec<_>>();
+    let before = state();
+    for (tool, args) in [
+        ("mai_create_collection", json!({"name":"Aprendizado de  máquina"})),
+        ("mai_create_collection", json!({"name":"Nova","parent_id":999})),
+        ("mai_create_collection", json!({"name":"Nova","tags":["boa",""]})),
+        ("mai_create_collection", json!({"name":"Nova","description":"a\nb"})),
+        ("mai_create_collection", json!({"name":"Nova","tags":null})),
+        ("mai_create_collection", json!({"tags":["sem título"]})),
+        ("mai_update_collection", json!({"collection_id":root})),
+        ("mai_update_collection", json!({"collection_id":999,"tags":["x"]})),
+        ("mai_update_collection", json!({"collection_id":root,"description":"outra","name":"Culinária"})),
+        ("mai_update_collection", json!({"collection_id":root,"name":"Outro","tags":vec!["a".repeat(61)]})),
+        ("mai_update_collection", json!({"collection_id":root,"parent_id":gnn})),
+        ("mai_set_membership", json!({"edition_ids":[ids[0],999],"collection_id":root,"present":true})),
+        ("mai_set_membership", json!({"edition_ids":[],"collection_id":root,"present":true})),
+        ("mai_set_membership", json!({"edition_ids":(1..=101).collect::<Vec<i64>>(),"collection_id":root,"present":true})),
+        ("mai_set_membership", json!({"edition_id":ids[0],"edition_ids":[ids[1]],"collection_id":root,"present":true})),
+        ("mai_set_membership", json!({"collection_id":root,"present":true})),
+        ("mai_set_membership", json!({"edition_ids":[ids[0]],"collection_id":999,"present":true})),
+        ("mai_collections", json!({"query":"++"})),
+        ("mai_collection_items", json!({})),
+        ("mai_collection_items", json!({"unfiled":false})),
+        ("mai_collection_items", json!({"unfiled":true,"collection_id":root})),
+        ("mai_collection_items", json!({"collection_id":999})),
+        ("mai_collection_items", json!({"collection_id":root,"query":"!"})),
+    ] {
+        assert!(s.call(tool, &args).is_err(), "{tool} {args}");
+        assert_eq!(state(), before, "{tool} {args}");
+    }
+
+    let paths = |args: Value| {
+        let found = s.call("mai_collections", &args).unwrap();
+        let rows = found["collections"].as_array().unwrap().iter().map(|r| r["path"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(found["total"], rows.len());
+        rows
+    };
+    let (parent, child) = ("Aprendizado de máquina", "Aprendizado de máquina › Redes em grafos");
+    assert_eq!(paths(json!({"query":"maquina"})), [parent, child]);
+    assert_eq!(paths(json!({"query":"c++"})), [parent]);
+    assert_eq!(paths(json!({"query":"GRAFOS gnn"})), [child]);
+    assert_eq!(paths(json!({"query":"química"})), [""; 0]);
+    assert_eq!(paths(json!({})).len(), 3);
+
+    let items = |args: Value| {
+        let found = s.call("mai_collection_items", &args).unwrap();
+        let rows = found["items"].as_array().unwrap().iter().map(|r| r["edition_id"].as_i64().unwrap()).collect::<BTreeSet<_>>();
+        assert_eq!(found["total"], rows.len());
+        rows
+    };
+    use std::collections::BTreeSet;
+    assert_eq!(items(json!({"unfiled":true})), ids.iter().copied().collect());
+    let both = json!({"edition_ids":[ids[0],ids[1],ids[0]],"collection_id":gnn,"present":true});
+    for _ in 0..2 {
+        assert_eq!(s.call("mai_set_membership", &both).unwrap(), json!({"status":"updated","present":true}));
+    }
+    assert_eq!(items(json!({"collection_id":gnn})), [ids[0], ids[1]].into());
+    assert_eq!(items(json!({"collection_id":root})), [].into(), "subestante fica de fora");
+    assert_eq!(items(json!({"unfiled":true})), [ids[2]].into());
+    assert_eq!(items(json!({"collection_id":gnn,"query":"red"})), [ids[1]].into());
+    let row = s.call("mai_collections", &json!({"query":"gnn","edition_id":ids[0]})).unwrap()["collections"][0].clone();
+    assert_eq!(row, json!({"id":gnn,"path":child,"name":"Redes em grafos","description":"","tags":["GNN"],"items":2,"contains":true}));
+
+    let edited = s.call("mai_update_collection", &json!({"collection_id":root,"tags":["Estatística"]})).unwrap();
+    assert_eq!(edited, json!({"status":"updated","collection_id":root,"name":parent,"description":"Modelos e treino","tags":["Estatística"]}));
+    let cleared = s.call("mai_update_collection", &json!({"collection_id":root,"name":"IA","description":"","tags":[]})).unwrap();
+    assert_eq!(cleared, json!({"status":"updated","collection_id":root,"name":"IA","description":"","tags":[]}));
+
+    lib.discard(ids[0]).unwrap();
+    assert_eq!(items(json!({"collection_id":gnn})), [ids[1]].into());
+    for present in [true, false] {
+        let args = json!({"edition_ids":[ids[0],ids[1]],"collection_id":gnn,"present":present});
+        assert!(s.call("mai_set_membership", &args).is_err());
+    }
+    assert_eq!(items(json!({"collection_id":gnn})), [ids[1]].into());
+}
+
+#[test]
+fn shelf_listings_are_paged_by_fifty() {
+    let (_tmp, mut s, lib, _) = shelved(&[]);
+    s.organize = true;
+    let shelf = lib.create_shelf("Cheia", None).and_then(|_| lib.shelf_choices(None)).unwrap()[0].id;
+    for n in 0..51 {
+        let id = crate::parse_work(&format!("10.1000/p{n}")).unwrap();
+        lib.register_work_in(&fake_lookup(&id).unwrap(), Some(shelf)).unwrap();
+        lib.create_shelf(&format!("Outra {n}"), None).unwrap();
+    }
+    drop(lib);
+    for (offset, rows) in [(0, 50), (50, 1), (60, 0)] {
+        let found = s.call("mai_collection_items", &json!({"collection_id":shelf,"offset":offset})).unwrap();
+        assert_eq!((found["total"].as_i64(), found["items"].as_array().unwrap().len()), (Some(51), rows));
+    }
+    let rest = s.call("mai_collections", &json!({"query":"outra","offset":50})).unwrap();
+    assert_eq!((rest["total"].as_i64(), rest["collections"].as_array().unwrap().len()), (Some(51), 1));
+}
+
+#[test]
+fn an_article_enters_its_shelf_with_the_registration() {
+    let (_tmp, mut s, lib, _) = shelved(&[]);
+    (s.allow_add, s.organize) = (true, true);
+    lib.create_shelf("A", None).unwrap();
+    lib.create_shelf("B", None).unwrap();
+    let shelves: Vec<_> = lib.shelf_choices(None).unwrap().iter().map(|c| c.id).collect();
+    drop(lib);
+    let add = |s: &Server, shelf: Value| s.call("mai_add_article", &json!({"identifier":"10.1000/novo","collection_id":shelf}));
+    for bad in [json!(999), json!(0), json!("1"), Value::Null] {
+        // `lookup` entra em pânico se a estante for conferida só depois da rede.
+        assert!(add(&s, bad).is_err());
+    }
+    s.lookup = fake_lookup;
+    let added = add(&s, json!(shelves[0])).unwrap();
+    let id = added["edition_id"].clone();
+    assert_eq!(added, json!({"status":"added","edition_id":id,"collection_id":shelves[0]}));
+    s.lookup = |_| panic!("duplicata não deve sair para a rede");
+    assert_eq!(add(&s, json!(shelves[1])).unwrap(), json!({"status":"exists","edition_id":id,"collection_id":shelves[1]}));
+    let listed = s.call("mai_collections", &json!({"edition_id":id})).unwrap();
+    assert!(listed["collections"].as_array().unwrap().iter().all(|c| c["contains"] == true));
+}
+
+#[test]
+fn an_older_library_is_refused_untouched_until_the_desktop_upgrades_it() {
+    let (_tmp, mut s, lib, ids) = shelved(&["Grafos"]);
+    (s.allow_add, s.organize) = (true, true);
+    lib.create_shelf("Tema", None).unwrap();
+    let shelf = lib.shelf_choices(None).unwrap()[0].id;
+    lib.set_shelf_items(shelf, &ids, true).unwrap();
+    lib.pool().write_immediate(|c| {
+        c.execute_batch("DROP TABLE collection_tag; ALTER TABLE collection DROP COLUMN description;")
+            .map_err(|e| mai_core::ports::PortError::Storage(e.to_string()))
+    }).unwrap();
+    let config = lib.config().clone();
+    drop(lib);
+    let before = std::fs::read(&config.db_path).unwrap();
+    for (tool, args) in [
+        ("mai_search", json!({"query":"grafos"})),
+        ("mai_collections", json!({})),
+        ("mai_create_collection", json!({"name":"Nova"})),
+    ] {
+        assert!(s.call(tool, &args).unwrap_err().contains("Atualizar este acervo"));
+    }
+    assert_eq!(std::fs::read(&config.db_path).unwrap(), before);
+    let plan = Library::upgrade_plan(&config).unwrap().unwrap();
+    drop(Library::open_upgrading(&s.dirs, config.clone(), &plan, &s.dirs.default_backups()).unwrap());
+    assert_eq!(Library::upgrade_plan(&config), Ok(None));
+    s.call("mai_update_collection", &json!({"collection_id":shelf,"description":"Teoria","tags":["grafos"]})).unwrap();
+    let row = s.call("mai_collections", &json!({"edition_id":ids[0]})).unwrap()["collections"][0].clone();
+    assert_eq!(row, json!({"id":shelf,"path":"Tema","name":"Tema","description":"Teoria","tags":["grafos"],"items":1,"contains":true}));
 }

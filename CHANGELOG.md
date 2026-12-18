@@ -7,6 +7,17 @@ e este projeto adota [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Com `--allow-organize`, o agente dá título, descrição e assuntos às estantes, procura por assunto, vê os itens sem
+  estante, move até 100 de uma vez e cadastra um artigo já na estante certa.
+
+### Changed
+- O acervo ganha descrição e assuntos de estante. Ao abrir um acervo existente, a MAI pede "Atualizar este acervo" e
+  grava uma cópia de segurança antes. Até lá, o `mai-mcp` novo recusa as consultas sem alterar nada.
+
+### Fixed
+- Estantes com poucos itens não abrem mais vãos entre as capas, e cada legenda fica embaixo do seu livro.
+
 ## [0.7.1] - 2026-12-13
 
 ### Added

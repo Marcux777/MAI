@@ -70,6 +70,14 @@ pub struct ReadingProgress {
 
 pub type ReadingProgresses = HashMap<i64, ReadingProgress>;
 
+#[derive(Debug, Default, Clone)]
+pub struct ReadingDates {
+    pub start: Option<String>,
+    pub finish: Option<String>,
+}
+
+pub type EditionDates = HashMap<i64, ReadingDates>;
+
 /// Grupo do tipo CSL por edição, também fora de `Snapshot`; edição ausente é `Kind::Book` (o padrão da coluna).
 pub type ItemKinds = HashMap<i64, Kind>;
 
@@ -92,6 +100,12 @@ pub(crate) fn literal_query(text: &str) -> Option<String> {
     (!terms.is_empty()).then(|| terms.join(" "))
 }
 
+/// Prefixos em título, autor e editora, sem as etiquetas privadas.
+pub(crate) fn bibliographic_query(text: &str) -> Result<String, AppError> {
+    let terms = literal_query(text).ok_or(AppError::BookInput("Informe termos de busca."))?;
+    Ok(format!("{{title authors publisher}} : ({terms})"))
+}
+
 fn isbn_digits(text: &str) -> Option<String> {
     if !text.chars().all(|c| c.is_ascii_digit() || matches!(c, '-' | ' ' | 'x' | 'X')) {
         return None;
@@ -112,6 +126,10 @@ impl Library {
 
     /// O progresso acompanha o status no mesmo lote, sem uma consulta por livro.
     pub fn snapshot_with_reading_progress(&self) -> Result<(Snapshot, ReadingStatuses, ReadingProgresses), AppError> {
+        self.snapshot_for_library().map(|(snapshot, statuses, progress, _)| (snapshot, statuses, progress))
+    }
+
+    pub fn snapshot_for_library(&self) -> Result<(Snapshot, ReadingStatuses, ReadingProgresses, EditionDates), AppError> {
         let repo = SqliteBookRepository::new(self.pool());
         let mut rows = Vec::new();
         loop {
@@ -140,7 +158,12 @@ impl Library {
         // A consulta ordena por edição e número: a última entrada de cada edição prevalece.
         let mut statuses = ReadingStatuses::new();
         let mut progresses = ReadingProgresses::new();
+        let mut dates = EditionDates::new();
         for reading in readings {
+            dates.insert(reading.edition_id, ReadingDates {
+                start: reading.started_on,
+                finish: reading.finished_on,
+            });
             statuses.insert(reading.edition_id, reading.status);
             progresses.insert(reading.edition_id, ReadingProgress {
                 current_page: reading.current_page,
@@ -210,7 +233,7 @@ impl Library {
             db_path,
             db_bytes,
         };
-        Ok((snapshot, statuses, progresses))
+        Ok((snapshot, statuses, progresses, dates))
     }
 
     pub fn detail(&self, edition_id: i64) -> Result<EditionDetail, AppError> {
@@ -287,6 +310,25 @@ mod tests {
     use mai_core::reading::ReadingStatus;
 
     use crate::{AppDirs, AppError, BookDraft, Library};
+
+    #[test]
+    fn library_dates_do_not_mix_a_reread_with_the_previous_finish() {
+        use std::os::unix::fs::DirBuilderExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap().join("home");
+        std::fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+        let dirs = AppDirs { config: home.join("config"), data: home.join("data"), home };
+        let library = Library::create(&dirs, dirs.default_db()).unwrap();
+        let id = library.register_book(BookDraft { title: "Releitura".into(), ..Default::default() }).unwrap();
+        library.set_reading_status(id, ReadingStatus::Read).unwrap();
+        library.set_reading_finish(id, 1, Some("2024-12-31")).unwrap();
+        library.pool().write_immediate(|conn| mai_db::reading::start_reread_conn(conn, id)).unwrap();
+        library.set_reading_start(id, 2, Some("2025-01-02")).unwrap();
+        let (_, _, _, dates) = library.snapshot_for_library().unwrap();
+        assert_eq!(dates[&id].start.as_deref(), Some("2025-01-02"));
+        assert_eq!(dates[&id].finish, None);
+        assert_eq!(library.reading(id, 1).unwrap().finished_on.as_deref(), Some("2024-12-31"));
+    }
 
     #[test]
     fn snapshot_reads_progress_with_status_in_one_batch() {
@@ -393,9 +435,8 @@ mod tests {
 impl Library {
     /// Busca bibliográfica local, sem incluir etiquetas privadas no índice consultado.
     pub fn bibliographic_search(&self, text: &str) -> Result<(i64, Vec<mai_core::domain::BookRow>), AppError> {
-        let terms = literal_query(text).ok_or(AppError::BookInput("Informe termos de busca."))?;
         let filter = BookFilter {
-            query: Some(format!("{{title authors publisher}} : ({terms})")),
+            query: Some(bibliographic_query(text)?),
             limit: 20,
             ..Default::default()
         };

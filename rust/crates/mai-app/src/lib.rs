@@ -9,6 +9,7 @@ mod backup;
 pub mod bibliography;
 pub mod interchange;
 mod catalog_entry;
+pub mod goodreads;
 mod config;
 mod covers;
 mod enrich;
@@ -35,7 +36,7 @@ mod work_import;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 
-pub use backup::{restore_as_new, ExportFormat};
+pub use backup::{import_catalog, restore_as_new, CatalogImport, ExportFormat};
 pub use catalog_entry::{lookup_books, BookDraft, BookMatch, CatalogField, LookupResults};
 pub use config::{validate_folder, AppDirs, DesktopConfig, LibraryConfig, Privacy, UpdatesConfig, Preferences, LookupKind};
 pub use covers::{
@@ -55,12 +56,12 @@ pub use organize::{
 pub use organize_preview::{
     OrganizationPreview, ProposedPath, ProposedStatus, DEFAULT_ORGANIZE_TEMPLATE,
 };
-pub use query::{Book, Collection, ItemKinds, ReadingProgress, ReadingProgresses, ReadingStatuses, Snapshot, Task};
+pub use query::{Book, Collection, EditionDates, ReadingDates, ItemKinds, ReadingProgress, ReadingProgresses, ReadingStatuses, Snapshot, Task};
 pub use review::{
     merge_backup_dir, MergeRefusal, MergeReport, MergeTarget, ReviewAction, ReviewCandidate,
     ReviewEntry, ReviewOutcome, ReviewQueue, QUEUE_PAGE,
 };
-pub use shelves::ShelfChoice;
+pub use shelves::{ShelfChoice, ShelfEdit, ShelfRecord};
 pub use work_import::{
     find_europe_pmc_pdf, find_open_pdf, lookup_work, open_download, parse_work, AttachOutcome, PdfFetcher, PdfSource,
     RegisterOutcome, WorkMatch,

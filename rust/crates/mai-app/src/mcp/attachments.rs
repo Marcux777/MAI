@@ -1,5 +1,5 @@
 //! Inserção por nome na caixa privada ou identificador da própria edição.
-use crate::{AppDirs, AppError, AttachOutcome, DownloadError, Library, PdfSource, Privacy};
+use crate::{AppDirs, AppError, AttachOutcome, DownloadError, Library, PdfSource};
 use mai_runtime::fs_anchored::{open_trusted_root_dir, openat_regular_readonly};
 use serde_json::{json, Value};
 use std::fs::File;
@@ -140,7 +140,7 @@ pub fn call(
         }
         let flag = online.cloned().unwrap_or_else(|| Arc::new(true.into()));
         if !flag.load(Ordering::SeqCst)
-            || !Privacy::load(&dirs.privacy_file()).is_ok_and(|p| p.online_lookups)
+            || !super::online_articles_allowed(dirs)
         {
             return Err("Consultas online desativadas ou preferência ilegível na MAI.".into());
         }

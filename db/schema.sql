@@ -197,7 +197,8 @@ CREATE TABLE IF NOT EXISTS collection (
   name       TEXT NOT NULL,
   parent_id  INTEGER REFERENCES collection(id) ON DELETE CASCADE,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-  updated_at TEXT
+  updated_at TEXT,
+  description TEXT CHECK (description IS NULL OR length(description) <= 500)
 );
 
 CREATE INDEX IF NOT EXISTS idx_collection_parent ON collection(parent_id);
@@ -211,6 +212,13 @@ CREATE TABLE IF NOT EXISTS collection_item (
 );
 
 CREATE INDEX IF NOT EXISTS idx_collection_item_edition ON collection_item(edition_id);
+
+-- Assuntos da estante, separados das etiquetas das edições (docs/specs/estantes-mcp.md).
+CREATE TABLE IF NOT EXISTS collection_tag (
+  collection_id INTEGER NOT NULL REFERENCES collection(id) ON DELETE CASCADE,
+  name          TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
+  PRIMARY KEY (collection_id, name)
+);
 
 -- Tasks (assíncronas, filas, etc.)
 CREATE TABLE IF NOT EXISTS task (

@@ -41,6 +41,11 @@ pub enum AttachRow {
 
 /// DB-6: liga o PDF baixado à edição, sem extração. `format` vira `pdf` se estiver vazio.
 pub fn attach_pdf_tx(conn: &Connection, edition_id: i64, path: &str, size: u64, sha256: &str) -> Result<AttachRow, PortError> {
+    attach_file_tx(conn, edition_id, path, size, sha256, "pdf")
+}
+
+fn attach_file_tx(conn: &Connection, edition_id: i64, path: &str, size: u64, sha256: &str, ext: &str) -> Result<AttachRow, PortError> {
+    let mime = if ext == "epub" { "application/epub+zip" } else { "application/pdf" };
     let existing: Option<Option<i64>> = conn
         .query_row("SELECT edition_id FROM file WHERE sha256 = ?1 LIMIT 1", params![sha256], |r| r.get(0))
         .optional()
@@ -59,11 +64,11 @@ pub fn attach_pdf_tx(conn: &Connection, edition_id: i64, path: &str, size: u64, 
     let now = now_utc_sqlite();
     conn.execute(
         "INSERT INTO file(edition_id, path, ext, size_bytes, sha256, mime, drm, added_at, last_seen)
-         VALUES (?1, ?2, 'pdf', ?3, ?4, 'application/pdf', 0, ?5, ?5)",
-        params![edition_id, path, size as i64, sha256, now],
+         VALUES (?1, ?2, ?6, ?3, ?4, ?7, 0, ?5, ?5)",
+        params![edition_id, path, size as i64, sha256, now, ext, mime],
     )
     .map_err(storage)?;
-    conn.execute("UPDATE edition SET format = 'pdf' WHERE id = ?1 AND (format IS NULL OR format = '')", params![edition_id])
+    conn.execute("UPDATE edition SET format = ?2 WHERE id = ?1 AND (format IS NULL OR format = '')", params![edition_id, ext])
         .map_err(storage)?;
     Ok(AttachRow::Inserted)
 }
@@ -84,7 +89,8 @@ pub fn link_original_tx(conn: &Connection, edition: i64, path: &str, size: u64, 
     ).map_err(storage)?;
     if reserved { return Err(PortError::Conflict("organizador".into())); }
     if relink_pdf_tx(conn, edition, path, sha, true)? { return Ok(AttachRow::Inserted); }
-    let row = attach_pdf_tx(conn, edition, path, size, sha)?;
+    let ext = if path.to_ascii_lowercase().ends_with(".epub") { "epub" } else { "pdf" };
+    let row = attach_file_tx(conn, edition, path, size, sha, ext)?;
     if row == AttachRow::Inserted { set_origin_tx(conn, path, "linked", None)?; }
     Ok(row)
 }
@@ -111,7 +117,7 @@ pub fn relink_pdf_tx(conn: &Connection, edition: i64, path: &str, sha: &str, lin
         params![edition, path, sha, linked],
     ).map_err(storage)?;
     if changed == 1 {
-        conn.execute("UPDATE edition SET format = 'pdf' WHERE id = ?1 AND COALESCE(format, '') = ''", [edition])
+        conn.execute("UPDATE edition SET format = (SELECT ext FROM file WHERE path = ?2) WHERE id = ?1 AND COALESCE(format, '') = ''", params![edition, path])
             .map_err(storage)?;
     }
     Ok(changed == 1)

@@ -229,6 +229,12 @@ pub fn set_status_conn(
                     params![edition_id, status.as_str()],
                 )
                 .map_err(storage)?;
+                // A edição pode ter recebido uma nota antes de iniciar a primeira leitura.
+                conn.execute(
+                    "INSERT INTO reading_rating(reading_id, rating)
+                     SELECT ?1, rating FROM edition WHERE id = ?2 AND rating IS NOT NULL",
+                    params![conn.last_insert_rowid(), edition_id],
+                ).map_err(storage)?;
                 Ok(1)
             }
         }

@@ -90,8 +90,23 @@ Requer GTK 4.14 ou mais novo (Fedora: `gtk4-devel`; Ubuntu: `libgtk-4-dev`).
 cargo run --release --locked --manifest-path rust/Cargo.toml -p mai-desktop --bin mai-desktop
 ```
 
+Em **Biblioteca → Adicionar → Importar CSV do Goodreads**, selecione o arquivo UTF-8 exportado pelo Goodreads (até 16 MiB).
+Confira a prévia e escolha **Importar**. O MAI lê o arquivo localmente e converte `read` em Lido, `currently-reading` em Lendo e `to-read` em Quero ler.
+Linhas sem título ou com estante desconhecida ficam de fora. Possíveis duplicatas por ID do Goodreads, ISBN ou título e autor são ignoradas, inclusive no próprio CSV.
+A importação preserva o histórico local. Não importa resenhas, datas ou estantes personalizadas.
+
 Na Biblioteca, **Ordenar por** muda a ordem dos livros nas prateleiras, na grade e nos resultados de busca.
-Escolha os mais recentes, título, autor ou maior nota.
+Escolha data de cadastro, título, autor, maior nota, status, estante ou início e conclusão da leitura.
+As datas são da última leitura de cada edição, das mais recentes às mais antigas. Itens sem a data escolhida ficam no fim.
+Para ordenar por estante, vale a primeira em ordem alfabética. Itens sem estante ficam no fim.
+Em **Filtro**, escolha também o ano de início ou conclusão, a nota mínima ou os itens sem avaliação.
+A busca por título ou autor pode ser combinada com o filtro e a ordenação.
+
+Para trazer um banco de outra versão, feche o MAI de origem e escolha **Seu acervo → Importar acervo SQLite…**.
+Se já houver um acervo aberto, use **Trocar de acervo ou ajustar pastas** para voltar à seleção.
+Selecione o banco local e confirme. A MAI atualiza uma cópia privada separada e mostra a quantidade de obras, edições, arquivos registrados e estantes.
+O banco original fica intacto. Os ebooks permanecem nos caminhos registrados. Confira as pastas antes de abrir o novo acervo.
+Se houver um diário SQLite pendente, use o aplicativo de origem para fechar o banco corretamente ou gerar uma cópia de segurança.
 
 Na primeira vez, a tela "Seu acervo" pede para criar um acervo novo (`~/.local/share/MAI/data/mai.db`) ou escolher
 um banco existente e conferir as pastas. Nada é aberto sozinho. A interface **não** migra a estrutura de um banco
@@ -111,9 +126,10 @@ Em **Configurações**:
   estante comum).
 - **Idioma** permite escolher português ou inglês para a navegação e os controles localizados. Sem uma escolha salva, o MAI segue o idioma do sistema e usa português quando não reconhece o idioma. Algumas telas ainda têm textos apenas em português.
 - **Aparência** usa o tema inicial do GTK até a escolha explícita entre claro e escuro.
+- **Conexão** na barra superior mostra o estado informado pelo sistema. A rede pode estar offline, limitada ou exigir login. Se o sistema não puder determinar a conexão, aparece “Rede incerta”. O indicador não testa serviços externos nem muda as permissões de consulta.
 - **Internet** liga ou desliga as consultas online. Ligadas (padrão), a importação envia o ISBN ou o título e o
   primeiro autor ao Open Library, ao Google Books e ao BookBrainz, e a busca de **Adicionar livro** envia o termo
-  digitado ao Open Library e ao Google Books. A chave geral (`privacy.toml`) prevalece sobre os controles de livros, artigos, capas, importação, pesquisa automática e pesquisa manual. A busca de atualizações tem configuração própria. O idioma e as escolhas por finalidade ficam em `preferences.toml` na pasta de configuração do MAI.
+  digitado ao Open Library e ao Google Books. A chave geral (`privacy.toml`) prevalece sobre os controles de livros, artigos, capas, importação, pesquisa automática e pesquisa manual. Desligar **Adicionar artigo** também bloqueia consultas externas e downloads de PDF por identificador via MCP. A busca de atualizações tem configuração própria. O idioma e as escolhas por finalidade ficam em `preferences.toml` na pasta de configuração do MAI.
 
 A ficha permite editar o status atual da edição, e a biblioteca oferece filtros e estantes para os cinco estados.
 O status segue o registro de leitura mais recente. Os nomes dos estados seguem o idioma escolhido.
@@ -186,6 +202,10 @@ Compile com `cargo build --locked --offline --manifest-path rust/Cargo.toml -p m
 | “Procure artigos de LeCun na MAI.” | `mai_search` com `query` |
 | “Mostre a ficha da edição 42.” | `mai_get` com `edition_id` |
 | “Guarde o artigo arXiv:1706.03762 na MAI.” | `mai_add_article` com `identifier` |
+| “Onde entram artigos sobre redes em grafos?” | `mai_collections` com `query` |
+| “Organize o que ainda está sem estante.” | `mai_collection_items` com `unfiled`, depois `mai_set_membership` |
+
+Para o agente organizar o acervo por tema, inicie `mai-mcp --allow-organize` e, com a janela aberta, `MAI_MCP=read,organize mai-desktop`. Com cadastro, use `--allow-add --allow-organize` e `read,add,organize`. O agente cria estantes com título, descrição e assuntos, como “Aprendizado em grafos” com `GNN` e `química`, e procura por esses assuntos antes de guardar algo novo. Em `mai_add_article`, `collection_id` já coloca o artigo na estante. As mudanças valem sem confirmação a cada chamada e aparecem nas estantes do desktop, que ainda não mostra descrição nem assuntos. O agente não exclui estantes nem referências. Os textos das estantes podem ficar no histórico do modelo. Um acervo de versão anterior precisa antes de **Atualizar este acervo** no desktop. Veja [estantes temáticas](docs/specs/estantes-mcp.md).
 
 Para autorizar notas livres de IA, habilite `--allow-notes` no servidor e, com a janela aberta, use `MAI_MCP=read,notes mai-desktop`. A ferramenta `mai_create_note` mostra o acervo, a edição e o texto em uma janela do Zenity. Confira e confirme em até um minuto. Recusar, deixar o prazo vencer ou não ter o Zenity disponível impede a gravação. A permissão permite acrescentar notas de até 4.000 bytes e mantém as notas anteriores privadas. O texto pode permanecer em backups e no histórico do modelo. Remova as opções e reinicie para revogar.
 
@@ -210,7 +230,7 @@ Use `mai_get_bibliography` com `edition_id`. Passe o mesmo ID, a `revision` rece
 
 #### Vínculo e origem de um PDF
 
-Em **Arquivo e metadados**, use **Anexar PDF** para copiar ou **Vincular PDF** para manter o original em uma das **Outras pastas com livros** do acervo. O organizador ignora originais vinculados. A ficha identifica a procedência dos novos PDFs. A atualização do catálogo exige confirmação e cria um backup. O MCP só informa as origens com permissão de leitura de PDFs.
+Em **Arquivo e metadados**, use **Anexar PDF** para copiar ou **Vincular PDF** ou **Vincular EPUB** para manter o original em uma das **Outras pastas com livros** do acervo. O vínculo preserva a edição, o progresso e as sessões. Para EPUB, o leitor verifica o arquivo antes de vinculá-lo e aceita até 64 MiB, sem DRM e com capítulos HTML ou XHTML. O organizador ignora originais vinculados. A ficha identifica a procedência dos novos PDFs. A atualização do catálogo exige confirmação e cria um backup. O MCP só informa as origens com permissão de leitura de PDFs.
 
 #### Anexar pelo MCP
 

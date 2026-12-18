@@ -29,6 +29,29 @@ fn library_filter(app: &Rc<App>, snapshot: &Snapshot, current: &Filter) -> gtk::
         let text = format!("#{tag} ({total})");
         choices.push((Filter::Tag(tag), text));
     }
+    let mut starts = std::collections::BTreeSet::new();
+    let mut finishes = std::collections::BTreeSet::new();
+    for book in &snapshot.books {
+        if let Some(dates) = state.reading_dates.get(&book.id) {
+            if let Some(year) = dates.start.as_deref().and_then(|s| s.get(..4)) {
+                starts.insert(year);
+            }
+            if let Some(year) = dates.finish.as_deref().and_then(|s| s.get(..4)) {
+                finishes.insert(year);
+            }
+        }
+    }
+    for year in starts.into_iter().rev() {
+        choices.push((Filter::StartedIn(year.into()), format!("Início em {year}")));
+    }
+    for year in finishes.into_iter().rev() {
+        choices.push((Filter::FinishedIn(year.into()), format!("Conclusão em {year}")));
+    }
+    for n in (1..=10).rev() {
+        let score = core::decimal(f64::from(n) / 2.0);
+        choices.push((Filter::MinimumHalfStars(n), format!("Nota mínima · {score} ★")));
+    }
+    choices.push((Filter::Unrated, "Sem avaliação".into()));
     // Um filtro pode ter perdido seu último item enquanto a biblioteca estava aberta.
     if !choices.iter().any(|(f, _)| f == current) {
         choices.push((current.clone(), "Filtro sem itens (0)".into()));
@@ -36,8 +59,8 @@ fn library_filter(app: &Rc<App>, snapshot: &Snapshot, current: &Filter) -> gtk::
     let menu = widgets::text_menu(&choices.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>(), true);
     menu.set_widget_name("library-filter");
     menu.set_hexpand(true);
-    menu.update_property(&[gtk::accessible::Property::Label("Filtrar por status, tipo, estante ou etiqueta")]);
-    menu.set_tooltip_text(Some("Pesquise por status, tipo, estante ou etiqueta"));
+    menu.update_property(&[gtk::accessible::Property::Label("Filtrar por status, tipo, estante, etiqueta, ano de leitura ou nota")]);
+    menu.set_tooltip_text(Some("Pesquise por status, tipo, estante, etiqueta, ano de leitura ou nota"));
     menu.set_selected(choices.iter().position(|(f, _)| f == current).unwrap_or(0) as u32);
     let weak = app.session();
     menu.connect_selected_notify(move |menu| {
@@ -168,7 +191,9 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     let top = hbox(10);
     let with_file = snapshot.books.iter().filter(|b| b.has_file).count();
     let total = snapshot.books.len();
-    let books = core::filtered_with(snapshot, &filter, found.as_ref(), &statuses, &kinds);
+    let books = core::filtered_library(
+        snapshot, &filter, found.as_ref(), &statuses, &kinds, &app.state.borrow().reading_dates,
+    );
     let subtitle = if total == 0 {
         String::new()
     } else if filter != Filter::All || found.is_some() {
@@ -228,6 +253,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         ("add-book", "Livro…", super::add_book::open),
         ("add-article", "Artigo por DOI ou arXiv…", super::add_article::open),
         ("add-files", "Arquivos…", App::pick_files),
+        ("import-goodreads", "Importar CSV do Goodreads…", super::goodreads::choose),
         ("import-references", "Importar referências…", |app| super::interchange::choose(app, None)),
     ]);
     add.set_widget_name("library-add");
