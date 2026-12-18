@@ -134,7 +134,7 @@ fn grid(app: &Rc<App>, books: Vec<&Book>, count: Option<SelectionBar>) -> gtk::W
             None => widgets::card(&app, book),
         };
         cell.append(&card);
-        let text = core::caption_with_fallback(book, app.status_label(book));
+        let text = app.book_caption(book);
         let caption = label(&text, &["muted", "small", "strong"]);
         caption.set_halign(gtk::Align::Center);
         caption.set_wrap(false);
@@ -201,14 +201,14 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     } else {
         format!("{} · {with_file} com arquivo", core::plural(total, "item", "itens"))
     };
-    top.append(&page_title("Biblioteca", &subtitle));
+    top.append(&page_title(app.tr("Biblioteca", "Library"), &subtitle));
     header.append(&top);
     let page = vbox(0);
     page.append(&header);
     page.set_vexpand(true);
-    let organize = action_menu(app, "Organizar", &[
-        ("manage-shelves", "Gerenciar estantes…", super::collections::open),
-        ("trash-open", "Lixeira", super::trash::open),
+    let organize = action_menu(app, app.tr("Organizar", "Organize"), &[
+        ("manage-shelves", app.tr("Gerenciar estantes…", "Manage shelves…"), super::collections::open),
+        ("trash-open", app.tr("Lixeira", "Trash"), super::trash::open),
     ]);
     organize.set_widget_name("library-organize");
     if total == 0 {
@@ -219,14 +219,14 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         return page.upcast();
     }
     let next = Rc::clone(app);
-    let search_text = button("Buscar nos anexos…", &["chip"], move || super::fulltext::open(&next));
+    let search_text = button(app.tr("Buscar nos anexos…", "Search attachments…"), &["chip"], move || super::fulltext::open(&next));
     search_text.set_widget_name("search-text");
     top.append(&search_text);
     top.append(&organize);
     let selecting = app.state.borrow().selection.is_active();
     let select = {
         let session = app.session();
-        button(if selecting { "Sair da seleção" } else { "Selecionar" }, &["chip"], move || {
+        button(if selecting { app.tr("Sair da seleção", "Exit selection") } else { app.tr("Selecionar", "Select") }, &["chip"], move || {
             let Some(app) = session.upgrade() else { return };
             {
                 let mut state = app.state.borrow_mut();
@@ -299,11 +299,11 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     header.append(&controls);
     let bar = selecting.then(|| selection_bar(app, &header, books.iter().map(|b| b.id).collect()));
     if books.is_empty() {
-        let column = widgets::panel("Nenhum resultado");
+        let column = widgets::panel(app.tr("Nenhum resultado", "No results"));
         column.set_widget_name("no-results");
-        column.append(&label("Tente outro termo ou remova o filtro.", &["muted"]));
+        column.append(&label(app.tr("Tente outro termo ou remova o filtro.", "Try another search or clear the filter."), &["muted"]));
         let next = app.clone();
-        let reset = button("Limpar busca e filtro", &["chip"], move || next.show_library(Filter::All));
+        let reset = button(app.tr("Limpar busca e filtro", "Clear search and filter"), &["chip"], move || next.show_library(Filter::All));
         reset.set_halign(gtk::Align::Start);
         column.append(&reset);
         page.append(&super::scrolled(&column));
@@ -354,7 +354,7 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> Selecti
     };
     let all = {
         let session = app.session();
-        button("Marcar todos", &["chip"], move || {
+        button(app.tr("Marcar todos", "Select all"), &["chip"], move || {
             let Some(app) = session.upgrade() else { return };
             app.state.borrow_mut().selection.mark_all(visible.iter().copied());
             app.render();
@@ -367,7 +367,7 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> Selecti
     bar.append(&actions);
     let clear = {
         let session = app.session();
-        button("Limpar", &["chip"], move || {
+        button(app.tr("Limpar", "Clear"), &["chip"], move || {
             let Some(app) = session.upgrade() else { return };
             app.state.borrow_mut().selection.clear();
             app.render();
@@ -375,9 +375,9 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> Selecti
     };
     clear.set_widget_name("select-clear");
     actions.append(&clear);
-    let export = action_menu(app, "Exportar", &[
-        ("export-bib", "Exportar .bib…", export_bib),
-        ("export-references", "Outros formatos…", |app| {
+    let export = action_menu(app, app.tr("Exportar", "Export"), &[
+        ("export-bib", app.tr("Exportar .bib…", "Export .bib…"), export_bib),
+        ("export-references", app.tr("Outros formatos…", "Other formats…"), |app| {
             let ids = app.state.borrow().selection.ids();
             super::interchange::choose(app, Some(ids));
         }),
@@ -386,13 +386,13 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> Selecti
     actions.append(&export);
     let research = hbox(8);
     let session = app.session();
-    research.append(&button("Fichamento…", &["chip"], move || {
+    research.append(&button(app.tr("Fichamento…", "Reading notes…"), &["chip"], move || {
         let Some(next) = session.upgrade() else { return };
         let ids = next.state.borrow().selection.ids();
         super::evidence::matrix(&next, ids, String::new(), 0);
     }));
     let session = app.session();
-    let cite = button("Citar…", &["chip"], move || {
+    let cite = button(app.tr("Citar…", "Cite…"), &["chip"], move || {
         let Some(next) = session.upgrade() else { return };
         let ids = next.state.borrow().selection.citation_order();
         super::citation::open(&next, ids);
@@ -400,7 +400,7 @@ fn selection_bar(app: &Rc<App>, header: &gtk::Box, visible: Vec<i64>) -> Selecti
     cite.set_widget_name("cite-open");
     research.append(&cite);
     actions.append(&research);
-    let limit = label("Para citar ou fichar, marque até 50 itens.", &["muted", "small"]);
+    let limit = label(app.tr("Para citar ou fichar, marque até 50 itens.", "Select up to 50 items for citations or notes."), &["muted", "small"]);
     limit.set_wrap(false);
     limit.set_widget_name("selection-limit");
     actions.append(&limit);
@@ -420,11 +420,13 @@ fn export_bib(app: &Rc<App>) {
     let session = app.session();
     let dialog = gtk::FileDialog::builder()
         .title("Exportar referências (.bib)")
-        .accept_label("Exportar")
+        .accept_label(app.tr("Exportar", "Export"))
         .initial_name("referencias-mai.bib")
         .build();
-    dialog.save(Some(app.window()), gio::Cancellable::NONE, move |picked| {
-        let (Some((app, library)), Ok(file)) = (session.active(), picked) else { return };
+    let cancel = app.state.borrow().bib_dialogs.clone();
+    dialog.save(Some(app.window()), Some(&cancel), move |picked| {
+        let Ok(file) = picked else { return };
+        let Some((app, library)) = session.active() else { return };
         let Some(path) = file.path() else { return };
         app.background(async move {
             let shown = path.display().to_string();

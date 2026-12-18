@@ -13,6 +13,12 @@ mod tests;
 mod tools;
 
 use crate::AppDirs;
+
+fn online_articles_allowed(dirs: &AppDirs) -> bool {
+    crate::Privacy::load(&dirs.privacy_file()).is_ok_and(|p| p.online_lookups)
+        && crate::Preferences::load(dirs)
+            .is_ok_and(|p| !p.disabled.contains(&crate::LookupKind::Articles))
+}
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Read, Write};
 

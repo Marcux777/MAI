@@ -7,8 +7,8 @@ Status: implementação em revisão. Fonte: ERS v0.6, seção 3.2.3. Decisão da
 - Cada sessão pertence a uma leitura específica da edição (`edition_id` e número da leitura), inclusive em releituras.
 - O registro exige data local no formato `AAAA-MM-DD`, página inicial, página final e duração positiva. A interface recebe a duração em minutos inteiros; o banco guarda segundos para admitir o futuro cronômetro do RF-PRG-03 sem perda de precisão.
 - As páginas são inteiras e não negativas. A página final não pode preceder a inicial nem ultrapassar o total conhecido e positivo da edição. Total desconhecido não impede a gravação.
-- Quando há data de início ou término na leitura, a data da sessão deve ficar dentro desse intervalo. O calendário é validado antes da escrita.
-- Inserir a sessão e atualizar `reading.current_page` para a página final acontecem na mesma transação. `progress_percentage` é limpo, pois o progresso passa ao formato página. Uma falha não deixa registro ou progresso parcial.
+- Quando há data de início ou término na leitura, a data da sessão deve ficar dentro desse intervalo. O aplicativo recusa datas posteriores ao dia local antes da escrita.
+- A sessão é salva na mesma transação que o progresso. Se já houver uma sessão de data posterior nessa leitura, só o histórico muda. Caso contrário, a página final substitui a página atual apenas quando esta estiver ausente ou for menor. Nessa atualização, o percentual é limpo. Uma falha não deixa registro ou progresso parcial.
 - A sessão não altera status, datas de início/término nem `stopped_at_page`. Alterar o status depois preserva o histórico. Uma sessão não é criada automaticamente ao mudar status ou editar o progresso.
 - Em **Lendo**, a aba Leitura oferece o formulário e o histórico de cada leitura em andamento. Em **Lido**, a área de conclusão mostra o histórico das leituras concluídas. O registro de sessões em leituras pausadas ou abandonadas ainda não tem formulário nesta etapa.
 

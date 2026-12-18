@@ -38,7 +38,7 @@ pub mod fixtures;
 
 pub use backup::{import_catalog, restore_as_new, CatalogImport, ExportFormat};
 pub use catalog_entry::{lookup_books, BookDraft, BookMatch, CatalogField, LookupResults};
-pub use config::{validate_folder, AppDirs, DesktopConfig, LibraryConfig, Privacy, UpdatesConfig};
+pub use config::{validate_folder, AppDirs, DesktopConfig, LibraryConfig, Privacy, UpdatesConfig, Preferences, LookupKind};
 pub use covers::{
     check_cover_bytes, fetch_online_cover, read_cover_file, CoverImage, CoverRefusal,
 };

@@ -121,17 +121,18 @@ Em **Configurações**:
   você escolher, fora da pasta do acervo.
 - **Restaurar de uma cópia** cria um acervo **novo** a partir da cópia e passa a usá-lo. O acervo atual e a cópia
   não são alterados; para voltar, use **Trocar de acervo**. A mesma opção existe na tela "Seu acervo".
-- **Exportar** grava um JSON com tudo o que o acervo guarda (formato `mai-export/1`) ou um CSV nas colunas do
+- **Exportar** grava um JSON com os dados do acervo, incluindo as sessões e notas por leitura (formato `mai-export/1`) ou um CSV nas colunas do
   Goodreads. No CSV, os cinco status viram as três estantes do Goodreads (Pausado e Abandonado ficam também como
   estante comum).
+- **Idioma** permite escolher português ou inglês para a navegação e os controles localizados. Sem uma escolha salva, o MAI segue o idioma do sistema e usa português quando não reconhece o idioma. Algumas telas ainda têm textos apenas em português.
+- **Aparência** usa o tema inicial do GTK até a escolha explícita entre claro e escuro.
 - **Conexão** na barra superior mostra o estado informado pelo sistema. A rede pode estar offline, limitada ou exigir login. Se o sistema não puder determinar a conexão, aparece “Rede incerta”. O indicador não testa serviços externos nem muda as permissões de consulta.
 - **Internet** liga ou desliga as consultas online. Ligadas (padrão), a importação envia o ISBN ou o título e o
   primeiro autor ao Open Library, ao Google Books e ao BookBrainz, e a busca de **Adicionar livro** envia o termo
-  digitado ao Open Library e ao Google Books. Desligadas, nada sai do computador. A escolha fica em
-  `~/.config/MAI/privacy.toml`.
+  digitado ao Open Library e ao Google Books. A chave geral (`privacy.toml`) prevalece sobre os controles de livros, artigos, capas, importação, pesquisa automática e pesquisa manual. Desligar **Adicionar artigo** também bloqueia consultas externas e downloads de PDF por identificador via MCP. A busca de atualizações tem configuração própria. O idioma e as escolhas por finalidade ficam em `preferences.toml` na pasta de configuração do MAI.
 
 A ficha permite editar o status atual da edição, e a biblioteca oferece filtros e estantes para os cinco estados.
-O status segue o registro de leitura mais recente. Os nomes dos estados seguem o idioma do sistema: inglês com `LANG=en_…`, português nos demais casos.
+O status segue o registro de leitura mais recente. Os nomes dos estados seguem o idioma escolhido.
 
 Na **Biblioteca**, a lista **Filtro** encontra status, tipos, estantes e etiquetas pelo nome. **Grade** mostra os itens em uma só lista de capas e **Prateleiras** os agrupa. **Selecionar** abre a grade com caixas de marcação. Os itens marcados continuam na seleção ao trocar de filtro. **Marcar todos** acrescenta os resultados atuais, **Limpar** desmarca tudo e **Concluir seleção** sai desse modo.
 
@@ -139,9 +140,13 @@ Em **Biblioteca → Adicionar → Livro**, preencha o título e os dados que sou
 A busca por título, autor ou ISBN em Open Library e Google Books é opcional. Escolha um resultado e confira
 os dados da edição antes de salvar. **Importar ebook** continua disponível no mesmo diálogo.
 
-O progresso por página ou porcentagem e o registro manual de sessões ficam na aba **Leitura** enquanto o status é **Lendo**. Salvar uma sessão também atualiza a página do progresso. As sessões concluídas permanecem visíveis no histórico quando o livro passa a **Lido**.
+O progresso por página ou porcentagem e o registro manual de sessões ficam na aba **Leitura** enquanto o status é **Lendo**. A data da sessão pode ser hoje ou um dia anterior. A página do progresso só avança se não houver uma sessão de data posterior nessa leitura. As sessões concluídas permanecem visíveis no histórico quando o livro passa a **Lido**.
 
 Para medir o tempo, escolha **Iniciar cronômetro** em **Leitura**. Use **Pausar** e **Retomar** quando precisar. Confira a data e a página inicial, informe a página atual e escolha **Salvar sessão**. O tempo das pausas fica de fora. **Descartar sessão** fecha o cronômetro sem gravar.
+
+Ao pausar ou abandonar, confira a página de parada na aba Geral. Se o progresso era percentual e o total de páginas é conhecido, o MAI estima a página arredondando para baixo. Ao retomar, a porcentagem original é preservada até você editar a página.
+
+Em **Lido**, escolha **Iniciar releitura** para abrir um novo registro com progresso independente. As datas, notas e sessões anteriores permanecem no histórico. A estante exibe a última nota da obra, considerando a data de término, de início ou de criação da leitura, nessa ordem. Na migração a nota antiga é associada ao registro mais recente da edição, pois o banco antigo não informa a qual leitura ela pertencia.
 
 Em **Desafios**, acompanhe quantos itens de cada estante foram lidos. **Ver estante** abre a lista na Biblioteca.
 A fila personalizada, as metas anuais, as conquistas, o humor, a resenha por leitura e a importação de histórico em CSV continuam pendentes.

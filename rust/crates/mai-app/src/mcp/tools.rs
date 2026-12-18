@@ -1,5 +1,5 @@
 use super::{graph, organization, evidence, bibliography, attachments, pdf, Server};
-use crate::{AppError, DesktopConfig, Library, Privacy, RegisterOutcome};
+use crate::{AppError, DesktopConfig, Library, RegisterOutcome};
 use serde_json::{json, Value};
 
 const SEARCH: &str = "mai_search";
@@ -193,7 +193,7 @@ impl Server {
                     }
                     return Ok(done("exists", existing));
                 }
-                if !Privacy::load(&self.dirs.privacy_file()).is_ok_and(|p| p.online_lookups) {
+                if !super::online_articles_allowed(&self.dirs) {
                     return Err(
                         "Consultas online desativadas ou preferência ilegível na MAI.".into(),
                     );

@@ -95,6 +95,9 @@ pub(crate) struct State {
     pub config_broken: bool,
     /// Escolha da pessoa em Configurações: consultar catálogos online ou não.
     pub online_lookups: bool,
+    pub preferences: mai_app::Preferences,
+    pub saving_preferences: bool,
+    pub(crate) bib_dialogs: gio::Cancellable,
     bridge: Option<mai_app::mcp::DesktopBridge>,
     pub library: Option<Arc<Library>>,
     pub snapshot: Option<Rc<Snapshot>>,
@@ -158,6 +161,7 @@ pub struct App {
     content: gtk::Box,
     pub(crate) status: gtk::Box,
     tabs: Vec<(Screen, gtk::Button)>,
+    network: crate::network::Indicator,
     theme_button: gtk::Button,
     search: gtk::SearchEntry,
     load: RefCell<Generation>,
@@ -171,6 +175,8 @@ pub struct App {
     pub(crate) metadata_jobs: Cell<usize>,
     /// Modo online, "Parar" e provedores parados: valem até o app fechar.
     pub(crate) enrich: Arc<EnrichSession>,
+    /// A revogação de artigos vale também no MCP antes da gravação das preferências.
+    pub(crate) article_online: Arc<AtomicBool>,
     /// Um lote ainda está com o acervo na mão.
     pub(crate) metadata_busy: Arc<AtomicBool>,
     /// Uma busca de metadados pedida para um livro está segurando o acervo.
@@ -205,10 +211,22 @@ impl App {
             Ok(updates) => (updates, false),
             Err(_) => (UpdatesConfig::default(), true),
         };
-        let language = core::language_from_locale(|key| (environment.lookup)(key));
+        let (preferences, error) = match mai_app::Preferences::load(&environment.dirs) {
+            Ok(prefs) => (prefs, error),
+            Err(e) => {
+                use mai_app::LookupKind::*;
+                (mai_app::Preferences { language:None, disabled:vec![Books,Articles,Covers,Import,Automatic,Manual] }, Some(e.message()))
+            }
+        };
+        let language = preferences.language.as_deref().and_then(UiLanguage::parse)
+            .unwrap_or_else(|| core::language_from_locale(&environment.lookup));
         let enrich = Arc::new(EnrichSession::new(environment.online && online_lookups));
+        let article_online = Arc::new(AtomicBool::new(
+            environment.online && online_lookups
+                && !preferences.disabled.contains(&mai_app::LookupKind::Articles),
+        ));
         let css = theme::install();
-        theme::apply(&css, config.dark.unwrap_or(true));
+        theme::apply(&css, config.dark.unwrap_or_else(theme::system_dark));
 
         let topbar = classed(hbox(4), &["topbar"]);
         let brand = hbox(8);
@@ -245,7 +263,8 @@ impl App {
         search.set_valign(gtk::Align::Center);
         search.set_widget_name("search");
         topbar.append(&search);
-        topbar.append(&crate::network::indicator(language));
+        let network = crate::network::indicator(language);
+        topbar.append(&network.label);
         let theme_button = gtk::Button::new();
         theme_button.set_halign(gtk::Align::End);
         theme_button.set_valign(gtk::Align::Center);
@@ -282,6 +301,9 @@ impl App {
                 config,
                 config_broken,
                 online_lookups,
+                preferences,
+                saving_preferences: false,
+                bib_dialogs: gio::Cancellable::new(),
                 bridge: None,
                 library: None,
                 snapshot: None,
@@ -324,6 +346,7 @@ impl App {
             content,
             status,
             tabs,
+            network,
             theme_button,
             search,
             load: RefCell::default(),
@@ -333,6 +356,7 @@ impl App {
             update_jobs: Cell::new(0),
             metadata_jobs: Cell::new(0),
             enrich,
+            article_online,
             metadata_busy: Arc::default(),
             research_busy: Arc::default(),
             organizing: Cell::new(false),
@@ -418,6 +442,7 @@ impl App {
             Some(app) => {
                 // Fechar não é queda: o livro que está sendo lido não fica marcado.
                 app.drop_metadata();
+                app.article_online.store(false, Ordering::SeqCst);
                 app.enrich.shut_down();
                 glib::Propagation::Proceed
             }
@@ -437,7 +462,7 @@ impl App {
     }
 
     pub(crate) fn dark(&self) -> bool {
-        self.state.borrow().config.dark.unwrap_or(true)
+        self.state.borrow().config.dark.unwrap_or_else(theme::system_dark)
     }
 
     pub fn set_dark(self: &Rc<Self>, dark: bool) {
@@ -464,6 +489,46 @@ impl App {
         self.environment.online && self.state.borrow().online_lookups
     }
 
+    pub(crate) fn allows(&self, kind: mai_app::LookupKind) -> bool {
+        self.online() && !self.state.borrow().preferences.disabled.contains(&kind)
+    }
+
+    fn update_article_online(&self) {
+        self.article_online.store(self.allows(mai_app::LookupKind::Articles), Ordering::SeqCst);
+    }
+
+    pub(crate) fn change_preferences(self: &Rc<Self>, change: impl FnOnce(&mut mai_app::Preferences)) {
+        let automatic_before = self.allows(mai_app::LookupKind::Automatic);
+        let prefs = {
+            let mut state = self.state.borrow_mut();
+            if state.saving_preferences { return; }
+            state.saving_preferences = true;
+            change(&mut state.preferences);
+            if let Some(lang) = state.preferences.language.as_deref().and_then(UiLanguage::parse) {
+                state.language = lang;
+            }
+            state.preferences.clone()
+        };
+        self.update_article_online();
+        if !self.allows(mai_app::LookupKind::Automatic) {
+            self.drop_metadata();
+        } else if !automatic_before && self.state.borrow().organizer != OrganizerGate::Checking {
+            self.start_metadata();
+        }
+        let dirs = self.environment.dirs.clone();
+        let app = self.clone();
+        self.render();
+        self.background(async move {
+            let saved = gio::spawn_blocking(move || prefs.save(&dirs)).await;
+            app.state.borrow_mut().saving_preferences = false;
+            if matches!(saved,Ok(Ok(()))) {
+                app.render();
+            } else {
+                app.fail("Não foi possível salvar as preferências. A mudança vale apenas nesta sessão.".into());
+            }
+        });
+    }
+
     pub(crate) fn online_lookups(&self) -> bool {
         self.state.borrow().online_lookups
     }
@@ -476,6 +541,7 @@ impl App {
         self.state.borrow_mut().online_lookups = on;
         // Desligar vale já para o pedido seguinte; ligar com o acervo aberto começa a busca.
         self.enrich.set_online(self.online());
+        self.update_article_online();
         if !self.online() {
             self.step_metadata();
         } else if self.state.borrow().organizer != OrganizerGate::Checking {
@@ -518,12 +584,25 @@ impl App {
         core::current_status(book, &self.state.borrow().reading_statuses)
     }
 
-    /// Idioma dos nomes de status (português, ou inglês com locale `en…`).
+    /// Seleciona um texto de interface sem alterar os dados do acervo.
+    pub(crate) fn tr(&self, pt: &'static str, en: &'static str) -> &'static str {
+        match self.language() {
+            UiLanguage::Pt => pt,
+            UiLanguage::En => en,
+        }
+    }
+
     pub(crate) fn language(&self) -> UiLanguage {
         self.state.borrow().language
     }
 
-    /// Nome do status atual do livro no idioma escolhido.
+    /// Legenda da estante com os dados carregados em lote.
+    pub(crate) fn book_caption(&self, book: &Book) -> String {
+        let state = self.state.borrow();
+        let status = core::current_status(book, &state.reading_statuses);
+        core::reading_caption(book, status, state.reading_progresses.get(&book.id).copied(), state.language)
+    }
+
     pub(crate) fn status_label(&self, book: &Book) -> &'static str {
         self.reading_status(book).label(self.language())
     }
@@ -553,6 +632,9 @@ impl App {
         if let Some(run) = state.metadata.take() {
             run.cancel();
         }
+        // A troca de acervo também encerra seletores de destino ainda abertos.
+        let pending = std::mem::replace(&mut state.bib_dialogs, gio::Cancellable::new());
+        pending.cancel();
         state.bridge = None;
         self.close_reader();
         self.opener.borrow_mut().take();
@@ -713,7 +795,7 @@ impl App {
             app.render();
             if let (Some(mode), Some(lib)) = ((app.environment.lookup)("MAI_MCP"), app.library()) {
                 if lib.organizer_ready() && app.state.borrow().bridge.is_none() {
-                    match mai_app::mcp::DesktopBridge::start(&app.environment.dirs, &lib, app.enrich.online_flag(), &mode) {
+                    match mai_app::mcp::DesktopBridge::start(&app.environment.dirs, &lib, Arc::clone(&app.article_online), &mode) {
                         Ok(bridge) => app.state.borrow_mut().bridge = Some(bridge),
                         Err(_) => app.fail("Não foi possível iniciar o acesso MCP. Confira MAI_MCP e a pasta de configuração.".into()),
                     }
@@ -987,7 +1069,7 @@ impl App {
         let Some((path, library)) = next else { return };
         self.pause_metadata();
         let app = Rc::clone(self);
-        let online = self.online();
+        let online = self.allows(mai_app::LookupKind::Import);
         let online_flag = self.enrich.online_flag();
         let key = self.environment.google_key.clone();
         self.background(async move {
@@ -1110,7 +1192,15 @@ impl App {
             let state = self.state.borrow();
             (state.library.is_some(), state.screen.tab())
         };
+        let english = self.language() == UiLanguage::En;
+        self.network.set_language(self.language());
+        self.search.set_placeholder_text(Some(if english { "Title, author or ISBN" } else { "Título, autor ou ISBN" }));
         for (screen, button) in &self.tabs {
+            button.set_label(if english { match screen {
+                Screen::Home => "Home", Screen::Library | Screen::Book(_) => "Library",
+                Screen::Discover => "Discover", Screen::Challenges => "Challenges",
+                Screen::Statistics => "Statistics", Screen::Data => "Settings",
+            }} else { screen.label() });
             button.set_visible(open);
             button.set_sensitive(open);
             if open && *screen == current {

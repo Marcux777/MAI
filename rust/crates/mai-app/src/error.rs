@@ -104,7 +104,7 @@ impl AppError {
                 mai_core::progress::ProgressError::InvalidPercentage => "A porcentagem deve estar entre 0 e 100.",
             }.into(),
             Self::Session(error) => match error {
-                mai_core::session::SessionError::InvalidDate => "Data da sessão inválida ou fora das datas desta leitura.",
+                mai_core::session::SessionError::InvalidDate => "A data da sessão deve ser válida, estar dentro do período da leitura e não pode ser futura.",
                 mai_core::session::SessionError::InvalidPages => "As páginas da sessão devem ser válidas e a final não pode ser menor que a inicial.",
                 mai_core::session::SessionError::BeyondTotal => "A página final ultrapassa o total do livro.",
                 mai_core::session::SessionError::InvalidDuration => "A duração da sessão deve ser maior que zero.",

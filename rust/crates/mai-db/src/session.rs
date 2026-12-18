@@ -56,8 +56,10 @@ pub fn create_session_conn(
         ).map_err(storage)?;
         let id = conn.last_insert_rowid();
         conn.execute(
-            "UPDATE reading SET current_page=?1, progress_percentage=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?2",
-            params![end_page, reading_id],
+            "UPDATE reading SET current_page=?1, progress_percentage=NULL, updated_at=CURRENT_TIMESTAMP
+             WHERE id=?2 AND (current_page IS NULL OR current_page < ?1)
+               AND NOT EXISTS (SELECT 1 FROM reading_session WHERE reading_id=?2 AND session_date > ?3)",
+            params![end_page, reading_id, date],
         ).map_err(storage)?;
         Ok(id)
     })
@@ -69,38 +71,29 @@ pub fn sessions_for_reading_conn(
     edition_id: i64,
     reading_number: i32,
 ) -> Result<Vec<ReadingSession>, PortError> {
-    let mut statement = conn.prepare(
-        "SELECT s.id, r.edition_id, r.number, s.session_date, s.start_page, s.end_page, s.duration_seconds
-         FROM reading_session s JOIN reading r ON r.id=s.reading_id
-         WHERE r.edition_id=?1 AND r.number=?2 ORDER BY s.session_date, s.id"
-    ).map_err(storage)?;
-    let rows = statement
-        .query_map(params![edition_id, reading_number], |row| {
-            Ok(ReadingSession {
-                id: row.get(0)?,
-                edition_id: row.get(1)?,
-                reading_number: row.get(2)?,
-                date: row.get(3)?,
-                start_page: row.get(4)?,
-                end_page: row.get(5)?,
-                duration_seconds: row.get(6)?,
-            })
-        })
-        .map_err(storage)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(storage)
+    query_sessions(conn, Some(edition_id), Some(reading_number))
 }
 
 pub fn sessions_for_edition_conn(
     conn: &Connection,
     edition_id: i64,
 ) -> Result<Vec<ReadingSession>, PortError> {
-    let mut statement = conn.prepare(
+    query_sessions(conn, Some(edition_id), None)
+}
+
+pub fn all_sessions_conn(conn: &Connection) -> Result<Vec<ReadingSession>, PortError> {
+    query_sessions(conn, None, None)
+}
+
+fn query_sessions(conn: &Connection, edition_id: Option<i64>, number: Option<i32>) -> Result<Vec<ReadingSession>, PortError> {
+    let filter = if edition_id.is_some() { "r.edition_id=?1" } else { "?1 IS NULL" };
+    let mut statement = conn.prepare(&format!(
         "SELECT s.id, r.edition_id, r.number, s.session_date, s.start_page, s.end_page, s.duration_seconds
          FROM reading_session s JOIN reading r ON r.id=s.reading_id
-         WHERE r.edition_id=?1 ORDER BY r.number, s.session_date, s.id"
-    ).map_err(storage)?;
+         WHERE {filter} AND (?2 IS NULL OR r.number=?2) ORDER BY r.edition_id, r.number, s.session_date, s.id"
+    )).map_err(storage)?;
     let rows = statement
-        .query_map([edition_id], |row| {
+        .query_map(params![edition_id, number], |row| {
             Ok(ReadingSession {
                 id: row.get(0)?,
                 edition_id: row.get(1)?,
@@ -125,6 +118,17 @@ mod tests {
         schema::apply_migrations(&conn).unwrap();
         conn.execute_batch("INSERT INTO work(id,title) VALUES(1,'Livro'); INSERT INTO edition(id,work_id,pages) VALUES(2,1,200); INSERT INTO reading(id,edition_id,number,status,started_on) VALUES(3,2,1,'reading','2026-12-01');").unwrap();
         conn
+    }
+
+    #[test]
+    fn backdated_session_keeps_progress_and_both_history_entries() {
+        let conn = fixture();
+        create_session_conn(&conn, 2, 1, "2026-12-10", 50, 120, 900).unwrap();
+        create_session_conn(&conn, 2, 1, "2026-12-03", 0, 50, 600).unwrap();
+        let sessions = sessions_for_reading_conn(&conn, 2, 1).unwrap();
+        assert_eq!(sessions.iter().map(|s| s.end_page).collect::<Vec<_>>(), [50, 120]);
+        let page: i32 = conn.query_row("SELECT current_page FROM reading WHERE id=3", [], |r| r.get(0)).unwrap();
+        assert_eq!(page, 120);
     }
 
     #[test]

@@ -84,6 +84,27 @@ mod tests {
     }
 
     #[test]
+    fn imported_and_manual_ratings_survive_the_first_reread() {
+        let (tmp, _, lib) = library();
+        let manual = lib.register_book(BookDraft { title: "Manual".into(), ..Default::default() }).unwrap();
+        lib.set_rating(manual, Some(4.0)).unwrap();
+        assert!(lib.readings(manual).unwrap().is_empty());
+        let path = tmp.path().join("ratings.csv");
+        fs::write(&path, "Title,Exclusive Shelf,My Rating\nImportado,currently-reading,4").unwrap();
+        lib.import_goodreads(lib.preview_goodreads(&path).unwrap()).unwrap();
+        let imported = *lib.search("Importado").unwrap().first().unwrap();
+        for id in [manual, imported] {
+            lib.set_reading_status(id, Reading).unwrap();
+            lib.set_reading_status(id, Read).unwrap();
+            assert_eq!(lib.reading_ratings(id).unwrap().get(&1), Some(&4.0));
+            lib.start_reread(id).unwrap();
+            lib.set_reading_status(id, Read).unwrap();
+            lib.set_rating(id, Some(2.0)).unwrap();
+            assert_eq!(lib.reading_ratings(id).unwrap(), [(1, 4.0), (2, 2.0)].into());
+        }
+    }
+
+    #[test]
     fn preview_is_immutable_and_three_shelves_survive_reopening() {
         let (tmp, dirs, lib) = library();
         let path = tmp.path().join("export.csv");

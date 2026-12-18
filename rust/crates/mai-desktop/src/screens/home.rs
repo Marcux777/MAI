@@ -22,14 +22,14 @@ pub(crate) fn draw(app: &Rc<App>, ids: &[i64]) {
 pub(crate) fn welcome(app: &Rc<App>) -> gtk::Box {
     let hero = classed(vbox(12), &["hero"]);
     hero.set_widget_name("empty-library");
-    hero.append(&label("Seu acervo está vazio", &["hero-title"]));
+    hero.append(&label(app.tr("Seu acervo está vazio", "Your library is empty"), &["hero-title"]));
     hero.append(&label(
-        "Cadastre um livro ou artigo, escolha arquivos ou importe suas referências.",
+        app.tr("Cadastre um livro ou artigo, escolha arquivos ou importe suas referências.", "Add a book or article, choose files or import references."),
         &["muted"],
     ));
     let actions = widgets::flow(6);
     let next = app.clone();
-    let add = button("Adicionar livro", &["yellow"], move || super::add_book::open(&next));
+    let add = button(app.tr("Adicionar livro", "Add book"), &["yellow"], move || super::add_book::open(&next));
     add.set_widget_name("add-book-welcome");
     actions.append(&add);
     let next = app.clone();
@@ -59,7 +59,7 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     let words = vbox(10);
     words.set_valign(gtk::Align::Center);
     words.set_hexpand(true);
-    words.append(&label("ÚLTIMA ADIÇÃO", &["eyebrow"]));
+    words.append(&label(app.tr("ÚLTIMA ADIÇÃO", "LATEST ADDITION"), &["eyebrow"]));
     words.append(&label(&latest.title, &["hero-title"]));
     let about = core::byline(latest);
     if !about.is_empty() {
@@ -71,12 +71,12 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
     let id = latest.id;
     let open = {
         let app = Rc::clone(app);
-        button("Abrir ficha", &["primary"], move || app.go(Screen::Book(id)))
+        button(app.tr("Abrir ficha", "Open book details"), &["primary"], move || app.go(Screen::Book(id)))
     };
     actions.append(&open);
     let quick = {
         let app = Rc::clone(app);
-        button("Resumo rápido", &[], move || app.quick(id, None))
+        button(app.tr("Resumo rápido", "Quick view"), &[], move || app.quick(id, None))
     };
     quick.set_widget_name("hero-quick");
     actions.append(&quick);
@@ -90,9 +90,9 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         .filter(|book| core::current_status(book, &statuses) == status)
         .count();
     for (name, total) in [
-        ("Itens no acervo", snapshot.books.len()),
-        ("Em leitura", count(ReadingStatus::Reading)),
-        ("Lidos", count(ReadingStatus::Read)),
+        (app.tr("Itens no acervo", "Library items"), snapshot.books.len()),
+        (app.tr("Em leitura", "Reading"), count(ReadingStatus::Reading)),
+        (app.tr("Lidos", "Read"), count(ReadingStatus::Read)),
     ] {
         let cell = vbox(4);
         cell.set_valign(gtk::Align::Center);
@@ -116,17 +116,17 @@ pub(crate) fn build(app: &Rc<App>, snapshot: &Rc<Snapshot>) -> gtk::Widget {
         banner.set_widget_name("draw-banner");
         let words = vbox(4);
         words.set_hexpand(true);
-        words.append(&label("Sem saber o que ler agora?", &["h2"]));
-        words.append(&label("Escolha por tamanho e etiqueta, ou deixe a MAI sortear um não lido.", &[]));
+        words.append(&label(app.tr("Sem saber o que ler agora?", "What should you read next?"), &["h2"]));
+        words.append(&label(app.tr("Escolha por tamanho e etiqueta, ou deixe a MAI sortear um não lido.", "Choose by length and tag or let MAI pick an unread book."), &[]));
         banner.append(&words);
         let choose = {
             let app = Rc::clone(app);
-            button("Descobrir", &["yellow"], move || app.go(Screen::Discover))
+            button(app.tr("Descobrir", "Discover"), &["yellow"], move || app.go(Screen::Discover))
         };
         banner.append(&choose);
         let random = {
             let app = Rc::clone(app);
-            button("Sortear um não lido", &["ghost-on-dark"], move || draw(&app, &unread))
+            button(app.tr("Sortear um não lido", "Pick an unread book"), &["ghost-on-dark"], move || draw(&app, &unread))
         };
         banner.append(&random);
         column.append(&banner);
