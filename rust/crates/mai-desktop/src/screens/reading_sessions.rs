@@ -365,8 +365,8 @@ fn open_timer(app: &Rc<App>, reading: &Reading) {
     body.append(&label(
         text(
             lang,
-            "Salvar uma sessão retroativa mantém o progresso. A página só avança.",
-            "Backdated sessions preserve progress. The page only moves forward.",
+            "Sessões anteriores à mais recente entram só no histórico. Sem uma página atual, a página final pode substituir o progresso em porcentagem.",
+            "Sessions dated before the latest session are added to history only. If no current page is set, the ending page can replace percentage-based progress.",
         ),
         &["muted"],
     ));

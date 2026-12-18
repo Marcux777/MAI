@@ -130,6 +130,32 @@ fn article_preference_blocks_mcp_lookup_and_download_but_not_local_search() {
 }
 
 #[test]
+fn desktop_article_revocation_blocks_mcp_before_preferences_are_saved() {
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    let (_tmp, mut s) = isolated();
+    let lib = Arc::new(Library::create(&s.dirs, s.dirs.default_db()).unwrap());
+    lib.reconcile_on_open().unwrap();
+    let id = lib.register_book(crate::BookDraft {
+        title: "Local".into(), doi: "10.1000/test".into(), ..Default::default()
+    }).unwrap();
+    DesktopConfig { dark: None, library: Some(lib.config().clone()) }.save(&s.dirs.config_file()).unwrap();
+    let live = Arc::new(AtomicBool::new(true));
+    let _bridge = DesktopBridge::start(&s.dirs, &lib, Arc::clone(&live), "read,pdf,add,attach").unwrap();
+    s.allow_add = true;
+    s.allow_pdf = true;
+    s.attach = Some(vec![]);
+    let lookup = json!({"identifier":"arXiv:1706.03762v2"});
+    let pdf = json!({"edition_id":id,"identifier":"10.1000/test"});
+    assert!(super::online_articles_allowed(&s.dirs));
+    // A lista de domínios vazia recusa o OpenAlex sem enviar o DOI.
+    assert!(s.call("mai_download_pdf", &pdf).unwrap_err().contains("api.openalex.org"));
+    live.store(false, Ordering::SeqCst);
+    assert!(s.call("mai_add_article", &lookup).unwrap_err().contains("offline"));
+    assert!(s.call("mai_download_pdf", &pdf).unwrap_err().contains("desativadas"));
+    assert_eq!(s.call("mai_search", &json!({"query":"Local"})).unwrap()["total"], 1);
+}
+
+#[test]
 fn local_library_and_online_import_are_separate() {
     let (_tmp, mut s) = isolated();
     let lib = Library::create(&s.dirs, s.dirs.default_db()).unwrap();

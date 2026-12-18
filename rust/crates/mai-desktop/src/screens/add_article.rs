@@ -214,7 +214,7 @@ pub(crate) fn open(app: &Rc<App>) {
         say_lookup("Buscando…");
         search.set_sensitive(false);
         term.set_sensitive(false);
-        let online = app.enrich.online_flag();
+        let online = Arc::clone(&app.article_online);
         let (search, found, say) = (search.clone(), Rc::clone(&found_slot), say_lookup.clone());
         app.background(async move {
             let answer = gio::spawn_blocking(move || lookup_work(&id, &online)).await;
@@ -307,7 +307,7 @@ async fn fetch_pdf(
     let saved = "Artigo cadastrado sem arquivo".to_owned();
     say("Procurando o PDF aberto…");
     // A chave viva: desligar a busca online em Configurações impede novos pedidos e para o download no próximo pedaço.
-    let online = app.enrich.online_flag();
+    let online = Arc::clone(&app.article_online);
     let (work_id, flag) = (work.id.clone(), Arc::clone(&online));
     let provider = if europe { "Europe PMC" } else { "OpenAlex" };
     let source = gio::spawn_blocking(move || {

@@ -175,6 +175,8 @@ pub struct App {
     pub(crate) metadata_jobs: Cell<usize>,
     /// Modo online, "Parar" e provedores parados: valem até o app fechar.
     pub(crate) enrich: Arc<EnrichSession>,
+    /// A revogação de artigos vale também no MCP antes da gravação das preferências.
+    pub(crate) article_online: Arc<AtomicBool>,
     /// Um lote ainda está com o acervo na mão.
     pub(crate) metadata_busy: Arc<AtomicBool>,
     /// Uma busca de metadados pedida para um livro está segurando o acervo.
@@ -219,6 +221,10 @@ impl App {
         let language = preferences.language.as_deref().and_then(UiLanguage::parse)
             .unwrap_or_else(|| core::language_from_locale(&environment.lookup));
         let enrich = Arc::new(EnrichSession::new(environment.online && online_lookups));
+        let article_online = Arc::new(AtomicBool::new(
+            environment.online && online_lookups
+                && !preferences.disabled.contains(&mai_app::LookupKind::Articles),
+        ));
         let css = theme::install();
         theme::apply(&css, config.dark.unwrap_or_else(theme::system_dark));
 
@@ -350,6 +356,7 @@ impl App {
             update_jobs: Cell::new(0),
             metadata_jobs: Cell::new(0),
             enrich,
+            article_online,
             metadata_busy: Arc::default(),
             research_busy: Arc::default(),
             organizing: Cell::new(false),
@@ -435,6 +442,7 @@ impl App {
             Some(app) => {
                 // Fechar não é queda: o livro que está sendo lido não fica marcado.
                 app.drop_metadata();
+                app.article_online.store(false, Ordering::SeqCst);
                 app.enrich.shut_down();
                 glib::Propagation::Proceed
             }
@@ -485,6 +493,10 @@ impl App {
         self.online() && !self.state.borrow().preferences.disabled.contains(&kind)
     }
 
+    fn update_article_online(&self) {
+        self.article_online.store(self.allows(mai_app::LookupKind::Articles), Ordering::SeqCst);
+    }
+
     pub(crate) fn change_preferences(self: &Rc<Self>, change: impl FnOnce(&mut mai_app::Preferences)) {
         let automatic_before = self.allows(mai_app::LookupKind::Automatic);
         let prefs = {
@@ -497,6 +509,7 @@ impl App {
             }
             state.preferences.clone()
         };
+        self.update_article_online();
         if !self.allows(mai_app::LookupKind::Automatic) {
             self.drop_metadata();
         } else if !automatic_before && self.state.borrow().organizer != OrganizerGate::Checking {
@@ -528,6 +541,7 @@ impl App {
         self.state.borrow_mut().online_lookups = on;
         // Desligar vale já para o pedido seguinte; ligar com o acervo aberto começa a busca.
         self.enrich.set_online(self.online());
+        self.update_article_online();
         if !self.online() {
             self.step_metadata();
         } else if self.state.borrow().organizer != OrganizerGate::Checking {
@@ -781,7 +795,7 @@ impl App {
             app.render();
             if let (Some(mode), Some(lib)) = ((app.environment.lookup)("MAI_MCP"), app.library()) {
                 if lib.organizer_ready() && app.state.borrow().bridge.is_none() {
-                    match mai_app::mcp::DesktopBridge::start(&app.environment.dirs, &lib, app.enrich.online_flag(), &mode) {
+                    match mai_app::mcp::DesktopBridge::start(&app.environment.dirs, &lib, Arc::clone(&app.article_online), &mode) {
                         Ok(bridge) => app.state.borrow_mut().bridge = Some(bridge),
                         Err(_) => app.fail("Não foi possível iniciar o acesso MCP. Confira MAI_MCP e a pasta de configuração.".into()),
                     }
